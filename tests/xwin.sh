@@ -35,8 +35,8 @@ case "$cmd" in
             eval "$(xdotool getwindowgeometry --shell "$w")"
             printf '%-10s %4dx%-4d +%d+%d  %s\n' "$w" "$WIDTH" "$HEIGHT" "$X" "$Y" "$(xdotool getwindowname "$w")"
         done ;;
-    shot)   w=$(find_win "$1") || { echo "no window matching $1" >&2; exit 1; }; import -window "$w" "$2" ;;
-    shotid) import -window "$1" "$2" ;;
+    shot)   w=$(find_win "$1") || { echo "no window matching $1" >&2; exit 1; }; timeout 15 import -window "$w" "$2" ;;
+    shotid) timeout 15 import -window "$1" "$2" ;;
     click)  w=$(find_win "$1"); xdotool mousemove --window "$w" "$2" "$3" click 1 ;;
     key)    w=$(find_win "$1"); shift; xdotool windowactivate --sync "$w" key --window "$w" "$@" ;;
     wclick|wmove|wdrag)
