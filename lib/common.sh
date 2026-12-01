@@ -54,14 +54,32 @@ swl_find_windows() {
 
 # Match Wine's DPI to the desktop's X11 DPI (Xft.dpi; e.g. 168 for 175% scaling in KDE), so the
 # SOLIDWORKS UI has the same physical size as other apps. SWL_DPI overrides.
+#
+# Wine caches each display's DPI when its display devices are enumerated (wineserver/explorer
+# start-up). Changing LogPixels while a wineserver runs therefore leaves monitor DPI (old) and
+# system DPI (new) inconsistent, which shows up as a strip of Wine's own caption under the window
+# manager's title bar. So the value is read from user.reg without starting Wine, and after a
+# change the wineserver is restarted, but only if nothing else is running in the prefix.
+swl_wineserver_running() {
+    local dir
+    dir="/tmp/.wine-$(id -u)/server-$(printf '%x-%x' "$(stat -c %d "$WINEPREFIX")" "$(stat -c %i "$WINEPREFIX")")"
+    [[ -S "$dir/socket" ]] && fuser -s "$dir/lock" 2>/dev/null
+}
+
 swl_sync_dpi() {
     local dpi="${SWL_DPI:-}" cur
     [[ -n "$dpi" ]] || dpi=$(xrdb -query 2>/dev/null | awk '/^Xft.dpi:/{printf "%d", $2}')
     [[ "$dpi" =~ ^[0-9]+$ ]] || return 0
-    cur=$(WINEDEBUG=-all wine reg query 'HKCU\Control Panel\Desktop' /v LogPixels 2>/dev/null | awk '/LogPixels/{print $3}')
-    if [[ "$cur" != "$(printf '0x%x' "$dpi")" ]]; then
-        swl_log "setting Wine DPI to $dpi"
-        WINEDEBUG=-all wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d "$dpi" /f >/dev/null 2>&1
-        WINEDEBUG=-all wine reg add 'HKLM\System\CurrentControlSet\Hardware Profiles\Current\Software\Fonts' /v LogPixels /t REG_DWORD /d "$dpi" /f >/dev/null 2>&1
+    cur=$(awk '/^\[Control Panel\\\\Desktop\]/{s=1;next} /^\[/{s=0} s && /^"LogPixels"=dword:/{sub(/.*dword:/,""); print strtonum("0x" $0)}' \
+          "$WINEPREFIX/user.reg" 2>/dev/null || true)
+    [[ "$cur" == "$dpi" ]] && return 0
+    if swl_wineserver_running; then
+        swl_warn "desktop DPI is $dpi but Wine uses ${cur:-96}; close all Wine programs in this prefix to apply it"
+        return 0
     fi
+    swl_log "setting Wine DPI to $dpi"
+    WINEDEBUG=-all wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d "$dpi" /f >/dev/null 2>&1 || true
+    WINEDEBUG=-all wine reg add 'HKLM\System\CurrentControlSet\Hardware Profiles\Current\Software\Fonts' /v LogPixels /t REG_DWORD /d "$dpi" /f >/dev/null 2>&1 || true
+    wineserver -k 2>/dev/null || true   # re-enumerate displays with the new DPI on next start
+    sleep 1
 }
