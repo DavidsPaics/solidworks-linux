@@ -1,0 +1,10 @@
+# Machine-specific data never belongs in the repository. It lives in $SWL_DATA
+# (default ~/.local/share/solidworks-linux): copied install, Wine build, prefix,
+# extracted registry (contains the SOLIDWORKS serial number), logs.
+/data/
+*.reg.out
+/reg/
+/logs/
+*.log
+__pycache__/
+/tests/out/

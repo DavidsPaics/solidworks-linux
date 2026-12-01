@@ -1,0 +1,39 @@
+Subject: win32u: Don't send WM_CAPTURECHANGED to the window keeping the capture (bug 27403); mouse tracking follows the capture window and hit-tests
+
+diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
+index 721fe5d..3330ee6 100644
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -1823,10 +1823,19 @@ static void check_mouse_leave( HWND hwnd, int hittest, struct mouse_tracking_inf
+ static HWND get_mouse_window( HWND hwnd, INT *hittest, POINT *ret_pos, struct mouse_tracking_info *tracking )
+ {
+     POINT pos;
+-    HWND ret;
++    HWND ret, capture;
+ 
+     NtUserGetCursorPos( &pos );
+-    ret = window_from_point( hwnd, pos, hittest, FALSE );
++    /* Like Windows, mouse tracking follows the window that receives mouse input: a capture
++     * held by another window counts as the window under the cursor, and the window under the
++     * cursor is hit-tested (HTTRANSPARENT parts don't count). */
++    capture = get_capture();
++    if (capture && capture != hwnd && !is_child( hwnd, capture ))
++    {
++        ret = capture;
++        *hittest = HTCLIENT;
++    }
++    else ret = window_from_point( hwnd, pos, hittest, TRUE );
+     if (ret && ret == tracking->last_mouse_message_hwnd)
+     {
+         *hittest = tracking->last_mouse_message_hittest;
+@@ -2042,7 +2051,9 @@ BOOL set_capture_window( HWND hwnd, UINT gui_flags, HWND *prev_ret )
+         if (hwnd)
+             NtUserNotifyWinEvent( EVENT_SYSTEM_CAPTURESTART, hwnd, OBJID_WINDOW, 0 );
+ 
+-        if (previous)
++        /* Windows does not send WM_CAPTURECHANGED when the capture is set again to the
++         * window that already holds it (Wine bug 27403; SOLIDWORKS PropertyManager buttons) */
++        if (previous && previous != hwnd)
+             send_message( previous, WM_CAPTURECHANGED, 0, (LPARAM)hwnd );
+ 
+         if (prev_ret) *prev_ret = previous;

@@ -1,0 +1,67 @@
+# shellcheck shell=bash
+# Common configuration for solidworks-linux scripts. Source this file.
+#
+# Everything bulky or machine-specific (the copied Windows install, the Wine build,
+# the Wine prefix, extracted registry data) lives in SWL_DATA, never in the repository.
+
+SWL_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SWL_DATA="${SWL_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/solidworks-linux}"
+
+# Windows side (read-only source of the installed SOLIDWORKS)
+SWL_WIN_MNT="${SWL_WIN_MNT:-}"            # e.g. /run/media/$USER/Windows; auto-detected if empty
+SWL_WIN_USER="${SWL_WIN_USER:-}"          # Windows profile name; defaults to the Linux user name
+
+# Wine
+SWL_WINE_TAG="${SWL_WINE_TAG:-wine-11.23}"
+SWL_WINE_SRC="${SWL_WINE_SRC:-$SWL_DATA/wine-src}"
+SWL_WINE_BUILD="${SWL_WINE_BUILD:-$SWL_DATA/wine-build}"
+SWL_WINE_DIR="${SWL_WINE_DIR:-$SWL_DATA/wine-install}"
+
+# Prefix and copied data
+export WINEPREFIX="${WINEPREFIX:-$SWL_DATA/prefix}"
+SWL_WINCOPY="${SWL_WINCOPY:-$SWL_DATA/wincopy}"
+SWL_REGOUT="${SWL_REGOUT:-$SWL_DATA/reg}"
+SWL_LOGS="${SWL_LOGS:-$SWL_DATA/logs}"
+
+export WINEARCH=win64
+
+swl_log()  { printf '\033[1;34m[swl]\033[0m %s\n' "$*" >&2; }
+swl_warn() { printf '\033[1;33m[swl] warning:\033[0m %s\n' "$*" >&2; }
+swl_die()  { printf '\033[1;31m[swl] error:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# Use the patched Wine if it has been built, else fail loudly (system Wine lacks the fixes).
+swl_use_wine() {
+    if [[ -x "$SWL_WINE_DIR/bin/wine" ]]; then
+        export PATH="$SWL_WINE_DIR/bin:$PATH"
+        export WINE="$SWL_WINE_DIR/bin/wine" WINESERVER="$SWL_WINE_DIR/bin/wineserver"
+    elif [[ "${SWL_ALLOW_SYSTEM_WINE:-0}" == 1 ]]; then
+        swl_warn "patched Wine not built; using system Wine (UI bugs expected)"
+        export WINE="$(command -v wine)" WINESERVER="$(command -v wineserver)"
+    else
+        swl_die "patched Wine not found in $SWL_WINE_DIR (run scripts/02-build-wine.sh)"
+    fi
+}
+
+# Find the Windows partition mount containing SOLIDWORKS.
+swl_find_windows() {
+    if [[ -n "$SWL_WIN_MNT" ]]; then return; fi
+    local m
+    for m in /run/media/"$USER"/* /mnt/* /media/"$USER"/*; do
+        if [[ -d "$m/Program Files/SOLIDWORKS Corp/SOLIDWORKS" ]]; then SWL_WIN_MNT="$m"; return; fi
+    done
+    swl_die "Windows partition with SOLIDWORKS not found; mount it (read-only is fine) and/or set SWL_WIN_MNT"
+}
+
+# Match Wine's DPI to the desktop's X11 DPI (Xft.dpi; e.g. 168 for 175% scaling in KDE), so the
+# SOLIDWORKS UI has the same physical size as other apps. SWL_DPI overrides.
+swl_sync_dpi() {
+    local dpi="${SWL_DPI:-}" cur
+    [[ -n "$dpi" ]] || dpi=$(xrdb -query 2>/dev/null | awk '/^Xft.dpi:/{printf "%d", $2}')
+    [[ "$dpi" =~ ^[0-9]+$ ]] || return 0
+    cur=$(WINEDEBUG=-all wine reg query 'HKCU\Control Panel\Desktop' /v LogPixels 2>/dev/null | awk '/LogPixels/{print $3}')
+    if [[ "$cur" != "$(printf '0x%x' "$dpi")" ]]; then
+        swl_log "setting Wine DPI to $dpi"
+        WINEDEBUG=-all wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d "$dpi" /f >/dev/null 2>&1
+        WINEDEBUG=-all wine reg add 'HKLM\System\CurrentControlSet\Hardware Profiles\Current\Software\Fonts' /v LogPixels /t REG_DWORD /d "$dpi" /f >/dev/null 2>&1
+    fi
+}

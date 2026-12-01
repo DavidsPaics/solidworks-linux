@@ -1,0 +1,20 @@
+Subject: server: Keep cross-process child windows out of the parent's window surface
+
+diff --git a/server/window.c b/server/window.c
+index 086a77b..183e572 100644
+--- a/server/window.c
++++ b/server/window.c
+@@ -2865,6 +2865,13 @@ DECL_HANDLER(set_window_pos)
+     }
+ 
+     win->paint_flags = (win->paint_flags & ~PAINT_CLIENT_FLAGS) | (req->paint_flags & PAINT_CLIENT_FLAGS);
++    /* A child window drawn by another process (e.g. a WebView2 page hosted in an app window)
++     * can't use its parent's window surface and is drawn straight to the native window: keep
++     * it out of the parent's surface, as for OpenGL/Vulkan children, or the parent's next
++     * surface flush paints over it. */
++    if (!is_toplevel( win ) && win->thread && win->parent->thread &&
++        win->thread->process != win->parent->thread->process)
++        win->paint_flags |= PAINT_HAS_PIXEL_FORMAT;
+     if (win->paint_flags & PAINT_HAS_PIXEL_FORMAT) update_pixel_format_flags( win );
+ 
+     old_visible = is_visible( win );

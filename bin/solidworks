@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Start SOLIDWORKS. Linux file paths given as arguments are converted to Windows paths,
+# so this works as a file-manager "Open with" handler:  solidworks ~/part.SLDPRT
+#
+# Environment:
+#   SWL_DEBUG=1     verbose Wine log (err+all, seh, loaddll) in $SWL_LOGS
+#   WINEDEBUG=...   explicit Wine debug channels
+set -euo pipefail
+source "$(dirname "$(readlink -f "$0")")/../lib/common.sh"
+swl_use_wine
+
+SW_DIR="$WINEPREFIX/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS"
+[[ -f "$SW_DIR/SLDWORKS.exe" ]] || swl_die "SOLIDWORKS not found in the prefix (run scripts/04-populate-prefix.sh)"
+
+if [[ -z "${WINEDEBUG:-}" ]]; then
+    if [[ "${SWL_DEBUG:-0}" == 1 ]]; then export WINEDEBUG="err+all,+seh,+loaddll,fixme-all"
+    else export WINEDEBUG="err+all,fixme-all,warn-all"; fi
+fi
+
+args=()
+for a in "$@"; do
+    if [[ "$a" != /* && "$a" != ./* && "$a" != ../* ]] || [[ ! -e "$a" ]]; then args+=("$a"); continue; fi
+    args+=("$(winepath -w "$(readlink -f "$a")")")
+done
+
+swl_sync_dpi
+mkdir -p "$SWL_LOGS"
+log="$SWL_LOGS/solidworks-$(date +%Y%m%d-%H%M%S).log"
+ln -sfn "$(basename "$log")" "$SWL_LOGS/solidworks-latest.log"
+swl_log "log: $log"
+cd "$SW_DIR"
+exec wine "C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\SLDWORKS.exe" "${args[@]}" >>"$log" 2>&1

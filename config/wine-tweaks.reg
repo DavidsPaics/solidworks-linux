@@ -1,0 +1,31 @@
+Windows Registry Editor Version 5.00
+
+; Wine/prefix settings for SOLIDWORKS. See docs/FIXES.md for the reason behind each.
+
+; OpenGL through GLX instead of EGL (EGL backend gave black/hung viewports in earlier testing)
+[HKEY_CURRENT_USER\Software\Wine\X11 Driver]
+"UseEGL"="N"
+
+; No winedbg crash popups; crashes are in the launcher log
+[HKEY_CURRENT_USER\Software\Wine\WineDbg]
+"ShowCrashDialog"=dword:00000000
+
+; WPF (used by parts of the SOLIDWORKS UI and eDrawings) renders in software:
+; its Direct3D 9 path gives black windows under Wine
+[HKEY_CURRENT_USER\Software\Microsoft\Avalon.Graphics]
+"DisableHWAcceleration"=dword:00000001
+
+; WebView2 (welcome dialog, sign-in pages): no sandbox and no GPU process under Wine.
+; Must be a machine policy: SOLIDWORKS' WebView2Loader ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+[HKEY_LOCAL_MACHINE\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments]
+"*"="--no-sandbox --disable-gpu --disable-gpu-compositing"
+
+[HKEY_CURRENT_USER\Software\Wine\AppDefaults\msedgewebview2.exe]
+"Version"="win7"
+
+; Report .NET Framework 4.8.1 (winetricks installs 4.8, which runs everything needed)
+[HKEY_LOCAL_MACHINE\Software\Microsoft\NET Framework Setup\NDP\v4\Full]
+"Release"=dword:00082348
+
+[HKEY_LOCAL_MACHINE\Software\Wow6432Node\Microsoft\NET Framework Setup\NDP\v4\Full]
+"Release"=dword:00082348

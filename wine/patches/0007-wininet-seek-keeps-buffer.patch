@@ -1,0 +1,25 @@
+Subject: wininet: Keep buffered response data when InternetSetFilePointer seeks within it
+
+diff --git a/dlls/wininet/http.c b/dlls/wininet/http.c
+index 5f3a586..f27ec44 100644
+--- a/dlls/wininet/http.c
++++ b/dlls/wininet/http.c
+@@ -3271,8 +3271,17 @@ static DWORD HTTPREQ_SetFilePointer(object_header_t *hdr, LONG lDistanceToMove,
+     }
+ 
+     if(err == ERROR_SUCCESS) {
++        if(res >= req->content_pos && res - req->content_pos <= req->read_size) {
++            /* the new position lies within the data already buffered: keep it. Responses sent
++             * with no-store have no cache file to re-read them from (SOLIDWORKS Installation
++             * Manager / activation server checks seek to 0 before their first read) */
++            DWORD skip = res - req->content_pos;
++            req->read_pos += skip;
++            req->read_size -= skip;
++        }else {
++            req->read_pos = req->read_size = 0;
++        }
+         req->content_pos = res;
+-        req->read_pos = req->read_size = 0;
+     }
+ 
+     LeaveCriticalSection(&req->read_section);

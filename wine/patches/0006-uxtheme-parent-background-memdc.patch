@@ -1,0 +1,62 @@
+Subject: uxtheme: Let the parent paint DrawThemeParentBackground into a memory DC
+
+diff --git a/dlls/uxtheme/draw.c b/dlls/uxtheme/draw.c
+index 2a1f023..672da89 100644
+--- a/dlls/uxtheme/draw.c
++++ b/dlls/uxtheme/draw.c
+@@ -97,7 +97,47 @@ BOOL WINAPI IsThemeDialogTextureEnabled(HWND hwnd)
+ /***********************************************************************
+  *      DrawThemeParentBackground                           (UXTHEME.@)
+  */
++static HRESULT draw_parent_background(HWND hwnd, HDC hdc, RECT *prc);
++
+ HRESULT WINAPI DrawThemeParentBackground(HWND hwnd, HDC hdc, RECT *prc)
++{
++    /* Let the parent paint into a private memory DC, then copy the result back.
++     * On Windows themed controls paint through buffered-paint memory DCs, so the parent
++     * never sees the control's window DC; some apps (SOLIDWORKS PropertyManager pages)
++     * call ReleaseDC() on the DC they get in WM_PRINTCLIENT, which would otherwise disable
++     * the control's paint DC and leave check boxes blank. */
++    RECT client, r;
++    HDC mem;
++    HBITMAP bmp, old;
++    HRESULT hr;
++
++    TRACE("(%p,%p,%p)\n", hwnd, hdc, prc);
++    if (!hwnd || !hdc || !GetClientRect(hwnd, &client) || client.right <= 0 || client.bottom <= 0)
++        return draw_parent_background(hwnd, hdc, prc);
++    if (!(mem = CreateCompatibleDC(hdc))) return draw_parent_background(hwnd, hdc, prc);
++    if (!(bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom)))
++    {
++        DeleteDC(mem);
++        return draw_parent_background(hwnd, hdc, prc);
++    }
++    old = SelectObject(mem, bmp);
++    if (!BitBlt(mem, 0, 0, client.right, client.bottom, hdc, 0, 0, SRCCOPY))
++    {
++        SelectObject(mem, old);
++        DeleteObject(bmp);
++        DeleteDC(mem);
++        return draw_parent_background(hwnd, hdc, prc);
++    }
++    hr = draw_parent_background(hwnd, mem, prc);
++    r = prc ? *prc : client;
++    BitBlt(hdc, r.left, r.top, r.right - r.left, r.bottom - r.top, mem, r.left, r.top, SRCCOPY);
++    SelectObject(mem, old);
++    DeleteObject(bmp);
++    DeleteDC(mem);
++    return hr;
++}
++
++static HRESULT draw_parent_background(HWND hwnd, HDC hdc, RECT *prc)
+ {
+     RECT rt;
+     POINT org;
+@@ -105,7 +145,6 @@ HRESULT WINAPI DrawThemeParentBackground(HWND hwnd, HDC hdc, RECT *prc)
+     HRGN clip = NULL;
+     int hasClip = -1;
+ 
+-    TRACE("(%p,%p,%p)\n", hwnd, hdc, prc);
+     hParent = GetParent(hwnd);
+     if(!hParent)
+         return S_OK;

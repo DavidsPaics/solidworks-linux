@@ -1,0 +1,39 @@
+Subject: mountmgr: Report the system disk's serial number for PhysicalDrive0 (FlexNet computer identifier)
+
+diff --git a/dlls/mountmgr.sys/device.c b/dlls/mountmgr.sys/device.c
+index c972498..4834e93 100644
+--- a/dlls/mountmgr.sys/device.c
++++ b/dlls/mountmgr.sys/device.c
+@@ -946,6 +946,8 @@ static BOOL get_volume_device_info( struct volume *volume )
+     return TRUE;
+ }
+ 
++static struct disk_device *harddisk0;  /* \\.\PhysicalDrive0, not assigned to any drive */
++
+ /* set disk serial for dos devices that reside on a given Unix device */
+ static void set_dos_devices_disk_serial( struct volume *volume )
+ {
+@@ -965,6 +967,14 @@ static void set_dos_devices_disk_serial( struct volume *volume )
+         {
+             free( drive->volume->device->disk_serial );
+             drive->volume->device->disk_serial = strdup( volume->device->disk_serial );
++            /* On Windows PhysicalDrive0 is normally the system disk: report the serial of the
++             * disk holding C: for it, so software that identifies the machine by its system
++             * disk (e.g. FlexNet licensing) finds a real serial number. */
++            if (drive->drive == 2 && harddisk0)
++            {
++                free( harddisk0->disk_serial );
++                harddisk0->disk_serial = strdup( volume->device->disk_serial );
++            }
+         }
+     }
+ }
+@@ -2128,7 +2138,7 @@ NTSTATUS WINAPI disk_driver_entry( DRIVER_OBJECT *driver, UNICODE_STRING *path )
+     driver->MajorFunction[IRP_MJ_QUERY_VOLUME_INFORMATION] = disk_query_volume;
+ 
+     /* create a harddisk0 device that isn't assigned to any drive */
+-    create_disk_device( DEVICE_HARDDISK, &device, NULL );
++    if (!create_disk_device( DEVICE_HARDDISK, &device, NULL )) harddisk0 = device;
+ 
+     create_drive_devices();
+ 

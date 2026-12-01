@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Build a private, patched Wine for SOLIDWORKS. The system Wine is not touched.
+#
+# Fetches $SWL_WINE_TAG from WineHQ, applies wine/patches/*.patch, and installs to
+# $SWL_WINE_DIR. Re-running rebuilds incrementally (uses ccache when installed).
+#
+# Build dependencies (Arch): base-devel mingw-w64-gcc git and Wine's makedepends, e.g.
+#   sudo pacman -S --needed base-devel mingw-w64-gcc git alsa-lib ffmpeg gnutls gst-plugins-base-libs \
+#     libcups libgphoto2 libpulse libxcomposite libxinerama libxxf86vm mesa opencl-headers \
+#     opencl-icd-loader pcsclite perl samba sane sdl2 unixodbc v4l-utils vulkan-headers vulkan-icd-loader
+set -euo pipefail
+source "$(dirname "$0")/../lib/common.sh"
+mkdir -p "$SWL_DATA" "$SWL_LOGS"
+
+if [[ ! -d "$SWL_WINE_SRC/.git" ]]; then
+    swl_log "cloning $SWL_WINE_TAG"
+    git clone --depth 1 --branch "$SWL_WINE_TAG" https://gitlab.winehq.org/wine/wine.git "$SWL_WINE_SRC"
+fi
+
+cd "$SWL_WINE_SRC"
+have=$(git describe --tags --exact-match 2>/dev/null || true)
+[[ "$have" == "$SWL_WINE_TAG" ]] || swl_die "$SWL_WINE_SRC is at '$have', expected $SWL_WINE_TAG (remove it to re-clone)"
+
+# (Re)apply patches onto a clean tree, keeping mtimes of unchanged files so make stays incremental.
+stamp="$SWL_WINE_SRC/.swl-patches"
+want=$(cat "$SWL_REPO"/wine/patches/*.patch | sha256sum | cut -d' ' -f1)
+if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
+    swl_log "applying patches"
+    git diff --name-only | xargs -r git checkout --
+    for p in "$SWL_REPO"/wine/patches/*.patch; do
+        swl_log "  $(basename "$p")"
+        git apply "$p"
+    done
+    echo "$want" > "$stamp"
+fi
+
+mkdir -p "$SWL_WINE_BUILD"
+cd "$SWL_WINE_BUILD"
+if command -v ccache >/dev/null; then
+    export CC="ccache gcc" CROSSCC="ccache x86_64-w64-mingw32-gcc"
+fi
+if [[ ! -f Makefile ]]; then
+    swl_log "configuring"
+    CROSSCFLAGS="-O2 -pipe -g" "$SWL_WINE_SRC/configure" --prefix="$SWL_WINE_DIR" \
+        --disable-tests --enable-archs=x86_64,i386 --enable-build-id > "$SWL_LOGS/wine-configure.log" 2>&1 \
+        || swl_die "configure failed, see $SWL_LOGS/wine-configure.log"
+fi
+swl_log "building (log: $SWL_LOGS/wine-build.log)"
+nice make -j"$(nproc)" > "$SWL_LOGS/wine-build.log" 2>&1 || swl_die "build failed, see $SWL_LOGS/wine-build.log"
+make install > "$SWL_LOGS/wine-install.log" 2>&1 || swl_die "install failed"
+# Give the installed wine.inf a stable mtime (that of its source). Wine updates a prefix whenever
+# wine.inf is newer than the prefix's .update-timestamp; with native .NET in the prefix that update
+# pops up "rundll32.exe - This application could not be started" (wine.inf re-registers mscoree.dll).
+# This way only real wine.inf changes trigger an update.
+touch -r "$SWL_WINE_SRC/loader/wine.inf.in" "$SWL_WINE_DIR/share/wine/wine.inf"
+if [[ -f "$WINEPREFIX/.update-timestamp" && "$(cat "$WINEPREFIX/.update-timestamp")" != disable ]]; then
+    stat -c %Y "$SWL_WINE_DIR/share/wine/wine.inf" > "$WINEPREFIX/.update-timestamp"
+fi
+swl_log "installed: $("$SWL_WINE_DIR/bin/wine" --version) in $SWL_WINE_DIR"

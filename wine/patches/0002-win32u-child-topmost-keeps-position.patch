@@ -1,0 +1,21 @@
+Subject: win32u: Ignore position and size for child windows moved with HWND_TOPMOST/NOTOPMOST
+
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index 557b8b9..0d1f6ea 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -4141,8 +4141,13 @@ BOOL set_window_pos( WINDOWPOS *winpos, int parent_x, int parent_y )
+ 
+         if (winpos->hwndInsertAfter == HWND_TOPMOST || winpos->hwndInsertAfter == HWND_NOTOPMOST)
+         {
+-            HWND parent = NtUserGetAncestor( NtUserGetAncestor( winpos->hwnd, GA_ROOT ), GA_PARENT );
++            HWND root = NtUserGetAncestor( winpos->hwnd, GA_ROOT );
++            HWND parent = NtUserGetAncestor( root, GA_PARENT );
+             if (parent == get_hwnd_message_parent()) return TRUE;
++            /* Windows ignores position and size for a child window moved with
++             * HWND_TOPMOST/HWND_NOTOPMOST (see user32 test_SetWindowPos). SOLIDWORKS
++             * PropertyManager group headers otherwise drift on every repaint. */
++            if (root != winpos->hwnd) winpos->flags |= SWP_NOMOVE | SWP_NOSIZE;
+         }
+         else if (winpos->hwndInsertAfter != HWND_TOP && winpos->hwndInsertAfter != HWND_BOTTOM)
+         {

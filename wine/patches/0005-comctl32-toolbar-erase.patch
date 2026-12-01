@@ -1,0 +1,33 @@
+Subject: comctl32/toolbar: Erase background when painting into a supplied DC; fill before parent erase
+
+diff --git a/dlls/comctl32/toolbar.c b/dlls/comctl32/toolbar.c
+index b42e3e0..1e56b14 100644
+--- a/dlls/comctl32/toolbar.c
++++ b/dlls/comctl32/toolbar.c
+@@ -5439,6 +5439,13 @@ TOOLBAR_DoEraseBackground (TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam)
+ 	HDC hdc = (HDC)wParam;
+ 	HWND parent;
+ 
++	RECT rcClient;
++
++	/* Fill with the class background first: a parent can claim the erase without painting
++	 * anything (SOLIDWORKS' main frame does), which would leave the toolbar black. */
++	GetClientRect(infoPtr->hwndSelf, &rcClient);
++	FillRect(hdc, &rcClient, GetSysColorBrush(COLOR_BTNFACE));
++
+ 	pt.x = 0;
+ 	pt.y = 0;
+ 	parent = GetParent(infoPtr->hwndSelf);
+@@ -6468,6 +6475,12 @@ TOOLBAR_Paint (TOOLBAR_INFO *infoPtr, WPARAM wParam)
+ 
+     TRACE("psrect=(%s)\n", wine_dbgstr_rect(&ps.rcPaint));
+ 
++    /* Painting into a caller-supplied DC (WM_PRINTCLIENT, or WM_PAINT with a DC) gets no
++     * WM_ERASEBKGND from BeginPaint: erase here, as Windows does (transparent toolbars are
++     * erased by TOOLBAR_Refresh itself). */
++    if (wParam && infoPtr->bDoRedraw && !(infoPtr->dwStyle & TBSTYLE_TRANSPARENT))
++        TOOLBAR_DoEraseBackground(infoPtr, wParam, 0);
++
+     TOOLBAR_Refresh (infoPtr, hdc, &ps);
+     if (!wParam) EndPaint (infoPtr->hwndSelf, &ps);
+ 

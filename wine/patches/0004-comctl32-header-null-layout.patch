@@ -1,0 +1,15 @@
+Subject: comctl32/header: Return FALSE for HDM_LAYOUT with NULL HDLAYOUT
+
+diff --git a/dlls/comctl32/header.c b/dlls/comctl32/header.c
+index 2543e0a..e86f7dd 100644
+--- a/dlls/comctl32/header.c
++++ b/dlls/comctl32/header.c
+@@ -1495,6 +1495,8 @@ HEADER_InsertItemT (HEADER_INFO *infoPtr, INT nItem, const HDITEMW *phdi, BOOL b
+ static LRESULT
+ HEADER_Layout (HEADER_INFO *infoPtr, LPHDLAYOUT lpLayout)
+ {
++    /* Windows returns FALSE for a NULL HDLAYOUT (sent by a SOLIDWORKS task pane) */
++    if (!lpLayout || !lpLayout->pwpos || !lpLayout->prc) return FALSE;
+     lpLayout->pwpos->hwndInsertAfter = 0;
+     lpLayout->pwpos->x = lpLayout->prc->left;
+     lpLayout->pwpos->y = lpLayout->prc->top;
