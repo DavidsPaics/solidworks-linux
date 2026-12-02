@@ -1,0 +1,43 @@
+Subject: win32u: Add a 'mousebtn' debug channel tracing mouse button dispatch and capture changes (diagnostics only)
+
+diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
+index b6abebb..051fea8 100644
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -40,6 +40,7 @@
+ WINE_DEFAULT_DEBUG_CHANNEL(msg);
+ WINE_DECLARE_DEBUG_CHANNEL(key);
+ WINE_DECLARE_DEBUG_CHANNEL(relay);
++WINE_DECLARE_DEBUG_CHANNEL(mousebtn);
+ 
+ #define QS_DRIVER       0x80000000
+ #define QS_HARDWARE     0x40000000
+@@ -2637,6 +2638,9 @@ static BOOL process_mouse_message( MSG *msg, UINT hw_id, ULONG_PTR extra_info, H
+         }
+     }
+ 
++    if (msg->message != WM_MOUSEMOVE)
++        TRACE_(mousebtn)( "msg %04x pt %s -> hwnd %p (capture %p) remove %d filter %p %04x-%04x\n", msg->message,
++                          wine_dbgstr_point(&msg->pt), msg->hwnd, info.hwndCapture, remove, hwnd_filter, first, last );
+     if (!msg->hwnd || !is_current_thread_window( msg->hwnd ))
+     {
+         accept_hardware_message( hw_id );
+diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -39,6 +39,7 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(win);
+ WINE_DECLARE_DEBUG_CHANNEL(keyboard);
++WINE_DECLARE_DEBUG_CHANNEL(mousebtn);
+ 
+ #define HIMETRIC_PER_INCH 2540
+ 
+@@ -2041,6 +2042,7 @@
+     }
+     SERVER_END_REQ;
+ 
++    TRACE_(mousebtn)( "capture %p -> %p (flags %#x) ret %d\n", previous, hwnd, gui_flags, ret );
+     if (ret)
+     {
+         user_driver->pSetCapture( NtUserGetAncestor( hwnd, GA_ROOT ), gui_flags, NtUserGetAncestor( previous, GA_ROOT ) );

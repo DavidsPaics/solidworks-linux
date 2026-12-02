@@ -24,6 +24,9 @@ for a in "$@"; do
 done
 
 swl_sync_dpi
+swl_gl_identity
+swl_realview
+swl_sw_settings
 mkdir -p "$SWL_LOGS"
 log="$SWL_LOGS/solidworks-$(date +%Y%m%d-%H%M%S).log"
 ln -sfn "$(basename "$log")" "$SWL_LOGS/solidworks-latest.log"

@@ -1,0 +1,37 @@
+Subject: opengl32/win32u: Allow overriding GL_VENDOR/GL_RENDERER/GL_VERSION with WINE_GL_VENDOR/WINE_GL_RENDERER/WINE_GL_VERSION
+
+diff --git a/dlls/opengl32/unix_wgl.c b/dlls/opengl32/unix_wgl.c
+index 142eefb..05cd6fc 100644
+--- a/dlls/opengl32/unix_wgl.c
++++ b/dlls/opengl32/unix_wgl.c
+@@ -469,11 +469,15 @@ static void init_client_context( TEB *teb, struct opengl_client_context *client,
+     if (!funcs->p_wglQueryCurrentRendererStringWINE) vendor = NULL;
+     else vendor = funcs->p_wglQueryCurrentRendererStringWINE( WGL_RENDERER_VENDOR_ID_WINE );
+     if (!vendor) vendor = (const char *)funcs->p_glGetString( GL_VENDOR );
++    /* Allow overriding the strings applications see, e.g. so that a CAD application matches
++     * the GPU against its certified/allow lists the way it does with the vendor's Windows driver */
++    if (getenv( "WINE_GL_VENDOR" ) && *getenv( "WINE_GL_VENDOR" )) vendor = getenv( "WINE_GL_VENDOR" );
+     lstrcpynA( client->vendor_name, vendor, ARRAY_SIZE(client->vendor_name) );
+ 
+     if (!funcs->p_wglQueryCurrentRendererStringWINE) device = NULL;
+     else device = funcs->p_wglQueryCurrentRendererStringWINE( WGL_RENDERER_DEVICE_ID_WINE );
+     if (!device) device = (const char *)funcs->p_glGetString( GL_RENDERER );
++    if (getenv( "WINE_GL_RENDERER" ) && *getenv( "WINE_GL_RENDERER" )) device = getenv( "WINE_GL_RENDERER" );
+     lstrcpynA( client->device_name, device, ARRAY_SIZE(client->device_name) );
+ 
+     if (is_win64 && is_wow64() && !ctx->extensions[GL_MESA_map_buffer_client_pointer] &&
+diff --git a/dlls/win32u/opengl.c b/dlls/win32u/opengl.c
+index 1068286..48d2b8a 100644
+--- a/dlls/win32u/opengl.c
++++ b/dlls/win32u/opengl.c
+@@ -332,6 +332,10 @@ static void opengl_context_init( struct opengl_context *context )
+ 
+         if ((len = strlen( str )) >= ARRAY_SIZE(client->version_str)) FIXME( "version_str buffer too small, need %zu\n", len );
+         lstrcpynA( client->version_str, str, ARRAY_SIZE(client->version_str) );
++        /* see WINE_GL_VENDOR/WINE_GL_RENDERER in opengl32: some applications read the driver
++         * version from GL_VERSION, in the format of the vendor's Windows driver */
++        if (getenv( "WINE_GL_VERSION" ) && *getenv( "WINE_GL_VERSION" ))
++            lstrcpynA( client->version_str, getenv( "WINE_GL_VERSION" ), ARRAY_SIZE(client->version_str) );
+ 
+         client->extensions[GL_EXT_memory_object_win32] = context->extensions[GL_EXT_memory_object_fd];
+         client->extensions[GL_EXT_semaphore_win32] = context->extensions[GL_EXT_semaphore_fd];

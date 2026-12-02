@@ -83,3 +83,55 @@ swl_sync_dpi() {
     wineserver -k 2>/dev/null || true   # re-enumerate displays with the new DPI on next start
     sleep 1
 }
+
+# Present the GPU to SOLIDWORKS with the vendor/renderer strings the vendor's Windows driver uses
+# (Mesa: "AMD" / "AMD Radeon RX 9060 XT (radeonsi, gfx1200, ...)"; Windows: "ATI Technologies Inc." /
+# "AMD Radeon RX 9060 XT"). SOLIDWORKS keys its graphics allow-list and RealView on these strings.
+# Needs patch 0010 (WINE_GL_VENDOR/WINE_GL_RENDERER). SWL_GL_IDENTITY=0 disables it.
+swl_gl_identity() {
+    [[ "${SWL_GL_IDENTITY:-1}" == 1 ]] || return 0
+    [[ -n "${WINE_GL_RENDERER:-}" ]] && return 0
+    command -v glxinfo >/dev/null || { swl_warn "glxinfo (mesa-utils) not found: GPU identity not set"; return 0; }
+    local info r
+    info=$(glxinfo -B 2>/dev/null)
+    r=$(sed -n 's/^OpenGL renderer string: //p' <<<"$info")
+    case "$r" in
+        *radeonsi*|*Radeon*|AMD*)
+            # AMD's Windows driver reports e.g. "4.6.261008 Compatibility Profile Context 26.10.1.261008"
+            # (Adrenalin 26.10.1). SOLIDWORKS matches the "4.6.<build>" part against its allow-list
+            # ("4.6.0" from older drivers does not qualify). SWL_AMD_GL_VERSION to change it.
+            export WINE_GL_VENDOR="ATI Technologies Inc." WINE_GL_RENDERER="${r%% (*}" SWL_RV_FAMILY=R420
+            export WINE_GL_VERSION="${SWL_AMD_GL_VERSION:-4.6.261008 Compatibility Profile Context 26.10.1.261008}" ;;
+        *Intel*)
+            r="${r#Mesa }"; export WINE_GL_VENDOR="Intel" WINE_GL_RENDERER="${r%% (*}" SWL_RV_FAMILY=Other ;;
+        *) return 0 ;;   # NVIDIA's driver already reports Windows-identical strings
+    esac
+    swl_log "GPU identity for SOLIDWORKS: $WINE_GL_VENDOR / $WINE_GL_RENDERER / $WINE_GL_VERSION"
+    # SOLIDWORKS caches its graphics validation in AllowList\Current and only redoes it when the
+    # vendor or renderer change: clear it whenever the identity we present changes.
+    local stamp="$WINEPREFIX/.swl-gl-identity" ident="$WINE_GL_VENDOR|$WINE_GL_RENDERER|$WINE_GL_VERSION"
+    if [[ "$(cat "$stamp" 2>/dev/null)" != "$ident" ]]; then
+        WINEDEBUG=-all wine reg delete 'HKCU\Software\SolidWorks\AllowList\Current' /f >/dev/null 2>&1 || true
+        echo "$ident" > "$stamp"
+    fi
+}
+
+# Enable RealView for the detected GPU (SWL_REALVIEW=0 to skip): the usual allow-list entry
+# Gl2Shaders\<family>\<renderer>, as people do on Windows for non-certified cards.
+swl_realview() {
+    [[ "${SWL_REALVIEW:-1}" == 1 && -n "${WINE_GL_RENDERER:-}" && -n "${SWL_RV_FAMILY:-}" ]] || return 0
+    local key="HKCU\\Software\\SolidWorks\\AllowList\\Gl2Shaders\\$SWL_RV_FAMILY\\$WINE_GL_RENDERER"
+    grep -qF "Gl2Shaders\\\\$SWL_RV_FAMILY\\\\$WINE_GL_RENDERER]" "$WINEPREFIX/user.reg" 2>/dev/null && return 0
+    swl_log "enabling RealView for $WINE_GL_RENDERER"
+    WINEDEBUG=-all wine reg add "$key" /v Workarounds /t REG_DWORD /d 0x30408 /f >/dev/null 2>&1 || true
+}
+
+# SOLIDWORKS settings that must differ from Windows under Wine (applied on every start).
+#  - "Use Performance Pipeline 2020" (Tools > Options > Performance > Enhanced graphics performance):
+#    the OpenGL 4 pipeline renders a black viewport under Wine for now. SWL_PERF_PIPELINE=1 to allow it.
+swl_sw_settings() {
+    if [[ "${SWL_PERF_PIPELINE:-0}" != 1 ]]; then
+        WINEDEBUG=-all wine reg add 'HKCU\Software\SolidWorks\SOLIDWORKS 2026\Performance' \
+            /v 'Use Performance Pipeline 2020' /t REG_DWORD /d 0 /f >/dev/null 2>&1 || true
+    fi
+}

@@ -72,20 +72,11 @@ if [[ "$WU" != "$PU" ]]; then
     swl_warn "Windows profile '$WU' differs from '$PU': user paths in settings may need fixing"
 fi
 
-# 4. fonts
-if compgen -G "$W/fonts/*.ttf" >/dev/null; then
-    swl_log "fonts"
-    cp -u "$W"/fonts/*.ttf "$C/windows/Fonts/"
-    {
-        echo "Windows Registry Editor Version 5.00"; echo
-        echo '[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\Fonts]'
-        for f in "$W"/fonts/*.ttf; do
-            n=$(basename "$f")
-            name=$(fc-scan --format '%{fullname[0]}' "$f" 2>/dev/null || echo "${n%.ttf}")
-            printf '"%s (TrueType)"="%s"\n' "$name" "$n"
-        done
-    } > "$SWL_DATA/fonts.reg"
-    wine regedit /S "$(winepath -w "$SWL_DATA/fonts.reg")"
+# 4. fonts: Wine loads every font in C:\windows\Fonts at start-up; Windows' own versions replace
+#    the older winetricks corefonts copies
+if compgen -G "$W/fonts/*" >/dev/null; then
+    swl_log "fonts ($(ls "$W/fonts" | wc -l))"
+    cp -f "$W"/fonts/* "$C/windows/Fonts/"
 fi
 wineserver -w || true
 swl_log "prefix populated"

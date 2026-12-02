@@ -40,13 +40,12 @@ if [[ -d "$WV" ]]; then
     [[ -n "$ver" ]] && cp_tree "Program Files (x86)/Microsoft/EdgeWebView/Application/$ver"
 fi
 
-# Windows UI fonts (Segoe UI etc.) from the user's own Windows, for correct UI metrics
+# Fonts from the user's own Windows: Segoe UI etc. for the UI, and fonts documents use
+# (Century Gothic is SOLIDWORKS' default annotation font; it ships with Office, not Windows).
 mkdir -p "$SWL_WINCOPY/fonts"
-for f in segoeui.ttf segoeuib.ttf segoeuii.ttf segoeuil.ttf segoeuisl.ttf segoeuiz.ttf seguibl.ttf seguibli.ttf \
-         seguili.ttf seguisb.ttf seguisbi.ttf seguisli.ttf seguisym.ttf seguiemj.ttf seguihis.ttf segmdl2.ttf \
-         SegoeIcons.ttf tahoma.ttf tahomabd.ttf micross.ttf consola.ttf consolab.ttf consolai.ttf consolaz.ttf; do
-    [[ -f "$M/Windows/Fonts/$f" ]] && cp -u "$M/Windows/Fonts/$f" "$SWL_WINCOPY/fonts/"
-done
+swl_log "copy: Windows fonts"
+rsync -a --include='*.[tT][tT][fF]' --include='*.[tT][tT][cC]' --include='*.[oO][tT][fF]' --exclude='*' \
+    "$M/Windows/Fonts/" "$SWL_WINCOPY/fonts/"
 
 # Registry hives (read-only copies)
 cp "$M/Windows/System32/config/SOFTWARE" "$SWL_WINCOPY/hives/SOFTWARE"

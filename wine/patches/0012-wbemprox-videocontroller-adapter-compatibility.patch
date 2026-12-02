@@ -1,0 +1,35 @@
+Subject: wbemprox: Report the driver provider as Win32_VideoController.AdapterCompatibility
+
+diff --git a/dlls/wbemprox/builtin.c b/dlls/wbemprox/builtin.c
+index 648a630..113a59c 100644
+--- a/dlls/wbemprox/builtin.c
++++ b/dlls/wbemprox/builtin.c
+@@ -4856,6 +4856,19 @@ static const WCHAR *convert_driverdate( const WCHAR *date )
+     return ret;
+ }
+ 
++/* Windows reports the driver provider as AdapterCompatibility */
++static const WCHAR *get_videocontroller_adapter_compatibility( const WCHAR *pnpdevice_id )
++{
++    const WCHAR *ven = pnpdevice_id ? wcsstr( pnpdevice_id, L"VEN_" ) : NULL;
++    if (ven)
++    {
++        if (!wcsnicmp( ven + 4, L"1002", 4 )) return L"Advanced Micro Devices, Inc.";
++        if (!wcsnicmp( ven + 4, L"10DE", 4 )) return L"NVIDIA";
++        if (!wcsnicmp( ven + 4, L"8086", 4 )) return L"Intel Corporation";
++    }
++    return L"(Standard display types)";
++}
++
+ static enum fill_status fill_videocontroller( struct table *table, const struct expr *cond )
+ {
+     struct record_videocontroller *rec;
+@@ -4874,7 +4887,7 @@ static enum fill_status fill_videocontroller( struct table *table, const struct
+     for (i = 0; i < count; i++)
+     {
+         rec = (struct record_videocontroller *)(table->data + offset);
+-        rec->adapter_compatibility = L"(Standard display types)";
++        rec->adapter_compatibility = get_videocontroller_adapter_compatibility( adapters[i].pnpdevice_id );
+         rec->adapter_dactype       = adapters[i].dac_type;
+         rec->adapter_ram           = adapters[i].memory_size;
+         rec->availability          = 3; /* Running or Full Power */
