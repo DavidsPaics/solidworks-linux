@@ -1,0 +1,54 @@
+Subject: winex11: Keep the previous display configuration while no monitor is attached
+
+diff --git a/dlls/winex11.drv/display.c b/dlls/winex11.drv/display.c
+index 5bd999a..aa9e90e 100644
+--- a/dlls/winex11.drv/display.c
++++ b/dlls/winex11.drv/display.c
+@@ -384,8 +384,26 @@ BOOL X11DRV_DisplayDevices_SupportEventHandlers(void)
+     return !!host_handler.register_event_handlers;
+ }
+ 
++/* whether the host reports at least one monitor attached to the desktop */
++static BOOL host_has_attached_adapter( const struct x11drv_gpu *gpus, int gpu_count )
++{
++    struct x11drv_adapter *adapters;
++    int gpu, adapter, adapter_count;
++    BOOL ret = FALSE;
++
++    for (gpu = 0; gpu < gpu_count && !ret; gpu++)
++    {
++        if (!host_handler.get_adapters( gpus[gpu].id, &adapters, &adapter_count )) continue;
++        for (adapter = 0; adapter < adapter_count; adapter++)
++            if (adapters[adapter].state_flags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) ret = TRUE;
++        host_handler.free_adapters( adapters );
++    }
++    return ret;
++}
++
+ UINT X11DRV_UpdateDisplayDevices( const struct gdi_device_manager *device_manager, void *param )
+ {
++    static BOOL have_attached_config;
+     INT gpu_count, adapter_count, monitor_count, current_adapter_count = 0;
+     struct x11drv_adapter *adapters;
+     struct gdi_monitor *monitors;
+@@ -400,6 +418,20 @@ UINT X11DRV_UpdateDisplayDevices( const struct gdi_device_manager *device_manage
+     if (!host_handler.get_gpus( &gpus, &gpu_count, TRUE )) return STATUS_UNSUCCESSFUL;
+     TRACE("GPU count: %d\n", gpu_count);
+ 
++    /* When every monitor is gone (displays asleep and disconnected, compositor showing a
++     * placeholder), keep the last configuration instead of moving all windows to a fake
++     * default display; the real layout comes back with the monitors. */
++    if (!host_has_attached_adapter( gpus, gpu_count ))
++    {
++        if (have_attached_config)
++        {
++            WARN( "no monitor attached to the desktop, keeping the previous display configuration\n" );
++            host_handler.free_gpus( gpus, gpu_count );
++            return STATUS_DEVICE_NOT_CONNECTED;
++        }
++    }
++    else have_attached_config = TRUE;
++
+     for (gpu = 0; gpu < gpu_count; gpu++)
+     {
+         device_manager->add_gpu( gpus[gpu].name, &gpus[gpu].pci_id, &gpus[gpu].vulkan_uuid, param );

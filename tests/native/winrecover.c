@@ -34,6 +34,9 @@ int main(int argc, char **argv)
 {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (argc > 1) filter = argv[1];
+    /* re-apply the registry display settings: makes Wine re-read the monitor layout */
+    printf("display reset: %ld\n", ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL));
+    Sleep(1000);
     EnumWindows(cb, 0);
     return 0;
 }
