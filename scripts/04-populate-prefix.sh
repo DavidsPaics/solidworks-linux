@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Put the copied SOLIDWORKS install into the prefix and register it.
+# Finish the prefix: put a copied SOLIDWORKS install into it (if one was copied with scripts/01)
+# and apply the settings every install needs.
 #
+#  with a copy from Windows (default when $SWL_WINCOPY holds one; --no-copy to skip):
 #  1. extracts SOLIDWORKS registry data from the copied Windows hives (scripts/extract_registry.py)
 #  2. links/copies program files into drive_c (program folders as hard links: no extra space)
-#  3. imports the registry data, service definitions and Wine tweaks (config/wine-tweaks.reg)
-#  4. installs the Windows UI fonts copied from the Windows partition
+#  3. imports the registry data and service definitions
+#  always:
+#  - creates the FlexNet trusted storage folder, imports the Wine tweaks (config/wine-tweaks.reg)
+#  - installs fonts copied from Windows, if any
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 swl_use_wine
@@ -12,9 +16,16 @@ export WINEDEBUG=-all
 C="$WINEPREFIX/drive_c"
 W="$SWL_WINCOPY"
 [[ -d "$C/windows" ]] || swl_die "no prefix at $WINEPREFIX (run scripts/03-setup-prefix.sh)"
-[[ -d "$W/Program Files/SOLIDWORKS Corp/SOLIDWORKS" ]] || swl_die "no copied install in $W (run scripts/01-copy-from-windows.sh)"
-WU="$(ls "$W/Users" 2>/dev/null | head -1)"
+COPY=1
+[[ "${1:-}" == --no-copy ]] && COPY=0
+[[ -d "$W/Program Files/SOLIDWORKS Corp/SOLIDWORKS" ]] || COPY=0
+if [[ $COPY == 0 && ! -f "$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe" ]]; then
+    swl_die "SOLIDWORKS is neither installed in the prefix (scripts/03b) nor copied (scripts/01)"
+fi
+WU="$(ls "$W/Users" 2>/dev/null | head -1 || true)"
 PU="$USER"   # Wine profile name
+
+if [[ $COPY == 1 ]]; then
 
 # 1. registry extraction (output contains your serial number: it stays in $SWL_REGOUT, never in git)
 PY="${SWL_PYTHON:-$SWL_DATA/venv/bin/python}"
@@ -53,9 +64,6 @@ link_tree "Program Files (x86)/Common Files/SOLIDWORKS Shared"
 for v in "$W/Program Files (x86)/Microsoft/EdgeWebView/Application"/*; do
     [[ -d "$v" ]] && link_tree "Program Files (x86)/Microsoft/EdgeWebView/Application/$(basename "$v")"
 done
-# FlexNet trusted storage folder. Dassault's installer (FNP_Act_Installer) creates it; the FlexNet
-# client refuses to compute a computer identifier ("Failed to obtain a computer identifier") without it.
-mkdir -p "$C/ProgramData/FLEXnet"
 copy_tree "ProgramData/SOLIDWORKS" "ProgramData/SOLIDWORKS"
 copy_tree "ProgramData/regid.1995-09.com.solidworks" "ProgramData/regid.1995-09.com.solidworks"
 copy_tree "SOLIDWORKS Data" "SOLIDWORKS Data"
@@ -63,7 +71,7 @@ copy_tree "Users/$WU/AppData/Roaming/SOLIDWORKS" "users/$PU/AppData/Roaming/SOLI
 copy_tree "Users/$WU/AppData/Local/SolidWorks" "users/$PU/AppData/Local/SolidWorks"
 
 # 3. registry
-for r in "$SWL_REGOUT"/*.reg "$SWL_REPO/config/wine-tweaks.reg"; do
+for r in "$SWL_REGOUT"/*.reg; do
     swl_log "import: $(basename "$r")"
     wine regedit /S "$(winepath -w "$r")"
 done
@@ -71,6 +79,13 @@ done
 if [[ "$WU" != "$PU" ]]; then
     swl_warn "Windows profile '$WU' differs from '$PU': user paths in settings may need fixing"
 fi
+fi  # COPY
+
+# FlexNet trusted storage folder. Dassault's installer (FNP_Act_Installer) creates it; the FlexNet
+# client refuses to compute a computer identifier ("Failed to obtain a computer identifier") without it.
+mkdir -p "$C/ProgramData/FLEXnet"
+swl_log "import: wine-tweaks.reg"
+wine regedit /S "$(winepath -w "$SWL_REPO/config/wine-tweaks.reg")"
 
 # 4. fonts: Wine loads every font in C:\windows\Fonts at start-up; Windows' own versions replace
 #    the older winetricks corefonts copies
@@ -78,5 +93,5 @@ if compgen -G "$W/fonts/*" >/dev/null; then
     swl_log "fonts ($(ls "$W/fonts" | wc -l))"
     cp -f "$W"/fonts/* "$C/windows/Fonts/"
 fi
-wineserver -w || true
+wineserver -k 2>/dev/null || true   # services (FlexNet) keep running, so -w would never return
 swl_log "prefix populated"

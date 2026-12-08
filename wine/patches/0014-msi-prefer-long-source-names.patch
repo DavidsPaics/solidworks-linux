@@ -1,0 +1,36 @@
+Subject: msi: Prefer long source file names unless the package uses short names
+
+diff --git a/dlls/msi/files.c b/dlls/msi/files.c
+index e7686d0..daf97e0 100644
+--- a/dlls/msi/files.c
++++ b/dlls/msi/files.c
+@@ -549,6 +549,7 @@ static BOOL installfiles_cb(MSIPACKAGE *package, LPCWSTR filename, DWORD action,
+ 
+ WCHAR *msi_resolve_file_source( MSIPACKAGE *package, MSIFILE *file )
+ {
++    const WCHAR *first, *second;
+     WCHAR *p, *path;
+ 
+     TRACE("Working to resolve source of file %s\n", debugstr_w(file->File));
+@@ -556,12 +557,18 @@ WCHAR *msi_resolve_file_source( MSIPACKAGE *package, MSIFILE *file )
+     if (file->IsCompressed) return NULL;
+ 
+     p = msi_resolve_source_folder( package, file->Component->Directory, NULL );
+-    path = msi_build_directory_name( 2, p, file->ShortName );
++    /* Like msi_resolve_source_folder: the source uses long names unless the package says
++     * otherwise. Trying the short name first picks the wrong file on media whose real 8.3
++     * names differ from the ones in the File table (e.g. an administrative image on NTFS). */
++    first = second = file->ShortName;
++    if (file->LongName && !(package->WordCount & msidbSumInfoSourceTypeSFN)) first = file->LongName;
++    else if (file->LongName) second = file->LongName;
++    path = msi_build_directory_name( 2, p, first );
+ 
+-    if (file->LongName && msi_get_file_attributes( package, path ) == INVALID_FILE_ATTRIBUTES)
++    if (second != first && msi_get_file_attributes( package, path ) == INVALID_FILE_ATTRIBUTES)
+     {
+         free( path );
+-        path = msi_build_directory_name( 2, p, file->LongName );
++        path = msi_build_directory_name( 2, p, second );
+     }
+     free( p );
+     TRACE("file %s source resolves to %s\n", debugstr_w(file->File), debugstr_w(path));

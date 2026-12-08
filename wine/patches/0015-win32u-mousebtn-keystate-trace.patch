@@ -1,0 +1,46 @@
+Subject: win32u: Trace mouse button key state queries and timers on the capture window (mousebtn channel, diagnostics)
+
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -910,7 +910,12 @@
+         state = desktop_shm->keystate[key];
+ 
+     if (status) return 0;
+-    if (!(state & 0x40)) return (state & 0x80) << 8;
++    if (!(state & 0x40))
++    {
++        if (key >= VK_LBUTTON && key <= VK_XBUTTON2 && key != VK_CANCEL)
++            TRACE_(mousebtn)( "async key %x -> %x\n", key, (state & 0x80) << 8 );
++        return (state & 0x80) << 8;
++    }
+ 
+     /* Need to make a server call to reset the last pressed bit */
+     SERVER_START_REQ( get_key_state )
+@@ -925,6 +930,8 @@
+     }
+     SERVER_END_REQ;
+ 
++    if (key >= VK_LBUTTON && key <= VK_XBUTTON2 && key != VK_CANCEL)
++        TRACE_(mousebtn)( "async key %x -> %x (reset pressed bit)\n", key, ret );
+     return ret;
+ }
+ 
+@@ -1152,6 +1159,8 @@
+     }
+     SERVER_END_REQ;
+     TRACE("key (0x%x) -> %x\n", vkey, retval);
++    if (vkey >= VK_LBUTTON && vkey <= VK_XBUTTON2 && vkey != VK_CANCEL)
++        TRACE_(mousebtn)( "key %x -> %x (locked %d)\n", vkey, retval, ret );
+     return retval;
+ }
+ 
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -4520,6 +4520,7 @@
+     if (proc) winproc = alloc_winproc( (WNDPROC)proc, TRUE );
+ 
+     timeout = min( max( USER_TIMER_MINIMUM, timeout ), USER_TIMER_MAXIMUM );
++    if (hwnd && hwnd == get_capture()) TRACE_(mousebtn)( "timer %p id %lx %u ms on the capture window\n", hwnd, (long)id, timeout );
+ 
+     SERVER_START_REQ( set_win_timer )
+     {
