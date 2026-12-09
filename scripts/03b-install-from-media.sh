@@ -130,6 +130,39 @@ all_features() {  # all_features <msi> -> every feature name, comma-separated
     msiinfo export "$1" Feature | awk -F'\t' 'NR>3 && $1 != "" {print $1}' | paste -sd,
 }
 
+set_prop() {  # set_prop <msi> <property> <value>: insert or update a Property row
+    if msiinfo export "$1" Property | awk -F'\t' -v p="$2" '$1==p{f=1} END{exit !f}'; then
+        msibuild "$1" -q "UPDATE Property SET Value='$3' WHERE Property='$2'"
+    else
+        msibuild "$1" -q "INSERT INTO Property (Property, Value) VALUES ('$2', '$3')"
+    fi
+}
+
+# Add-ins (Flow Simulation, Plastics, CAM, ...). The Installation Manager tells them that SOLIDWORKS
+# is installed (SWFOUND; otherwise the SWNotFound action ends the install) and where to install:
+# without INSTALLDIR, Flow Simulation's InstallShield action points it at the SOLIDWORKS folder and
+# then refuses ("A SOLIDWORKS Simulation installation already exists in the selected folder").
+install_addin() {  # install_addin <relative msi path> <name>
+    local rel="$1" name="$2" m P parent dir
+    [[ -f "$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe" ]] || swl_die "$name needs SOLIDWORKS installed first (product: core)"
+    m=$(stage "$rel"); P="$WORK/media/$rel"
+    set_prop "$P" SWFOUND 1
+    # as for SOLIDWORKS itself: deferred actions from SOLIDWORKS' SwInst DLL and EXE registrations
+    # (/RegServer) continue on error (+64), or one failing regsvr32/regasm under Wine rolls back all
+    local a t
+    while IFS=$'\t' read -r a t; do
+        msibuild "$P" -q "UPDATE CustomAction SET Type=$((t + 64)) WHERE Action='$a'"
+    done < <(msiinfo export "$P" CustomAction | awk -F'\t' 'NR>3 {t=$2+0; base=t%64;
+        if (int(t/1024)%2==1 && int(t/64)%2==0 && int(t/256)%2==0 && ($3=="SwInst" || base==2 || base==18 || base==50 || base==34)) print $1"\t"t}')
+    # the folder the MSI names for itself, e.g. SOLIDWORKS_FLOW_SIMULATION = "SOLIDW~1|SOLIDWORKS Flow Simulation"
+    parent=$(msiinfo export "$P" Directory | awk -F'\t' '$1=="INSTALLDIR"{print $2}')
+    dir=$(msiinfo export "$P" Directory | awk -F'\t' -v d="$parent" '$1==d{n=$3; sub(/.*\|/, "", n); gsub(/\r/, "", n); print n}')   # msiinfo writes CRLF
+    if [[ -n "$dir" && "$dir" != "." ]]; then
+        set_prop "$P" INSTALLDIR "C:\\Program Files\\SOLIDWORKS Corp\\$dir\\"
+    fi
+    run_msi "$m" "$name" ADDLOCAL="$(all_features "$P")"
+}
+
 install_core() {
     local rel m P a t
     rel=$(find_msi core)
@@ -173,9 +206,22 @@ for p in "${PRODUCTS[@]}"; do
         vba)
             run_msi "$(stage "$rel")" VBA
             [[ -f "$MEDIA/PreReqs/VBA/vba71_1033.msi" ]] && run_msi "$(stage PreReqs/VBA/vba71_1033.msi)" VBA-1033 ;;
-        *) m=$(stage "$rel"); run_msi "$m" "$p" ADDLOCAL="$(all_features "$WORK/media/$rel")" ;;
+        edrawings) m=$(stage "$rel"); run_msi "$m" "$p" ADDLOCAL="$(all_features "$WORK/media/$rel")" ;;
+        *) install_addin "$rel" "$p" ;;
     esac
 done
+
+# SOLIDWORKS' own registration action (SWRegistration) fails part-way under Wine: redo its
+# regsvr32/RegAsm list for every product installed from these media (registers the add-ins)
+msis=()
+for p in core flow plastics cam; do
+    rel=$(find_msi "$p"); [[ -n "$rel" && -f "$WORK/media/$rel" ]] && msis+=("$WORK/media/$rel")
+done
+if ((${#msis[@]})); then
+    swl_log "registering components and add-ins (log: $SWL_LOGS/swregister.log)"
+    python3 -I "$SWL_REPO/scripts/swregister.py" "${msis[@]}" > "$SWL_LOGS/swregister.log" 2>&1 || true
+    swl_log "$(tail -1 "$SWL_LOGS/swregister.log")"
+fi
 
 unset SW_SERIAL
 swl_log "installed. Next: scripts/04-populate-prefix.sh --no-copy (licensing folder, fonts, Wine settings)"

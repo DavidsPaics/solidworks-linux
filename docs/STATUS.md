@@ -93,6 +93,24 @@ exceptions under Wine (`+seh` showed no floating-point exceptions), and comparin
 The sweep cannot cover API calls that need typed arrays or ByRef numbers from VBScript (splines, mates,
 SaveAs with error codes). Those were checked by hand in the UI.
 
+## Add-ins (installer route, 2026-12-09)
+
+`scripts/03b-install-from-media.sh <media> flow plastics cam exchange` installs the add-ins, and
+`scripts/swregister.py` (run by 03b) redoes SOLIDWORKS' COM registrations (74 of 85 succeed; log in
+`$SWL_DATA/logs/swregister.log`). Loaded into SOLIDWORKS with `LoadAddIn`:
+
+| Add-in | Install | Loads in SOLIDWORKS |
+|---|---|---|
+| Flow Simulation | yes | **yes** (not used yet) |
+| Plastics | yes | **yes** (not used yet) |
+| TolAnalyst, ScanTo3D, Autotrace, Presentation Manager | (core) | yes |
+| Costing, Design Checker, Green analysis | (core) | not confirmed (the test run lost their results) |
+| CAM | yes | **no**: "SOLIDWORKS CAM detected an issue with SQLite Database Engine" (its `cwwrapper.dll` RegAsm fails, exit 100) |
+| 3DEXPERIENCE Exchange | yes | registered, not tested |
+| 3DEXPERIENCE Marketplace | **no** (msiexec 1627) | LoadAddIn returns 3 |
+| **Simulation, Motion** | (core) | **not registered**: `cosworks.dll`'s registration crashes in `sldanimateu.dll` (NULL read while loading outside SOLIDWORKS). Probably the same root cause as "New Study crashes" |
+| Toolbox | (core) | add-in registers (`ConfigureU.dll`); the standards data is not installed yet |
+
 ## Known problems
 
 | Problem | State |

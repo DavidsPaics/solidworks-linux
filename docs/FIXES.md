@@ -106,5 +106,14 @@ Changes applied to a copy of the SOLIDWORKS MSI with `msibuild`, and how it is r
 - MSI logs contain the serial number (also a derived 16-digit form): only a summary is kept
   (`SWL_KEEP_MSI_LOG=1` keeps the full log, mode 600, for debugging).
 
+Add-ins (`flow plastics cam exchange marketplace`, when named) get, in their staged MSI: `SWFOUND=1`
+(set by the Installation Manager; without it the `SWNotFound` action ends the install), their own
+`INSTALLDIR` under `SOLIDWORKS Corp` (without it Flow Simulation's InstallShield action points at the
+SOLIDWORKS folder and refuses), and "continue on error" on deferred `SwInst` actions and `/RegServer` EXEs.
+
+After installing, `scripts/swregister.py` redoes the registrations listed in each MSI's `SWRegSvr` and
+`SWRegAsm` tables (regsvr32, RegAsm /codebase) with the SOLIDWORKS folder on the DLL path (`WINEPATH`):
+SOLIDWORKS' own `SWRegistration` action fails part-way under Wine, which left most add-ins unregistered.
+
 `scripts/04-populate-prefix.sh --no-copy` also substitutes Tahoma for Segoe UI when the prefix has no Segoe UI
 font (installer route: no Windows to copy fonts from); otherwise some panes fall back to a serif font.
