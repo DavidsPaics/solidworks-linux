@@ -35,12 +35,8 @@ takes: the Installation Manager driven over DevTools, explicit `ADDLOCAL`, Prope
 - Toolbox standards: `SldToolboxUpdater` skips them ("No standards selected"); find the properties the
   Installation Manager passes (its log records install steps only when it installs, so run sldIM with
   "Install" once in a throw-away prefix with `SWL_KEEP_MSI_LOG`-style logging, or read `swinst.dll`).
-- Add-ins: `scripts/03b-install-from-media.sh <media> flow plastics cam exchange` installs them (they need
-  `SWFOUND=1`, their own `INSTALLDIR` and continue-on-error on SwInst actions, all set by 03b); Flow and
-  Plastics load in SOLIDWORKS. Open: CAM (SQLite engine / `cwwrapper.dll` RegAsm exit 100),
-  Marketplace (msiexec 1627), and **Simulation/Motion not registered** (`cosworks.dll` crashes in
-  `sldanimateu.dll` when registered outside SOLIDWORKS; compare with the copy route's registry, which
-  has the registration from Windows). Table in STATUS.md.
+- Add-ins: Simulation works (study solved through the API), Motion, Toolbox Library, Flow, Plastics load.
+  Open: CAM (class ID mismatch, see STATUS.md), Marketplace (msiexec 1627), Toolbox standards data.
 - sldIM crashed once mid-download (32-bit NULL read); the retry loop covers it. If it recurs, run with
   `+loaddll,+seh` to map the address.
 

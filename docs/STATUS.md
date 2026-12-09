@@ -96,20 +96,26 @@ SaveAs with error codes). Those were checked by hand in the UI.
 ## Add-ins (installer route, 2026-12-09)
 
 `scripts/03b-install-from-media.sh <media> flow plastics cam exchange` installs the add-ins, and
-`scripts/swregister.py` (run by 03b) redoes SOLIDWORKS' COM registrations (74 of 85 succeed; log in
-`$SWL_DATA/logs/swregister.log`). Loaded into SOLIDWORKS with `LoadAddIn`:
+`scripts/swregister.py` (run by 03b) redoes SOLIDWORKS' COM registrations: regsvr32, RegAsm (64-bit,
+and 32-bit for x86-only assemblies), type libraries (the MSI registered them for win32 only), and the
+add-in entries SOLIDWORKS normally gets from the Installation Manager (Simulation, Motion, Toolbox
+Library). 104 of 115 registrations succeed; log in `$SWL_DATA/logs/swregister.log`.
 
-| Add-in | Install | Loads in SOLIDWORKS |
+| Add-in | Install | In SOLIDWORKS |
 |---|---|---|
-| Flow Simulation | yes | **yes** (not used yet) |
-| Plastics | yes | **yes** (not used yet) |
-| TolAnalyst, ScanTo3D, Autotrace, Presentation Manager | (core) | yes |
-| Costing, Design Checker, Green analysis | (core) | not confirmed (the test run lost their results) |
-| CAM | yes | **no**: "SOLIDWORKS CAM detected an issue with SQLite Database Engine" (its `cwwrapper.dll` RegAsm fails, exit 100) |
+| **Simulation** | (core) | **works**: loads at startup; a static study (material, fixture, force) meshes, solves and reports stresses (`tests/dotnet/simtest.cs`) |
+| Motion | (core) | loads (not used yet) |
+| Toolbox Library | (core) | loads; the standards data is not installed yet |
+| Flow Simulation | yes | loads (not used yet) |
+| Plastics | yes | loads (not used yet) |
+| TolAnalyst, ScanTo3D, Autotrace, Presentation Manager | (core) | load |
+| Costing, Design Checker, Green analysis | (core) | registered, load not confirmed |
+| CAM | yes | **no**: "SOLIDWORKS CAM detected an issue with SQLite Database Engine". Its add-in asks for class `{6015E885-0B0D-11D6-A982-00062999E55F}`; `cwapiu.dll` registers a year-versioned `{6015E885-0B0D-11D6-2012-2018CE99E55F}` instead |
 | 3DEXPERIENCE Exchange | yes | registered, not tested |
-| 3DEXPERIENCE Marketplace | **no** (msiexec 1627) | LoadAddIn returns 3 |
-| **Simulation, Motion** | (core) | **not registered**: `cosworks.dll`'s registration crashes in `sldanimateu.dll` (NULL read while loading outside SOLIDWORKS). Probably the same root cause as "New Study crashes" |
-| Toolbox | (core) | add-in registers (`ConfigureU.dll`); the standards data is not installed yet |
+| 3DEXPERIENCE Marketplace | **no** (msiexec 1627) | — |
+
+Notes: `LoadAddIn` on an add-in that is already loaded unloads it here (on Windows it returns 2);
+right after startup the first `LoadAddIn` can fail (−1) until SOLIDWORKS has finished starting.
 
 ## Known problems
 
@@ -119,7 +125,7 @@ SaveAs with error codes). Those were checked by hand in the UI.
 | Mouse capture occasionally stays stuck on the CommandManager (`swCmdMgr`) | Open; possibly the same root cause as above |
 | **Black background behind the right-click shortcut menu** (the context toolbar/menu shown on right-click) | Reported by the user, not investigated |
 | The menu bar (File, Edit, …) sometimes shows a cropped second copy of the ribbon | Reported by the user, not investigated |
-| **Simulation: clicking New Study crashes SOLIDWORKS** | Reported by the user, not investigated. Blocks all Simulation use |
+| Simulation: clicking New Study crashed SOLIDWORKS (copy route, 2026-12-02) | On the installer route a study is created, meshed and solved through the API (2026-12-09); not yet tried from the UI |
 | "Use Performance Pipeline 2020" renders a black viewport | Worked around: the launcher keeps it off |
 | After monitors sleep or disconnect, SOLIDWORKS windows can vanish or land off-screen | Mitigated by patch 0013; `bin/sw-recover` brings windows back. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | Installer route (`install.sh`) | **Works** on Fedora 45: download with the Installation Manager, install, start, API. Arch: dependencies and Wine build checked in a container only |

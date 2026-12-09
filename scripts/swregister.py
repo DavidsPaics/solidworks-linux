@@ -12,12 +12,27 @@ registrations itself, in the tables' order.
 Files are found by name under the prefix's Program Files folders; when a name occurs more than once the
 candidate whose folders match the MSI's Directory table best wins. Prints one line per registration.
 """
-import os, subprocess, sys
+import os, re, subprocess, sys
 from collections import defaultdict
 
 PREFIX = os.environ["WINEPREFIX"]
 WINE = os.environ.get("WINE", "wine")
 REGASM = r"C:\windows\Microsoft.NET\Framework64\v4.0.30319\RegAsm.exe"
+REGASM32 = r"C:\windows\Microsoft.NET\Framework\v4.0.30319\RegAsm.exe"   # x86-only assemblies (CAM's TechDB)
+CSC = r"C:\windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def tlb_tool():
+    """tests/dotnet/tlbinfo.cs compiled with the prefix's C# compiler: registers type libraries
+    (Wine has no regtlib.exe; the MSI's TypeLib registration only wrote win32 entries)."""
+    out = os.path.join(os.environ.get("SWL_DATA", os.path.dirname(PREFIX)), "tools", "tlbinfo.exe")
+    if not os.path.exists(out):
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        win = lambda p: subprocess.run([WINE, "winepath", "-w", p], capture_output=True, text=True).stdout.strip()
+        subprocess.run([WINE, CSC, "/nologo", "/out:" + win(out), win(os.path.join(REPO, "tests", "dotnet", "tlbinfo.cs"))],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return out if os.path.exists(out) else None
 ROOTS = ["Program Files", "Program Files (x86)", "SOLIDWORKS Data", "ProgramData"]
 
 
@@ -88,7 +103,7 @@ def main():
         comps = {r["Component"]: r for r in table(msi, "Component")}
         files = {r["File"]: r for r in table(msi, "File")}
         dirs = {r["Directory"]: r for r in table(msi, "Directory")}
-        for kind, t in (("regsvr32", "SWRegSvr"), ("regasm", "SWRegAsm")):
+        for kind, t in (("regsvr32", "SWRegSvr"), ("regasm", "SWRegAsm"), ("regtlb", "SWRegTlb")):
             for r in table(msi, t):
                 c = comps.get(r["Component_"])
                 if not c or c.get("KeyPath") not in files:
@@ -97,20 +112,29 @@ def main():
                 path = pick(idx.get(name.lower(), []), dir_chain(dirs, c["Directory_"]))
                 order = int(r.get("Order") or 0)
                 jobs.append((order, kind, name, path, r.get("Arguments", "")))
+    tlb = tlb_tool() if any(j[1] == "regtlb" for j in jobs) else None
     ok = fail = missing = 0
     for order, kind, name, path, args in sorted(jobs, key=lambda j: j[0]):
         if not path:
             print(f"missing   {name}")
             missing += 1
             continue
-        if kind == "regsvr32":
+        if kind == "regtlb":
+            if not tlb:
+                continue
+            cmd = [WINE, tlb, "/register", winpath(path)]
+        elif kind == "regsvr32":
             cmd = [WINE, "regsvr32", "/s"] + ([args] if args else []) + [winpath(path)]
         else:
             cmd = [WINE, REGASM, "/codebase", "/silent", winpath(path)]
-        try:
-            rc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180).returncode
-        except subprocess.TimeoutExpired:
-            rc = "timeout"
+        def run(c):
+            try:
+                return subprocess.run(c, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180).returncode
+            except subprocess.TimeoutExpired:
+                return "timeout"
+        rc = run(cmd)
+        if kind == "regasm" and rc == 100:   # "not a valid .NET assembly": built for x86 only
+            rc = run([WINE, REGASM32, "/codebase", "/silent", winpath(path)])
         print(f"{'ok' if rc == 0 else 'FAIL ' + str(rc):12} {kind:8} {winpath(path)}")
         if rc == 0:
             ok += 1
@@ -119,5 +143,58 @@ def main():
     print(f"registered {ok}, failed {fail}, not installed {missing}")
 
 
+# Add-ins whose Tools > Add-Ins entry SOLIDWORKS' installer writes from values it is given (OEM registry
+# rows with [CWCLSID], [CMCLSID]) or that SOLIDWORKS itself sets up. Simulation's DllRegisterServer cannot
+# run outside SOLIDWORKS (it needs the application object), so its COM class is written here too.
+# (title, DLL below the SOLIDWORKS folder, CLSID or None = find it from the DLL's registered class)
+ADDINS = [
+    ("SOLIDWORKS Simulation", r"Simulation\cosworks.dll", "{8E35F50D-F754-48C5-992C-1F4144A9E591}"),
+    ("SOLIDWORKS Motion", "cmotionsw.dll", None),
+    ("SOLIDWORKS Toolbox Library", r"Toolbox\SwBrowser.dll", None),
+]
+
+
+def reg_add(key, value, data, typ="REG_SZ"):
+    args = [WINE, "reg", "add", key] + (["/ve"] if value is None else ["/v", value]) + \
+           ["/t", typ, "/d", str(data), "/f"]
+    if subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        print(f"reg add failed: {key} {value}")
+
+
+def clsid_of(dll):
+    """CLSID whose InprocServer32 is this DLL, from the prefix's system.reg"""
+    try:
+        text = open(os.path.join(PREFIX, "system.reg"), encoding="utf-8", errors="replace").read()
+    except OSError:
+        return None
+    name = re.escape(dll.split("\\")[-1])
+    m = re.search(r"\[Software\\\\Classes\\\\CLSID\\\\(\{[0-9A-Fa-f-]+\})\\\\InprocServer32\][^\[]*?@=\"[^\"]*\\\\" + name + r"\"", text, re.I)
+    return m.group(1) if m else None
+
+
+def addin_entries():
+    sw = r"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS"
+    for title, rel, clsid in ADDINS:
+        dll = sw + "\\" + rel
+        if not os.path.exists(os.path.join(PREFIX, "drive_c", "Program Files", "SOLIDWORKS Corp", "SOLIDWORKS", *rel.split("\\"))):
+            continue
+        if clsid:
+            reg_add(r"HKLM\Software\Classes\CLSID" + "\\" + clsid, None, title)
+            reg_add(r"HKLM\Software\Classes\CLSID" + "\\" + clsid + r"\InprocServer32", None, dll)
+            reg_add(r"HKLM\Software\Classes\CLSID" + "\\" + clsid + r"\InprocServer32", "ThreadingModel", "Apartment")
+        else:
+            clsid = clsid_of(rel)
+        if not clsid:
+            print(f"no class registered for {title} ({rel})")
+            continue
+        key = r"HKLM\Software\SolidWorks\AddIns" + "\\" + clsid
+        reg_add(key, None, 0, "REG_DWORD")
+        reg_add(key, "Title", title)
+        reg_add(key, "Description", title)
+        reg_add(r"HKLM\Software\SolidWorks\Applications" + "\\" + title, "CLSID", clsid)
+        print(f"add-in entry: {title} {clsid}")
+
+
 if __name__ == "__main__":
     main()
+    addin_entries()
