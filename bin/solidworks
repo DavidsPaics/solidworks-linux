@@ -53,6 +53,7 @@ for a in "$@"; do
     args+=("$(winepath -w "$(readlink -f "$a")")")
 done
 
+swl_check_screen_layout
 swl_sync_dpi
 swl_gl_identity
 swl_realview

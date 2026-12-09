@@ -1,0 +1,103 @@
+Subject: winex11: Read the screen from the top-level X windows under XWayland
+
+diff --git a/dlls/winex11.drv/bitblt.c b/dlls/winex11.drv/bitblt.c
+index 1f91040..54841b1 100644
+--- a/dlls/winex11.drv/bitblt.c
++++ b/dlls/winex11.drv/bitblt.c
+@@ -1312,6 +1312,67 @@ update_format:
+ /***********************************************************************
+  *           X11DRV_GetImage
+  */
++/* Under XWayland the root window holds no picture of the screen: reading it gives black, so
++ * programs that take a screenshot of what lies behind a popup they are about to show (SOLIDWORKS'
++ * mouse-gesture wheel) draw it over black. The X windows themselves can be read, so copy each
++ * viewable top-level window of the area, bottom to top, over what the root returned. Windows of
++ * Wayland-native programs are not X windows and stay black. */
++static BOOL root_is_unreadable(void)
++{
++    static int is_xwayland = -1;
++
++    if (is_xwayland == -1)
++    {
++        int opcode, event, error;
++        is_xwayland = XQueryExtension( gdi_display, "XWAYLAND", &opcode, &event, &error );
++    }
++    return is_xwayland;
++}
++
++static void copy_toplevels_into_root_image( XImage *image, int root_x, int root_y )
++{
++    Window root, parent, *children = NULL;
++    unsigned int count, i;
++    int bpp = image->bits_per_pixel / 8;
++
++    if (image->format != ZPixmap || bpp < 2) return;
++    if (!XQueryTree( gdi_display, root_window, &root, &parent, &children, &count )) return;
++
++    for (i = 0; i < count; i++)  /* bottom to top */
++    {
++        XWindowAttributes attr;
++        XImage *win_image;
++        int left, top, right, bottom, y;
++
++        X11DRV_expect_error( gdi_display, XGetImage_handler, NULL );
++        if (!XGetWindowAttributes( gdi_display, children[i], &attr ) || attr.map_state != IsViewable ||
++            attr.class != InputOutput || attr.depth != image->depth)
++        {
++            X11DRV_check_error();
++            continue;
++        }
++        X11DRV_check_error();
++        left = max( attr.x + attr.border_width, root_x );
++        top = max( attr.y + attr.border_width, root_y );
++        right = min( attr.x + attr.border_width + attr.width, root_x + image->width );
++        bottom = min( attr.y + attr.border_width + attr.height, root_y + image->height );
++        if (left >= right || top >= bottom) continue;
++
++        X11DRV_expect_error( gdi_display, XGetImage_handler, NULL );
++        win_image = XGetImage( gdi_display, children[i], left - attr.x - attr.border_width,
++                               top - attr.y - attr.border_width, right - left, bottom - top, AllPlanes, ZPixmap );
++        if (X11DRV_check_error() || !win_image) continue;
++        if (win_image->bits_per_pixel == image->bits_per_pixel && win_image->byte_order == image->byte_order)
++        {
++            for (y = 0; y < bottom - top; y++)
++                memcpy( image->data + (top - root_y + y) * image->bytes_per_line + (left - root_x) * bpp,
++                        win_image->data + y * win_image->bytes_per_line, (right - left) * bpp );
++        }
++        XDestroyImage( win_image );
++    }
++    XFree( children );
++}
++
+ DWORD X11DRV_GetImage( PHYSDEV dev, BITMAPINFO *info,
+                        struct gdi_image_bits *bits, struct bitblt_coords *src )
+ {
+@@ -1367,6 +1428,20 @@ DWORD X11DRV_GetImage( PHYSDEV dev, BITMAPINFO *info,
+     src->y -= y;
+     OffsetRect( &src->visrect, -x, -y );
+ 
++    if (physdev->drawable == root_window && root_is_unreadable())
++    {
++        /* nothing to read from the root: start from black and add the windows */
++        image = XCreateImage( gdi_display, default_visual.visual, vis.depth, ZPixmap, 0, NULL,
++                              width, height, 32, 0 );
++        if (image && !(image->data = calloc( height, image->bytes_per_line )))
++        {
++            XDestroyImage( image );
++            image = NULL;
++        }
++        if (image) copy_toplevels_into_root_image( image, physdev->dc_rect.left + x, physdev->dc_rect.top + y );
++    }
++    else
++    {
+     X11DRV_expect_error( gdi_display, XGetImage_handler, NULL );
+     image = XGetImage( gdi_display, physdev->drawable,
+                        physdev->dc_rect.left + x, physdev->dc_rect.top + y,
+@@ -1384,6 +1459,7 @@ DWORD X11DRV_GetImage( PHYSDEV dev, BITMAPINFO *info,
+         XFreePixmap( gdi_display, pixmap );
+         XFreeGC( gdi_display, gc );
+     }
++    }
+ 
+     if (!image) return ERROR_OUTOFMEMORY;
+ 
