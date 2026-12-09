@@ -5,8 +5,38 @@
 # Environment:
 #   SWL_DEBUG=1     verbose Wine log (err+all, seh, loaddll) in $SWL_LOGS
 #   WINEDEBUG=...   explicit Wine debug channels
+#   solidworks --install-desktop   add a menu entry and open SOLIDWORKS files with this launcher
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/../lib/common.sh"
+
+if [[ "${1:-}" == --install-desktop ]]; then
+    apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    mkdir -p "$apps"
+    cat > "$apps/solidworks-linux.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=SOLIDWORKS
+Comment=SOLIDWORKS under Wine (solidworks-linux)
+Exec="$(readlink -f "$0")" %F
+Icon=applications-engineering
+Categories=Graphics;Engineering;3DGraphics;
+MimeType=application/x-sldprt;application/x-sldasm;application/x-slddrw;
+StartupWMClass=sldworks.exe
+DESKTOP
+    mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/mime/packages"
+    cat > "${XDG_DATA_HOME:-$HOME/.local/share}/mime/packages/solidworks-linux.xml" <<'MIME'
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-sldprt"><comment>SOLIDWORKS part</comment><glob pattern="*.sldprt" case-sensitive="false"/></mime-type>
+  <mime-type type="application/x-sldasm"><comment>SOLIDWORKS assembly</comment><glob pattern="*.sldasm" case-sensitive="false"/></mime-type>
+  <mime-type type="application/x-slddrw"><comment>SOLIDWORKS drawing</comment><glob pattern="*.slddrw" case-sensitive="false"/></mime-type>
+</mime-info>
+MIME
+    command -v update-mime-database >/dev/null && update-mime-database "${XDG_DATA_HOME:-$HOME/.local/share}/mime" >/dev/null 2>&1 || true
+    command -v update-desktop-database >/dev/null && update-desktop-database "$apps" >/dev/null 2>&1 || true
+    swl_log "menu entry: $apps/solidworks-linux.desktop"
+    exit 0
+fi
 swl_use_wine
 
 SW_DIR="$WINEPREFIX/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS"

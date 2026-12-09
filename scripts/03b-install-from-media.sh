@@ -2,13 +2,19 @@
 # Install SOLIDWORKS into the prefix from installation media, as an alternative to copying an
 # existing Windows installation (scripts/01 + 04). Use this when there is no Windows install.
 #
-#   scripts/03b-install-from-media.sh <media>
+#   scripts/03b-install-from-media.sh <media> [product...]
 #
-# <media> is an administrative image (made with the SOLIDWORKS Installation Manager, "Create
-# an administrative image") or a downloaded/extracted installation set: a folder that contains
-# "SOLIDWORKS/SolidWorks.Msi" (directly or under "64bit/").
-# The serial number is read from $SW_SERIAL, or prompted for. It is passed to msiexec only and
-# never written to a file by this script (the MSI log contains properties: it is deleted).
+# <media> is one of
+#  - the folder the Installation Manager downloads to ("Download only", scripts/03a does this):
+#    swwi/data/solidworks.msi, eDrawings/, cam/, PreReqs/VBA/, ...
+#  - an administrative image or an older extracted installation set: SOLIDWORKS/SolidWorks.Msi,
+#    directly or under 64bit/.
+# Products (default: cef loginmgr vba core edrawings; name others to add them, untested so far):
+#   core cef loginmgr vba edrawings flow plastics cam exchange marketplace visualize
+# The serial number is read from the file $SW_SERIAL_FILE, from $SW_SERIAL, or prompted for. It is
+# passed to msiexec only and never written to a file by this script (MSI logs contain
+# properties, so they are deleted after a summary is extracted; SWL_KEEP_MSI_LOG=1 keeps them,
+# mode 600, for debugging).
 #
 # Under Wine the SOLIDWORKS MSI needs a few table changes (msitools' msibuild applies them to a
 # copy): the Spatial interoperability payload is unpacked with 7z instead of the Windows shell's
@@ -21,34 +27,74 @@ export WINEDEBUG="${WINEDEBUG:--all}"
 command -v msibuild >/dev/null || swl_die "msitools (msibuild) is required"
 command -v 7z >/dev/null || swl_die "7z (p7zip/7zip) is required"
 
-MEDIA="${1:?usage: $0 <media folder>}"
+MEDIA="${1:?usage: $0 <media folder> [product...]}"
+shift
 [[ -d "$MEDIA/64bit" ]] && MEDIA="$MEDIA/64bit"
-[[ -f "$MEDIA/SOLIDWORKS/SolidWorks.Msi" ]] || swl_die "no SOLIDWORKS/SolidWorks.Msi under $MEDIA"
 [[ -d "$WINEPREFIX/drive_c/windows" ]] || swl_die "no prefix at $WINEPREFIX (run scripts/03-setup-prefix.sh)"
 
-if [[ -z "${SW_SERIAL:-}" ]]; then
-    read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " SW_SERIAL; echo
+# product -> candidate MSI paths relative to the media folder (first one found is used)
+declare -A MSIS=(
+    [core]="swwi/data/solidworks.msi SOLIDWORKS/SolidWorks.Msi"
+    [cef]="swcef/CEF for SOLIDWORKS Applications.msi|SWCef/CEF for SOLIDWORKS Applications.msi"
+    [loginmgr]="swloginmgr/SOLIDWORKS Login Manager.msi|SWLoginMgr/SOLIDWORKS Login Manager.msi"
+    [vba]="PreReqs/VBA/vba71.msi"
+    [edrawings]="eDrawings/eDrawings.msi"
+    [flow]="Flow Simulation/SOLIDWORKS Flow Simulation.msi"
+    [plastics]="plastics/SOLIDWORKS Plastics.msi"
+    [cam]="cam/SOLIDWORKS CAM.msi"
+    [exchange]="SW3DXExchange/3DEXPERIENCE Exchange for SOLIDWORKS.msi"
+    [marketplace]="marketplace/3dexperience marketplace.msi"
+    [visualize]="visualize/SOLIDWORKS Visualize.msi"
+)
+ORDER=(cef loginmgr vba core edrawings flow plastics cam exchange marketplace visualize)
+# tested under Wine; the add-ins (flow plastics cam exchange marketplace visualize) are installed
+# only when named on the command line
+DEFAULT_PRODUCTS=(cef loginmgr vba core edrawings)
+
+find_msi() {  # find_msi <product> -> relative path of its MSI, or nothing
+    local c IFS='|'
+    local cands="${MSIS[$1]}"
+    [[ "$1" == core ]] && cands="${cands// /|}"
+    for c in $cands; do [[ -f "$MEDIA/$c" ]] && { echo "$c"; return; }; done
+}
+
+if (($#)); then PRODUCTS=("$@")
+else
+    PRODUCTS=()
+    for p in "${DEFAULT_PRODUCTS[@]}"; do [[ -n "$(find_msi "$p")" ]] && PRODUCTS+=("$p"); done
 fi
-SW_SERIAL="${SW_SERIAL// /}"
-[[ ${#SW_SERIAL} -eq 24 ]] || swl_die "serial number must be 24 characters"
+[[ -n "$(find_msi core)" ]] || swl_die "no SOLIDWORKS MSI under $MEDIA (swwi/data/solidworks.msi or SOLIDWORKS/SolidWorks.Msi)"
+swl_log "products: ${PRODUCTS[*]}"
+
+want_serial=0
+for p in "${PRODUCTS[@]}"; do [[ $p == core ]] && want_serial=1; done
+if [[ $want_serial == 1 ]]; then
+    if [[ -n "${SW_SERIAL_FILE:-}" ]]; then SW_SERIAL=$(tr -cd 'A-Za-z0-9' < "$SW_SERIAL_FILE")
+    elif [[ -z "${SW_SERIAL:-}" ]]; then
+        read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " SW_SERIAL; echo
+    fi
+    SW_SERIAL="${SW_SERIAL// /}"
+    [[ ${#SW_SERIAL} -eq 24 ]] || swl_die "serial number must be 24 characters"
+fi
 
 WORK="$SWL_DATA/msiwork"
-mkdir -p "$WORK"
+mkdir -p "$WORK" "$SWL_LOGS"
 C="$WINEPREFIX/drive_c"
 
-# A media folder for msiexec: the original product folders (symlinked, read-only is fine) plus
-# a patched copy of the MSI.
-stage() {  # stage <product folder name> <msi file name>  -> prints the staged MSI's Windows path
-    local prod="$1" msi="$2" dst="$WORK/media/$1"
+# A media folder for msiexec: the product folder's files symlinked (read-only media is fine)
+# plus a writable copy of the MSI, so table changes never touch the media.
+stage() {  # stage <relative msi path> -> prints the staged MSI's Windows path
+    local rel="$1" src dst name f
+    src="$MEDIA/$(dirname "$rel")"; name="$(basename "$rel")"
+    dst="$WORK/media/$(dirname "$rel")"
     rm -rf "$dst"; mkdir -p "$dst"
-    local f
-    for f in "$MEDIA/$prod"/*; do
-        [[ "$(basename "$f")" == "$msi" ]] && continue
+    for f in "$src"/*; do
+        [[ "$(basename "$f")" == "$name" ]] && continue
         ln -s "$f" "$dst/$(basename "$f")"
     done
-    cp "$MEDIA/$prod/$msi" "$dst/$msi"
-    chmod u+w "$dst/$msi"
-    winepath -w "$dst/$msi"
+    cp "$src/$name" "$dst/$name"
+    chmod u+w "$dst/$name"
+    winepath -w "$dst/$name"
 }
 
 run_msi() {  # run_msi <msi windows path> <name> [properties...]
@@ -57,54 +103,79 @@ run_msi() {  # run_msi <msi windows path> <name> [properties...]
     swl_log "installing $name"
     local rc=0
     wine msiexec /i "$msi" /qn /norestart /l*v "$(winepath -w "$log")" "$@" || rc=$?
-    # MSI logs record properties (including the serial number): keep only the outcome
-    grep -aE "Product: |Installation (success|failed)|return value 3|CustomAction .* returned actual error" \
-        <(iconv -f utf-16 -t utf-8 "$log" 2>/dev/null || cat "$log") > "$log.summary" 2>/dev/null || true
-    rm -f "$log"
+    # MSI logs record properties (including the serial number): keep only the outcome.
+    # Wine writes ASCII logs, Windows' msiexec UTF-16 ones.
+    local text=cat
+    [[ "$(head -c2 "$log" 2>/dev/null | od -An -tx1 | tr -d ' ')" == fffe ]] && text="iconv -f utf-16 -t utf-8"
+    $text "$log" 2>/dev/null | grep -aiE "Product: |Installation (success|failed)|return value 3|returned actual error|_FAILED" \
+        > "$log.summary" || true
+    if [[ "${SWL_KEEP_MSI_LOG:-0}" == 1 ]]; then chmod 600 "$log"; else rm -f "$log"; fi
     swl_log "$name: msiexec exit $rc (summary: $log.summary)"
     return 0
 }
 
-# Runtimes the installation manager would install
+# Runtimes the Installation Manager would install
 if [[ -f "$MEDIA/Microsoft_C++_2022_Redistributable_(x64)/vc_redist.x64.exe" ]]; then
     swl_log "Visual C++ 2022 runtime (x64)"
     wine "$(winepath -w "$MEDIA/Microsoft_C++_2022_Redistributable_(x64)/vc_redist.x64.exe")" /install /quiet /norestart || true
 fi
-
-# Small companion products (no table changes needed)
-for p in "SWCef/CEF for SOLIDWORKS Applications.msi" "SWLoginMgr/SOLIDWORKS Login Manager.msi"; do
-    [[ -f "$MEDIA/$p" ]] || continue
-    m=$(stage "$(dirname "$p")" "$(basename "$p")")
-    run_msi "$m" "$(dirname "$p")"
-done
-
-# SOLIDWORKS itself
-SWMSI=$(stage SOLIDWORKS SolidWorks.Msi)
-P="$WORK/media/SOLIDWORKS/SolidWorks.Msi"
-swl_log "patching SolidWorks.Msi"
-msibuild "$P" -q "UPDATE InstallExecuteSequence SET Condition='0' WHERE Action='InstallSpatialIOP'"
-# deferred custom actions from SOLIDWORKS' own DLL: continue on error (+64)
-for a in SWRegistration SWRegistrationCleanup SldToolboxUpdater WriteToolboxStandardsXML UpdateBrowserData \
-         run_ActivationHooksInsert Run_SwLicServInstOEM; do
-    t=$(msiinfo export "$P" CustomAction | awk -F'\t' -v a="$a" '$1==a{print $2}')
-    [[ -n "$t" ]] || continue
-    (( (t & 64) == 0 )) && msibuild "$P" -q "UPDATE CustomAction SET Type=$((t + 64)) WHERE Action='$a'"
-done
-run_msi "$SWMSI" SOLIDWORKS ADDLOCAL=ALL SOLIDWORKSSERIALNUMBER="$SW_SERIAL" OFFICEOPTION=3
-
-SWDIR="$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS"
-[[ -f "$SWDIR/SLDWORKS.exe" ]] || swl_die "SOLIDWORKS was not installed (see $SWL_LOGS/msi-SOLIDWORKS.log.summary)"
-if [[ -f "$MEDIA/SOLIDWORKS/spatialiop.zip" && ! -d "$SWDIR/spiop/files/code" ]]; then
-    swl_log "unpacking Spatial interoperability libraries"
-    mkdir -p "$SWDIR/spiop/files"
-    7z x -y -o"$SWDIR/spiop/files" "$MEDIA/SOLIDWORKS/spatialiop.zip" >/dev/null
+# WebView2 runtime (welcome dialog, sign-in, 3DEXPERIENCE pages), bundled with the Installation Manager
+WV2="$C/Program Files (x86)/Microsoft/EdgeWebView/Application"
+if ! compgen -G "$WV2/*/msedgewebview2.exe" >/dev/null && [[ -f "$MEDIA/sldim/MicrosoftEdgeWebView2RuntimeInstallerX64.exe" ]]; then
+    swl_log "WebView2 runtime"
+    wine "$MEDIA/sldim/MicrosoftEdgeWebView2RuntimeInstallerX64.exe" /silent /install || true
 fi
 
-# eDrawings
-if [[ -f "$MEDIA/eDrawings/eDrawings.msi" ]]; then
-    m=$(stage eDrawings eDrawings.msi)
-    run_msi "$m" eDrawings ADDLOCAL=ALL
-fi
+all_features() {  # all_features <msi> -> every feature name, comma-separated
+    msiinfo export "$1" Feature | awk -F'\t' 'NR>3 && $1 != "" {print $1}' | paste -sd,
+}
+
+install_core() {
+    local rel m P a t
+    rel=$(find_msi core)
+    m=$(stage "$rel")
+    P="$WORK/media/$rel"
+    swl_log "patching $(basename "$rel")"
+    msibuild "$P" -q "UPDATE InstallExecuteSequence SET Condition='0' WHERE Action='InstallSpatialIOP'"
+    # The Installation Manager's locations (the MSI's own default is C:\Program Files\SOLIDWORKS,
+    # and TOOLBOXFOLDER came out relative). Set as Property rows, not on the command line: Wine
+    # passes "PROP=value with spaces" to msiexec quoted as a whole, which msiexec rejects (1639).
+    msibuild "$P" -q "INSERT INTO Property (Property, Value) VALUES ('INSTALLDIR', 'C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\')"
+    msibuild "$P" -q "INSERT INTO Property (Property, Value) VALUES ('TOOLBOXFOLDER', 'C:\SOLIDWORKS Data')"
+    # deferred custom actions from SOLIDWORKS' own DLL: continue on error (+64)
+    for a in SWRegistration SWRegistrationCleanup SldToolboxUpdater WriteToolboxStandardsXML UpdateBrowserData \
+             run_ActivationHooksInsert Run_SwLicServInstOEM; do
+        t=$(msiinfo export "$P" CustomAction | awk -F'\t' -v a="$a" '$1==a{print $2}')
+        [[ -n "$t" ]] || continue
+        (( (t & 64) == 0 )) && msibuild "$P" -q "UPDATE CustomAction SET Type=$((t + 64)) WHERE Action='$a'"
+    done
+    # Every feature, by name. Not ADDLOCAL=ALL: the MSI's own set_InstallDesktopExtra action appends
+    # ",i386_Treehouse" to ADDLOCAL, and Wine's msi honours ALL only when it is the whole value
+    # ("ALL,i386_Treehouse" selects nothing and the install "succeeds" without copying a file).
+    # The Installation Manager passes an explicit feature list too.
+    run_msi "$m" SOLIDWORKS ADDLOCAL="$(all_features "$P")" SOLIDWORKSSERIALNUMBER="$SW_SERIAL" OFFICEOPTION=3
+
+    local swdir="$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS" zip
+    [[ -f "$swdir/SLDWORKS.exe" ]] || swl_die "SOLIDWORKS was not installed (see $SWL_LOGS/msi-SOLIDWORKS.log.summary)"
+    zip="$MEDIA/$(dirname "$rel")/spatialiop.zip"
+    if [[ -f "$zip" && ! -d "$swdir/spiop/files/code" ]]; then
+        swl_log "unpacking Spatial interoperability libraries"
+        mkdir -p "$swdir/spiop/files"
+        7z x -y -o"$swdir/spiop/files" "$zip" >/dev/null
+    fi
+}
+
+for p in "${PRODUCTS[@]}"; do
+    rel=$(find_msi "$p")
+    [[ -n "$rel" ]] || { swl_warn "$p: not in the media, skipped"; continue; }
+    case "$p" in
+        core) install_core ;;
+        vba)
+            run_msi "$(stage "$rel")" VBA
+            [[ -f "$MEDIA/PreReqs/VBA/vba71_1033.msi" ]] && run_msi "$(stage PreReqs/VBA/vba71_1033.msi)" VBA-1033 ;;
+        *) m=$(stage "$rel"); run_msi "$m" "$p" ADDLOCAL="$(all_features "$WORK/media/$rel")" ;;
+    esac
+done
 
 unset SW_SERIAL
 swl_log "installed. Next: scripts/04-populate-prefix.sh --no-copy (licensing folder, fonts, Wine settings)"

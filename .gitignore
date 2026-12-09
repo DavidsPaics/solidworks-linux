@@ -8,3 +8,5 @@
 *.log
 __pycache__/
 /tests/out/
+/tests/native/*.exe
+/tests/dotnet/*.exe

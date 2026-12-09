@@ -1,17 +1,19 @@
 # Status
 
-Last updated 2026-12-08, from the state of the work on 2026-12-02. For what to do next, see [HANDOFF.md](HANDOFF.md).
+Last updated 2026-12-09. For what to do next, see [HANDOFF.md](HANDOFF.md).
 
-## Test system
+## Test systems
 
-| | |
-|---|---|
-| OS | Arch Linux, KDE Plasma 6 (Wayland; SOLIDWORKS runs through XWayland) |
-| GPU | AMD Radeon RX 9060 XT, Mesa radeonsi |
-| Displays | multi-monitor with fractional scaling (the launcher matches Wine's DPI to `Xft.dpi`) |
-| SOLIDWORKS | 2026 SP4.1, Student edition, standalone serial-number licence, activated in the Wine prefix |
-| Wine | `wine-11.23` + `wine/patches/0001`–`0015` |
-| Install route | copy of the Windows install (`scripts/01` + `04`). The media route (`scripts/03b`) is not fully verified yet |
+| | Installer route (2026-12-09) | Copy route (2026-12-02) |
+|---|---|---|
+| OS | Fedora 45, KDE Plasma 6 (Wayland, XWayland) | Arch Linux, KDE Plasma 6 (Wayland, XWayland) |
+| GPU | Intel Arrow Lake iGPU (Mesa iris) + NVIDIA RTX 5070 Laptop (kept asleep) | AMD Radeon RX 9060 XT (Mesa radeonsi) |
+| Display | 2048×1280 at 120 dpi | multi-monitor, fractional scaling |
+| SOLIDWORKS | 2026 SP5.4 Student, installed with `install.sh`, not yet activated (grace period) | 2026 SP4.1 Student, copied from Windows, activated |
+| Wine | `wine-11.23` + `wine/patches/0001`–`0015` | same |
+
+The Arch package list of `scripts/00-install-deps.sh` and the Wine build were also checked in an Arch
+Linux container.
 
 ## Current priorities
 
@@ -43,7 +45,8 @@ Asked for later:
 ## API feature sweep
 
 `tests/api/feature_sweep.vbs` drives the running SOLIDWORKS through COM. Run it with
-`tests/run-api-sweep.sh`. Result on 2026-12-02: **52 pass, 4 fail**.
+`tests/run-api-sweep.sh`. Results: **51 pass, 5 fail** on the fresh installer-route install (2026-12-09,
+Intel); 52 pass, 4 fail on the copy route (2026-12-02, AMD).
 
 Passing:
 - sketch: line, centerline, corner/center/3-point rectangle, parallelogram, circle, center arc, 3-point arc,
@@ -54,11 +57,16 @@ Passing:
 - drawings: new, standard 3 views, isometric view, save as PDF/DXF/DWG/SLDDRW
 - assemblies: new, insert two components, save, export STEP
 
-Failing when scripted (not yet investigated):
-- dome
-- revolved cut: the command works from the UI, so this may be the script
-- cut through all
-- sheet metal: base flange
+Failing when scripted:
+- simple hole: the sweep calls `ModelDoc2.SimpleHole2`, which no longer creates anything;
+  `FeatureManager.SimpleHole2` works (checked by hand, the sweep still needs changing)
+- dome: `ModelDoc2.InsertDome` with a planar face selected creates nothing (no error, no message);
+  not the Simplified Interface (checked with the full interface too)
+- sheet metal: base flange, also with a `CustomBendAllowance` object from `CreateCustomBendAllowance`
+- revolved cut, cut through all: not investigated yet
+
+Whether these fail on Windows too with the same calls has not been checked: the UI equivalents should
+be tried first.
 
 The sweep cannot cover API calls that need typed arrays or ByRef numbers from VBScript (splines, mates,
 SaveAs with error codes). Those were checked by hand in the UI.
@@ -74,4 +82,8 @@ SaveAs with error codes). Those were checked by hand in the UI.
 | **Simulation: clicking New Study crashes SOLIDWORKS** | Reported by the user, not investigated. Blocks all Simulation use |
 | "Use Performance Pipeline 2020" renders a black viewport | Worked around: the launcher keeps it off |
 | After monitors sleep or disconnect, SOLIDWORKS windows can vanish or land off-screen | Mitigated by patch 0013; `bin/sw-recover` brings windows back. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
-| Media install (`scripts/03b`) | Runs to completion with patch 0014. Not yet confirmed that SOLIDWORKS then starts and activates |
+| Installer route (`install.sh`) | **Works** on Fedora 45: download with the Installation Manager, install, start, API. Arch: dependencies and Wine build checked in a container only |
+| Installation Manager crashed once at ~65 % of the download | Not reproduced; `scripts/03a` retries and the download resumes |
+| SOLIDWORKS 2026 starts in the Simplified Interface | Expected (new default); "Simplified Interface" in the status bar switches. Registry: `HKCU\Software\SolidWorks\SOLIDWORKS 2026\General\Use Simplified Interface` |
+| Toolbox standards are not installed by the installer route | `SldToolboxUpdater` reads which standards to install from properties the Installation Manager passes; not done yet |
+| The whole OS hard-froze once (2026-12-09 00:38) while an API test ran | Cause unknown: the journal ends with the laptop switching to battery and the firmware to low-power mode, nothing from Wine or the GPU drivers. Not seen again |

@@ -1,8 +1,7 @@
 # Handoff: where the work stands and what to do next
 
-Written 2026-12-08 for whoever picks this up next. Development stopped on 2026-12-02 in the middle
-of a debugging session. Everything from that session is committed, including the unfinished
-diagnostics. Current state: [STATUS.md](STATUS.md). What each change does: [FIXES.md](FIXES.md).
+Updated 2026-12-09. The installer route (`install.sh`) was built and verified on a Fedora laptop on
+2026-12-08/09; the earlier work (copy route, UI patches) was done on an Arch desktop until 2026-12-02. Current state: [STATUS.md](STATUS.md). What each change does: [FIXES.md](FIXES.md).
 
 ## Development machine layout
 
@@ -25,13 +24,28 @@ The order is set by the project owner:
 3. **3DEXPERIENCE**: a major requirement.
 4. **Other functions and bug checking**: Simulation, add-ins, everything else, and a broad bug hunt.
 
-### 1. Installer route (`scripts/03b-install-from-media.sh`)
+### 1. Installer route: done, needs a run on real Arch
 
-Patch 0014 fixed wrong files being installed (~300 files were resolved by mismatched 8.3 names). Next:
-run the full flow on a fresh prefix (`03-setup-prefix.sh`, `03b-install-from-media.sh <media>`,
-`04-populate-prefix.sh --no-copy`, `bin/solidworks`) and confirm SOLIDWORKS starts and activates. Then
-update the README quick start if anything changes. Goal: clone → run → works, with the bulky data allowed
-on an NTFS drive.
+`./install.sh SolidWorksSetup2026.exe` works on Fedora 45 from a fresh prefix (see FIXES.md for what it
+takes: the Installation Manager driven over DevTools, explicit `ADDLOCAL`, Property-table paths). Left:
+
+- Run it once on a real Arch machine (only the package list and the Wine build were checked, in a container).
+- Activation from the installer route has not been done (the licence owner decides when to use an
+  activation); the copy route activated fine, so no problem is expected.
+- Toolbox standards: `SldToolboxUpdater` skips them ("No standards selected"); find the properties the
+  Installation Manager passes (its log records install steps only when it installs, so run sldIM with
+  "Install" once in a throw-away prefix with `SWL_KEEP_MSI_LOG`-style logging, or read `swinst.dll`).
+- The add-ins (`flow plastics cam exchange marketplace visualize`) download but are not installed by
+  default; test each with `scripts/03b-install-from-media.sh <media> <name>`.
+- sldIM crashed once mid-download (32-bit NULL read); the retry loop covers it. If it recurs, run with
+  `+loaddll,+seh` to map the address.
+
+Tools added for driving things without the mouse: `tests/cdp.py` (WebView2 pages over DevTools; set
+`SWL_WEBVIEW2_DEBUG_PORT` before the program starts), `tests/native/dlgctl.c` (Win32 dialogs: list,
+click by text, combo boxes, menus, posted clicks), `tests/dotnet/apisig.cs` (API signatures and enum
+values from the interop assemblies, compiled with the prefix's `csc.exe`). Note: `CreateObject
+("SldWorks.Application")` starts a new SOLIDWORKS when none is registered, so never poll with it while
+SOLIDWORKS is still starting.
 
 ### 2. Core functions
 
@@ -72,9 +86,9 @@ surface).
 
 #### 2d. Failing feature-sweep items
 
-Dome, revolved cut, cut through all, sheet-metal base flange (`tests/run-api-sweep.sh`). Revolved Cut works
-from the UI, so check the script's API calls first (argument counts and types of the `FeatureManager`
-methods) before suspecting Wine.
+Simple hole (switch the sweep to `FeatureManager.SimpleHole2`), dome, sheet-metal base flange, revolved
+cut, cut through all (`tests/run-api-sweep.sh`; findings in STATUS.md). Try the same operations from the
+UI first: if they work there, the scripts' calls are wrong; if not, it is a Wine problem.
 
 Then extend `tests/api/feature_sweep.vbs` to the remaining sketch and feature tools (the goal is every
 sketch and feature tool working).

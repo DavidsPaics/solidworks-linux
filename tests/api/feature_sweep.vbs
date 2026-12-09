@@ -185,8 +185,11 @@ Sub TestExtrudeCutFilletChamfer()
     Report "feature: chamfer", IsObj(f) Or FeatCount(d) > n, ErrText()
     n = FeatCount(d)
     Sel d, "FACE", 0.03, 0.04, 0.01, False, 0
-    d.SimpleHole2 0.004, True, False, False, 0, 0, 0.01, 0, False, False, False, False, 0, 0, False, False
-    Report "feature: simple hole", FeatCount(d) > n, ErrText()
+    ' ModelDoc2.SimpleHole2 (older API) no longer creates anything in 2026; the FeatureManager one works
+    Set f = Nothing
+    Set f = d.FeatureManager.SimpleHole2(0.004, True, False, False, 0, 0, 0.01, 0, False, False, False, False, 0, 0, _
+        False, False, False, False, True, True, False, False, False)
+    Report "feature: simple hole", IsObj(f) Or FeatCount(d) > n, ErrText()
     CloseDoc d
 End Sub
 
@@ -366,7 +369,8 @@ Sub TestSheetMetalAndText()
     SelLast d, 0
     n = FeatCount(d)
     Set f = Nothing
-    Set f = d.FeatureManager.InsertSheetMetalBaseFlange2(0.002, False, 0.002, 0.02, 0.01, False, 0, 0, 0, Nothing, _
+    Dim cba : Set cba = d.FeatureManager.CreateCustomBendAllowance()   ' the API wants an object, not Nothing
+    Set f = d.FeatureManager.InsertSheetMetalBaseFlange2(0.002, False, 0.002, 0.02, 0.01, False, 0, 0, 0, cba, _
         True, 0, 0, 0, 0.5, False, True, True, True)
     Report "sheet metal: base flange", IsObj(f) Or FeatCount(d) > n, ErrText()
     CloseDoc d
