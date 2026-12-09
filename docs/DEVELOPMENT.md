@@ -74,12 +74,6 @@ A ~50 ms click on a CommandManager (ribbon) button sometimes does nothing; a nor
 - `+relay` slows SOLIDWORKS so much that the bug disappears.
 - The mouse capture sometimes stays stuck on `swCmdMgr`; possibly the same cause.
 
-### Black background behind the right-click menu
-
-Not investigated. Probably related to patches 0005 and 0006: a layered or owner-drawn popup that
-expects the parent or DWM to paint its background. Check its styles (`WS_EX_LAYERED`, per-pixel alpha
-from `UpdateLayeredWindow`, `WS_EX_TRANSPARENT`) with `tests/native/winlist.c` and `winat.c`.
-
 ### Menu bar shows a cropped second copy of the ribbon
 
 Not investigated. Probably a surface or invalidation bug (compare patch 0008).

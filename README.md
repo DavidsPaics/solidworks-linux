@@ -21,7 +21,6 @@ work. All 59 scripted feature checks pass (`tests/run-api-sweep.sh`).
 Known problems (details in [docs/STATUS.md](docs/STATUS.md)):
 
 - Very short clicks on ribbon buttons are sometimes ignored.
-- The right-click menu has a black background.
 - SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work. 3DEXPERIENCE hasn't been tried yet.
 
 Tested on Fedora 45 (KDE, Intel + NVIDIA laptop) with the installer, and on Arch Linux (KDE, AMD)

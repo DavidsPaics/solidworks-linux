@@ -102,7 +102,6 @@ right after startup the first `LoadAddIn` can fail (−1) until SOLIDWORKS has f
 |---|---|
 | Fast clicks on ribbon (CommandManager) buttons are sometimes ignored: a ~50 ms click does nothing, a normal one works | Seen on the Arch/AMD desktop (copy route). Not reproduced on the Fedora/Intel laptop (installer route, 2026-12-09): 38 of 38 50 ms clicks on Mass Properties worked, with and without the ribbon tooltip showing. Notes in [DEVELOPMENT.md](DEVELOPMENT.md) |
 | Mouse capture occasionally stays stuck on the CommandManager (`swCmdMgr`) | Open; possibly the same root cause as above |
-| Black background behind the mouse-gesture wheel (right-click drag in the graphics area) | Seen on the Arch/AMD desktop, with mouse gestures on and `Guide Type` 4 (the laptop's prefix now has the same settings). Not tested yet. The guide is a translucent overlay; Wine draws such layered windows black where it can't composite them, which would not depend on the GPU. (The ordinary right-click menus draw correctly.) |
 | The menu bar (File, Edit, …) sometimes shows a cropped second copy of the ribbon | Seen on the Arch/AMD desktop. Not reproduced on the Fedora/Intel laptop (File and View menus) |
 | Simulation: New Study crashed SOLIDWORKS on the copy route (2026-12-02) | On the installer route a study is created, meshed and solved through the API; not yet tried from the UI |
 | "Use Performance Pipeline 2020" renders a black viewport | Worked around: the launcher keeps it off |
