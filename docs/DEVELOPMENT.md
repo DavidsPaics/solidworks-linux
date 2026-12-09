@@ -1,0 +1,109 @@
+# Development
+
+How to work on this project, and the state of the open investigations. What works and what doesn't:
+[STATUS.md](STATUS.md). What each change does: [FIXES.md](FIXES.md).
+
+## Layout
+
+| Path | What |
+|---|---|
+| this repository | scripts, patches, docs, tests (nothing machine-specific) |
+| `$SWL_DATA` (default `~/.local/share/solidworks-linux`) | `wine-src/`, `wine-build/`, `wine-install/`, `prefix/`, `logs/`, `tools/` (helpers built at install time), `venv/` (regipy), `msiwork/` (staged MSIs); copy route only: `wincopy/` (copied Windows install and hives) and `reg/` (extracted registry, **contains the serial number**) |
+
+Rebuild Wine after changing a patch with `scripts/02-build-wine.sh`. It re-applies all patches to a clean
+tree and builds incrementally (with ccache if installed). A build of a few seconds after a patch change
+means the patched file was not rebuilt; check that the installed DLL changed.
+
+Never commit anything from `$SWL_DATA/reg/` or MSI logs: they contain the serial number.
+
+## Working without the mouse
+
+SOLIDWORKS is best driven through its COM API:
+
+- VBScript: `bin/sw-wine wine cscript //nologo script.vbs`. `tests/api/feature_sweep.vbs` is the
+  reference; its `CmdOK` helper runs any feature command the way a click does (`RunCommand` plus
+  PropertyManager OK).
+- C# for calls with `ByRef` arguments, which VBScript can't pass: see `tests/dotnet/simtest.cs`
+  (late binding with `InvokeMember`). Compile with the prefix's
+  `C:\windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`.
+- `tests/dotnet/apisig.cs` prints method signatures and enum values from the interop assemblies.
+- `CreateObject("SldWorks.Application")` starts a new SOLIDWORKS when none is registered yet: never
+  poll with it while SOLIDWORKS is starting.
+- SOLIDWORKS 2026 turns the view normal to each new sketch, which breaks `SelectByID2` picks by
+  coordinates; scripts turn `swAutoNormalToSketchMode` (477) off.
+
+Other tools: `tests/cdp.py` controls WebView2 pages over DevTools (set `SWL_WEBVIEW2_DEBUG_PORT`
+before the program starts); `tests/native/dlgctl.c` lists and operates Win32 dialogs (click by text,
+combo boxes, menus); `tests/native/winlist.c` lists windows with their styles.
+
+XWayland under KWin ignores XTEST pointer events, so `xdotool click` does nothing. UI tests use a
+uinput virtual pointer instead (`sudo tests/vpointer.py serve FIFO`, then `SWL_VP_FIFO=FIFO`). It moves
+the real cursor, so nobody may use the mouse while a test runs. Helpers: `tests/xwin.sh` (list,
+screenshot, click windows) and `tests/swui.sh` (SOLIDWORKS-specific waits and clicks).
+
+## Roadmap
+
+1. Installer route: done on Fedora. Still to do: a full run on a real Arch machine (only the packages
+   and the Wine build were checked, in a container).
+2. Core functions: the UI and the everyday modelling tools without bugs, and every sketch and feature
+   tool in `tests/api/feature_sweep.vbs`.
+3. 3DEXPERIENCE: connecting SOLIDWORKS to the platform (versioning). Not started.
+4. Everything else: add-ins, per-document windows, a broad bug check.
+
+## Open investigations
+
+### Cuts fail with "geometric condition"
+
+The cause is narrowed down in [STATUS.md](STATUS.md): Parasolid's `PK_BODY_boolean_2` fails when the
+cut tool crosses the seam of a round body, while the same subtraction through the older KI interface
+works. Wine's maths and C++ runtimes, FPU modes, CPU features and `longjmp` are ruled out.
+
+### Fast clicks on ribbon buttons are ignored
+
+A ~50 ms click on a CommandManager (ribbon) button sometimes does nothing; a normal click works.
+
+- With `WINEDEBUG=+mousebtn` (patches 0011 and 0015), the button-down and button-up of an ignored
+  click never appear. At that moment SOLIDWORKS queries `GetKeyState(VK_LBUTTON)` and gets "not
+  pressed".
+- The ribbon tooltip seems involved: X11 had it mapped (553×450 px) while Wine's window list showed
+  only the main window as visible, and its X window had a NORMAL `_NET_WM_WINDOW_TYPE`. Whether it
+  was override-redirect was not checked.
+- Next: run `tests/xi2watch.py 10` during a fast click with the tooltip showing, to see whether X gets
+  the click and which X window receives it. If X gets it and Wine doesn't, look at how winex11 routes
+  events for that window; if X doesn't, look at KWin and XWayland.
+- `+relay` slows SOLIDWORKS so much that the bug disappears.
+- The mouse capture sometimes stays stuck on `swCmdMgr`; possibly the same cause.
+
+### Black background behind the right-click menu
+
+Not investigated. Probably related to patches 0005 and 0006: a layered or owner-drawn popup that
+expects the parent or DWM to paint its background. Check its styles (`WS_EX_LAYERED`, per-pixel alpha
+from `UpdateLayeredWindow`, `WS_EX_TRANSPARENT`) with `tests/native/winlist.c` and `winat.c`.
+
+### Menu bar shows a cropped second copy of the ribbon
+
+Not investigated. Probably a surface or invalidation bug (compare patch 0008).
+
+### SOLIDWORKS CAM
+
+Its add-in asks for COM class `{6015E885-0B0D-11D6-A982-00062999E55F}`, but `cwapiu.dll` registers a
+year-versioned `{6015E885-0B0D-11D6-2012-2018CE99E55F}`. Find which installer step writes the
+unversioned class on Windows.
+
+### 3DEXPERIENCE Marketplace
+
+Its MSI fails with error 1627. Run it with `WINEDEBUG=+msi` and look for the failing action.
+
+### Per-document windows
+
+On Windows, each open document has its own Ctrl+Tab, Alt+Tab and taskbar entry. Not started.
+
+## Practical notes
+
+- Windows partitions flagged dirty by Windows can only be mounted read-only:
+  `udisksctl mount -b <dev> -o ro`. That is all the copy route needs. Refer to drives by label: NVMe
+  numbering changes between boots.
+- Student licences refuse to run in a VM, which is why this project uses Wine.
+- Deactivate the licence before rebuilding an activated prefix.
+- Under Wine, `LoadAddIn` on an add-in that is already loaded unloads it (Windows returns 2), and
+  the first `LoadAddIn` right after startup can fail.

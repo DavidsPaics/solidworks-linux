@@ -4,10 +4,7 @@
 # Fetches $SWL_WINE_TAG from WineHQ, applies wine/patches/*.patch, and installs to
 # $SWL_WINE_DIR. Re-running rebuilds incrementally (uses ccache when installed).
 #
-# Build dependencies (Arch): base-devel mingw-w64-gcc git and Wine's makedepends, e.g.
-#   sudo pacman -S --needed base-devel mingw-w64-gcc git alsa-lib ffmpeg gnutls gst-plugins-base-libs \
-#     libcups libgphoto2 libpulse libxcomposite libxinerama libxxf86vm mesa opencl-headers \
-#     opencl-icd-loader pcsclite perl samba sane sdl2 unixodbc v4l-utils vulkan-headers vulkan-icd-loader
+# Build dependencies: scripts/00-install-deps.sh installs them.
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 mkdir -p "$SWL_DATA" "$SWL_LOGS"

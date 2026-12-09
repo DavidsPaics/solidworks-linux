@@ -9,7 +9,8 @@
 #    swwi/data/solidworks.msi, eDrawings/, cam/, PreReqs/VBA/, ...
 #  - an administrative image or an older extracted installation set: SOLIDWORKS/SolidWorks.Msi,
 #    directly or under 64bit/.
-# Products (default: cef loginmgr vba core edrawings; name others to add them, untested so far):
+# Products (default: cef loginmgr vba core edrawings; name others to add them; flow and plastics
+# work, cam installs but does not load, marketplace fails, visualize is untested):
 #   core cef loginmgr vba edrawings flow plastics cam exchange marketplace visualize
 # The serial number is read from the file $SW_SERIAL_FILE, from $SW_SERIAL, or prompted for. It is
 # passed to msiexec only and never written to a file by this script (MSI logs contain

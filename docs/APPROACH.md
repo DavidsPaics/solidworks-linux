@@ -1,40 +1,50 @@
 # Approach and design decisions
 
-## Options considered (December 2026)
+## Why Wine
 
-| Option | Verdict |
+| Option | Why not |
 |---|---|
-| **Windows VM with GPU passthrough** (KVM/VFIO + Looking Glass) | Best fidelity in general, but SOLIDWORKS Student/Education licences refuse to run in virtual machines, passthrough needs a second GPU and re-cabled monitors, and it is a whole second OS to maintain. Rejected. |
-| **Windows VM without passthrough** (WinApps, WinBoat, plain QEMU/VirtualBox) | No usable OpenGL acceleration for SOLIDWORKS (software OpenGL only); same VM licence problem. Rejected. |
-| **Proton / umu-launcher** | Tuned for games (DXVK/VKD3D); SOLIDWORKS is OpenGL + .NET. Community reports dotnet48 failing under Proton prefixes. No advantage over Wine here. |
-| **Run Dassault's installer under Wine** | Works with considerable effort (MSI table patching, installer stubs, custom-action failures: see ezeren76neptune/solidworks-wine). Heavy and fragile. |
-| **Wine + copy of an existing Windows installation** | **Chosen.** No installer to fight; the copy is exactly what Windows runs. The missing parts (registry, COM registrations, services, runtimes) are reconstructed deterministically. |
+| Windows VM with GPU passthrough (KVM/VFIO, Looking Glass) | SOLIDWORKS Student and Education licences refuse to run in a VM. Passthrough also needs a second GPU and a second OS to maintain |
+| Windows VM without passthrough (WinApps, WinBoat, QEMU, VirtualBox) | Software OpenGL only, too slow for SOLIDWORKS; same licence problem |
+| Proton | Built for games (DXVK, VKD3D). SOLIDWORKS uses OpenGL and .NET, so Proton adds nothing over Wine |
 
-## How the copy approach works
+Wine runs SOLIDWORKS natively on the host's OpenGL driver. The cost is fixing the Wine bugs SOLIDWORKS
+hits, which this project does with patches to Wine's source ([FIXES.md](FIXES.md)).
 
-1. **Files**: the SOLIDWORKS program folders, Common Files (SOLIDWORKS Shared, FlexNet), the WebView2 runtime,
-   ProgramData, the Toolbox data folder and the user's SOLIDWORKS AppData are copied from the Windows partition.
-2. **Registry**: `scripts/extract_registry.py` reads the offline hives (`SOFTWARE`, `SYSTEM`, `NTUSER.DAT`) with
-   [regipy](https://github.com/mkorman90/regipy) and writes `.reg` files:
-   - the vendor trees (`HKLM\Software\SolidWorks`, FLEXlm, WebView2 client registration),
-   - every COM registration (CLSID, TypeLib, Interface, AppID, ProgID, file types) that points into the
-     SOLIDWORKS folders (≈700 classes, ≈1300 interfaces), skipping products that were not copied,
-   - the user's SOLIDWORKS settings (`HKCU\Software\SolidWorks`),
-   - the licensing service definitions (FlexNet Licensing Service, SolidWorks Licensing Service).
-3. **Runtimes**: .NET Framework 4.8, VC++ 2015-2022, MSXML 6 via winetricks. SOLIDWORKS keeps its .NET
-   assemblies next to its binaries (nothing in the GAC).
-4. **Fonts**: Segoe UI / Tahoma / Consolas copied from the same Windows installation for correct UI metrics.
-5. **Wine**: upstream Wine built from source with the patches in `wine/patches/`, installed privately; the
-   system Wine is untouched.
+## Two ways to install
+
+**From the installer** (`install.sh`, the default). The SOLIDWORKS Installation Manager runs under Wine
+only to download the installation files; `scripts/sldim_driver.py` fills in its pages through the
+WebView2 DevTools protocol. The MSI packages are then installed by `msiexec` with a few table changes
+that Wine's msi needs, and the registrations that SOLIDWORKS' own setup actions fail to make under
+Wine are redone from the MSI tables (`scripts/swregister.py`). Details in [FIXES.md](FIXES.md).
+
+**By copying a Windows install** (`scripts/01-copy-from-windows.sh`). For a computer that also runs
+Windows with SOLIDWORKS installed:
+
+1. Files: the SOLIDWORKS program folders, Common Files (SOLIDWORKS Shared, FlexNet), the WebView2
+   runtime, ProgramData, the Toolbox data folder and the SOLIDWORKS AppData folder are copied.
+2. Registry: `scripts/extract_registry.py` reads the offline hives (`SOFTWARE`, `SYSTEM`,
+   `NTUSER.DAT`) with [regipy](https://github.com/mkorman90/regipy) and writes `.reg` files with the
+   SOLIDWORKS and FlexNet keys, every COM registration that points into the SOLIDWORKS folders, the
+   SOLIDWORKS user settings and the licensing services.
+3. Fonts: Segoe UI, Tahoma and Consolas are copied from the same Windows install.
+
+Both routes then use the same Wine build, prefix setup (.NET Framework 4.8, Visual C++ 2015–2022,
+MSXML 6 through winetricks) and launcher. Wine is built from upstream source and installed in
+`$SWL_DATA`; a system Wine is not used or changed.
 
 ## Licensing
 
-A serial-number (standalone) licence is activated per machine through FlexNet trusted storage. The Wine
-prefix is a different "machine" from the Windows install, so it is activated separately with the normal
-SOLIDWORKS activation wizard (one activation of the licence's allowance; it can be transferred back with
-Help > Licenses > Deactivate). Nothing in this project touches license checks.
+A standalone (serial number) licence is activated per computer through FlexNet. The Wine prefix
+counts as a different computer from Windows, so it is activated with SOLIDWORKS' normal activation
+wizard and uses one activation; *Help > Licenses > Deactivate* gives it back. Nothing in this
+project touches licence checks. Patch 0009 only makes Wine report the system disk's serial number
+the way Windows does, which FlexNet needs to identify the computer at all.
 
 ## Graphics
 
-SOLIDWORKS renders with OpenGL. Under Wine, OpenGL calls go straight to the host Mesa driver (radeonsi here):
-no translation layer. Wine's X11 driver is used (XWayland on Wayland sessions), with GLX rather than EGL.
+SOLIDWORKS renders with OpenGL. Under Wine the calls go straight to the host's driver (Mesa or
+NVIDIA), with no translation layer. Wine's X11 driver is used (XWayland on Wayland desktops), with
+GLX rather than EGL. The launcher presents the GPU to SOLIDWORKS with the names the vendor's Windows
+driver uses, so SOLIDWORKS accepts the card and enables RealView.
