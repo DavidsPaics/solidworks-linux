@@ -33,8 +33,16 @@ fi
 
 mkdir -p "$SWL_WINE_BUILD"
 cd "$SWL_WINE_BUILD"
+# With --enable-archs, configure picks the PE cross compilers from x86_64_CC / i386_CC (CROSSCC is
+# not read), so each one is wrapped in ccache here.
 if command -v ccache >/dev/null; then
-    export CC="ccache gcc" CROSSCC="ccache x86_64-w64-mingw32-gcc"
+    export CC="ccache gcc" x86_64_CC="ccache x86_64-w64-mingw32-gcc" i386_CC="ccache i686-w64-mingw32-gcc"
+fi
+# Reconfigure when the build tree was configured with other compilers (e.g. before ccache was used
+# for the PE side, or ccache was installed/removed since).
+if [[ -f Makefile ]] && command -v ccache >/dev/null && ! grep -q '^x86_64_CC = ccache ' Makefile; then
+    swl_log "compilers changed, reconfiguring"
+    rm Makefile
 fi
 if [[ ! -f Makefile ]]; then
     swl_log "configuring"
