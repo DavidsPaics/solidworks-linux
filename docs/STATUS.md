@@ -45,28 +45,50 @@ Asked for later:
 ## API feature sweep
 
 `tests/api/feature_sweep.vbs` drives the running SOLIDWORKS through COM. Run it with
-`tests/run-api-sweep.sh`. Results: **51 pass, 5 fail** on the fresh installer-route install (2026-12-09,
-Intel); 52 pass, 4 fail on the copy route (2026-12-02, AMD).
+`tests/run-api-sweep.sh`. Result on the installer-route install (2026-12-09, Intel): **54 pass, 2 fail**.
 
 Passing:
 - sketch: line, centerline, corner/center/3-point rectangle, parallelogram, circle, center arc, 3-point arc,
   ellipse, polygon, slot, point, text, sketch fillet, sketch chamfer
-- features: extruded boss, extruded cut, fillet, chamfer, simple hole, shell, draft, revolved boss,
-  linear pattern, sweep, offset plane, loft, helix, extruded sketch text
+- features: extruded boss, extruded cut, fillet, chamfer, simple hole, shell, draft, dome, revolved boss,
+  mirror, reference axis, circular pattern, linear pattern, sweep, offset plane, loft, helix,
+  extruded sketch text, sheet-metal base flange
 - save/export: SLDPRT, STEP, IGES, X_T, X_B, STL, 3MF, SAT, EPRT, PDF
 - drawings: new, standard 3 views, isometric view, save as PDF/DXF/DWG/SLDDRW
 - assemblies: new, insert two components, save, export STEP
 
-Failing when scripted:
-- simple hole: the sweep calls `ModelDoc2.SimpleHole2`, which no longer creates anything;
-  `FeatureManager.SimpleHole2` works (checked by hand, the sweep still needs changing)
-- dome: `ModelDoc2.InsertDome` with a planar face selected creates nothing (no error, no message);
-  not the Simplified Interface (checked with the full interface too)
-- sheet metal: base flange, also with a `CustomBendAllowance` object from `CreateCustomBendAllowance`
-- revolved cut, cut through all: not investigated yet
+Failing: **revolved cut** and **cut through all** (on the revolved disk). Not a scripting problem: see
+"Cuts involving revolved bodies" below.
 
-Whether these fail on Windows too with the same calls has not been checked: the UI equivalents should
-be tried first.
+What was wrong in the script and is fixed (2026-12-09):
+- `ModelDoc2.SimpleHole2` and `ModelDoc2.InsertDome` (old one-call methods) create nothing in 2026:
+  the sweep uses `FeatureManager.SimpleHole2`, and runs Dome and Base Flange the way a click does
+  (`RunCommand` + PropertyManager OK). `InsertSheetMetalBaseFlange2` also returns nothing, with or
+  without a `CustomBendAllowance`; the command works.
+- `FeatureCut4`'s 2nd argument is "flip side to cut", the 3rd the direction: cuts from a plane that
+  lies on a face of the body need `Dir=True` to go into it.
+- SOLIDWORKS 2026 turns the view normal to each new sketch by default, and `SelectByID2` picks along
+  the view direction, so later face picks by coordinates missed. The sweep turns
+  `swAutoNormalToSketchMode` off while it runs.
+
+### Cuts involving revolved bodies fail ("Operation failed due to geometric condition")
+
+Found 2026-12-09; probably a Wine problem, cause not known yet:
+
+| Case | Result |
+|---|---|
+| extruded cut into an extruded body (from a face, a plane on a face, a mid plane; blind, through all) | works |
+| revolved boss, also merging into an existing revolved body | works |
+| revolved cut into a revolved disk (any angle: 86°, 180°, 355°, 360°) | fails |
+| revolved cut into an extruded disk of the same shape | fails |
+| extruded cut (blind or through all, either direction) into a revolved disk | fails |
+
+The same happens from the UI (Cut-Revolve PropertyManager → OK shows "Rebuild Errors: Operation failed
+due to geometric condition"), so it is not the API. The geometry is valid (the disk's volume is exactly
+πr²h; the same cuts on an extruded disk of the same shape work). Ruled out: Wine's C runtime math
+(SOLIDWORKS run with Microsoft's `ucrtbase.dll`: no change), leftover state (fails right after a restart).
+Next ideas: Parasolid's handling of spun (revolved) surfaces in subtraction, its use of threads or
+exceptions under Wine (`+seh` showed no floating-point exceptions), and comparing with Windows.
 
 The sweep cannot cover API calls that need typed arrays or ByRef numbers from VBScript (splines, mates,
 SaveAs with error codes). Those were checked by hand in the UI.
@@ -85,5 +107,7 @@ SaveAs with error codes). Those were checked by hand in the UI.
 | Installer route (`install.sh`) | **Works** on Fedora 45: download with the Installation Manager, install, start, API. Arch: dependencies and Wine build checked in a container only |
 | Installation Manager crashed once at ~65 % of the download | Not reproduced; `scripts/03a` retries and the download resumes |
 | SOLIDWORKS 2026 starts in the Simplified Interface | Expected (new default); "Simplified Interface" in the status bar switches. Registry: `HKCU\Software\SolidWorks\SOLIDWORKS 2026\General\Use Simplified Interface` |
+| Dome PropertyManager shows no live preview (the dome is created correctly on OK) | Not investigated |
+| Shading of revolved faces shows dark/light bands (Intel iGPU) | Not investigated |
 | Toolbox standards are not installed by the installer route | `SldToolboxUpdater` reads which standards to install from properties the Installation Manager passes; not done yet |
 | The whole OS hard-froze once (2026-12-09 00:38) while an API test ran | Cause unknown: the journal ends with the laptop switching to battery and the firmware to low-power mode, nothing from Wine or the GPU drivers. Not seen again |

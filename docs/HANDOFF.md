@@ -84,14 +84,16 @@ expects the parent or DWM to paint the background. Check its window styles (`WS_
 Reported by the user. Likely a surface or invalidation bug (compare patch 0008, the cross-process child
 surface).
 
-#### 2d. Failing feature-sweep items
+#### 2d. Cuts involving revolved bodies (top modelling bug)
 
-Simple hole (switch the sweep to `FeatureManager.SimpleHole2`), dome, sheet-metal base flange, revolved
-cut, cut through all (`tests/run-api-sweep.sh`; findings in STATUS.md). Try the same operations from the
-UI first: if they work there, the scripts' calls are wrong; if not, it is a Wine problem.
+Revolved cuts, and any cut into a revolved body, fail with "Operation failed due to geometric
+condition", from the API and the UI alike; extruded-on-extruded cuts and all bosses work. The case table,
+what was ruled out (Wine's CRT math, leftover state) and next ideas are in STATUS.md. Minimal repro: a
+disk revolved from a 40×10 mm rectangle on the Front plane, then a revolved cut of a small rectangle across
+its rim. The other sweep failures of 2026-12-02 were script errors and are fixed (STATUS.md).
 
 Then extend `tests/api/feature_sweep.vbs` to the remaining sketch and feature tools (the goal is every
-sketch and feature tool working).
+sketch and feature tool working). `CmdOK` in the sweep runs any feature command the way a click does.
 
 ### 3. 3DEXPERIENCE (major requirement, not started)
 

@@ -15,10 +15,11 @@ A second route copies SOLIDWORKS from a Windows partition on the same machine in
 
 **Work in progress.** SOLIDWORKS 2026 SP5.4 installs from Dassault's installer with `install.sh`
 and runs: parts, sketches, the main features, assemblies, drawings, RealView, and saving or exporting
-to the Linux file system work. 51 of 56 scripted feature checks pass on a fresh install
-(`tests/run-api-sweep.sh`). Open problems include ignored fast clicks on the ribbon, a black
-background behind the right-click menu, a crash on Simulation > New Study, and a few features that
-fail when scripted (dome, sheet-metal base flange; see [docs/STATUS.md](docs/STATUS.md)).
+to the Linux file system work. 54 of 56 scripted feature checks pass on a fresh install
+(`tests/run-api-sweep.sh`). Open problems include **cuts involving revolved bodies** (revolved cut,
+cuts into a revolved part fail with "geometric condition"), ignored fast clicks on the ribbon, a black
+background behind the right-click menu, and a crash on Simulation > New Study
+(see [docs/STATUS.md](docs/STATUS.md)).
 3DEXPERIENCE is not started yet.
 
 Priorities, in order:
