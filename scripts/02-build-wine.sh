@@ -42,9 +42,63 @@ if [[ ! -f Makefile ]]; then
         --disable-tests --enable-archs=x86_64,i386 --enable-build-id > "$SWL_LOGS/wine-configure.log" 2>&1 \
         || swl_die "configure failed, see $SWL_LOGS/wine-configure.log"
 fi
-swl_log "building (log: $SWL_LOGS/wine-build.log)"
-nice make -j"$(nproc)" > "$SWL_LOGS/wine-build.log" 2>&1 || swl_die "build failed, see $SWL_LOGS/wine-build.log"
-make install > "$SWL_LOGS/wine-install.log" 2>&1 || swl_die "install failed"
+# Build with a progress line. The full make output still goes to the log, unchanged; the terminal
+# gets one status line (steps done/total, elapsed, estimated time left, current target), every
+# compiler error as it happens, and a warning count at the end.
+#
+# A "step" is one command make runs: make echoes each command, continuation lines indented, so
+# every unindented line of output is one step. `make -n` prints the same commands without running
+# them, which gives the total (~20 s for a full build, under a second when little has changed).
+fmt_time() { printf '%d:%02d' $(($1 / 60)) $(($1 % 60)); }
+build_progress() {
+    local total=$1 n=0 warnings=0 errors=0 line target pct left status shown=-1
+    local start=$SECONDS tty=0
+    [[ -t 2 ]] && tty=1
+    while IFS= read -r line; do
+        case "$line" in
+            *": error:"*|*": fatal error:"*|*"*** "*|*" Error "[0-9]*)
+                errors=$((errors + 1))
+                ((tty)) && printf '\r\033[K' >&2
+                printf '\033[1;31m%s\033[0m\n' "$line" >&2
+                continue ;;
+            *": warning:"*) warnings=$((warnings + 1)); continue ;;
+            [[:space:]]*|"make"*|"Wine build complete."*|"") continue ;;
+        esac
+        n=$((n + 1))
+        target=${line#* -o }
+        [[ "$target" == "$line" ]] && target=${line%% -*} || target=${target%% *}
+        if ((total > 0)); then
+            ((n > total)) && total=$n   # make -n undercounts generated rules a little
+            pct=$((n * 100 / total))
+            left="?"
+            ((n >= 20 && SECONDS - start >= 10)) &&
+                left="~$(fmt_time $(( (SECONDS - start) * (total - n) / n )))"
+            status="$(printf '%3d%%  %d/%d  %s elapsed, %s left' "$pct" "$n" "$total" \
+                "$(fmt_time $((SECONDS - start)))" "$left")"
+        else
+            pct=0; status="$n steps  $(fmt_time $((SECONDS - start))) elapsed"
+        fi
+        if ((tty)); then
+            printf '\r\033[K\033[1;34m[swl]\033[0m %s  %.60s' "$status" "$target" >&2
+        elif ((pct / 5 != shown)); then   # not a terminal (piped, logged): a line every 5 %
+            shown=$((pct / 5)); swl_log "$status"
+        fi
+    done
+    ((tty)) && printf '\r\033[K' >&2
+    swl_log "$n steps in $(fmt_time $((SECONDS - start))), $warnings compiler warnings, $errors error lines"
+}
+
+log="$SWL_LOGS/wine-build.log"
+swl_log "counting build steps"
+total=$(make -n 2>/dev/null | grep -vcE '^([[:space:]]|make|Wine build complete|$)' || true)
+swl_log "building: $total steps (full log: $log)"
+if ! nice make -j"$(nproc)" 2>&1 | tee "$log" | build_progress "${total:-0}"; then
+    swl_warn "first errors in the log:"
+    grep -n -m 10 -A 4 -E ': (fatal )?error:' "$log" >&2 || tail -n 30 "$log" >&2
+    swl_die "build failed, full log: $log"
+fi
+swl_log "installing (log: $SWL_LOGS/wine-install.log)"
+make install > "$SWL_LOGS/wine-install.log" 2>&1 || swl_die "install failed, see $SWL_LOGS/wine-install.log"
 # Give the installed wine.inf a stable mtime (that of its source). Wine updates a prefix whenever
 # wine.inf is newer than the prefix's .update-timestamp; with native .NET in the prefix that update
 # pops up "rundll32.exe - This application could not be started" (wine.inf re-registers mscoree.dll).
