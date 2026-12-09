@@ -50,11 +50,10 @@ before deleting or rebuilding the prefix**, or you use up an activation.
 Known bug: very short clicks (~50 ms) are sometimes ignored. Click a little slower. The investigation
 so far is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
-## "Operation failed due to geometric condition" on a cut
+## "Operation failed due to geometric condition" on a cut made by a script
 
-Known bug, cause not found yet ([STATUS.md](STATUS.md)). Revolved cuts fail. Other cuts fail when they
-cross the seam of a round body: for a part revolved or extruded from a sketch on the Front plane, the
-half of the Front plane on the +X side of the axis. A cut that doesn't cross that half-plane works.
+Check the angles the script passes. 2π written as `6.283185307` makes a "full" revolve stop just short of
+360° and leaves a gap that later cuts can't handle. Use 2π to full precision (`6.283185307179586`).
 
 ## An add-in is missing or doesn't load
 

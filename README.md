@@ -14,14 +14,12 @@ the same computer, it can be copied from there instead.
 
 ## Status
 
-SOLIDWORKS 2026 SP5 installs and runs. Parts, sketches, most features, assemblies, drawings,
+SOLIDWORKS 2026 SP5 installs and runs. Parts, sketches, features, assemblies, drawings,
 RealView, Simulation (static studies), Toolbox, and saving or exporting to the Linux file system
-work. 54 of 56 scripted feature checks pass (`tests/run-api-sweep.sh`).
+work. All 59 scripted feature checks pass (`tests/run-api-sweep.sh`).
 
 Known problems (details in [docs/STATUS.md](docs/STATUS.md)):
 
-- Some cuts fail with "Operation failed due to geometric condition": revolved cuts, and cuts that
-  cross a round body at a particular angle.
 - Very short clicks on ribbon buttons are sometimes ignored.
 - The right-click menu has a black background.
 - SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work. 3DEXPERIENCE hasn't been tried yet.

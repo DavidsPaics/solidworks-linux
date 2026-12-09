@@ -1,8 +1,8 @@
-// booltest.exe : Parasolid boolean checks through the SOLIDWORKS API (needs SOLIDWORKS running).
+// booltest.exe : Parasolid booleans through the SOLIDWORKS API (needs SOLIDWORKS running).
 // Builds a disk (r 40 mm, 10 mm thick) by revolving a rectangle sketched on a plane, and the same disk
-// as an analytic cylinder from the modeler, then subtracts/adds a box across the rim with
-// Body2.Operations2 and reports Parasolid's body check. Isolates the "geometric condition" failure of
-// cuts involving revolved bodies from the feature code.
+// as an analytic cylinder from the modeler, then subtracts/adds/intersects boxes across the rim with
+// Body2.Operations2 and reports Parasolid's body check. "feat [sign]" uses a separate extruded body
+// as the tool instead. Written to check boolean behaviour independently of the feature code.
 // Build: csc booltest.cs        Run: booltest.exe [plane ...]   (default: "Front Plane" "Right Plane")
 using System; using System.Reflection; using System.Runtime.InteropServices;
 class P {
@@ -48,14 +48,14 @@ class P {
 
   // "feat": a separate extruded body (mid plane, crossing z = 0) as the tool, subtracted with
   // Operations2 and with the Combine feature
-  static void Feat(string tmpl) {
+  static void Feat(string tmpl, double sx) {
     object doc = Call(sw, "NewDocument", tmpl, 0, 0.0, 0.0);
     object disk = RevolvedDisk(doc, "Front Plane");
     object ext = Get(doc, "Extension"), skm = Get(doc, "SketchManager"), fm = Get(doc, "FeatureManager");
     Call(doc, "ClearSelection2", true);
     Call(ext, "SelectByID2", "Front Plane", "PLANE", 0.0, 0.0, 0.0, false, 0, Nothing, 0);
     Call(skm, "InsertSketch", true); Set(skm, "AddToDB", true);
-    Call(skm, "CreateCornerRectangle", 0.035, 0.003, 0.0, 0.045, 0.006, 0.0);
+    Call(skm, "CreateCornerRectangle", sx * 0.035, 0.003, 0.0, sx * 0.045, 0.006, 0.0);
     Set(skm, "AddToDB", false); Call(skm, "InsertSketch", true);
     Call(doc, "ClearSelection2", true);
     Call(Call(doc, "FeatureByPositionReverse", 0), "Select2", false, 0);
@@ -64,7 +64,9 @@ class P {
     var bodies = (object[])Call(doc, "GetBodies2", 0, false);
     Log("separate tool extrusion: " + (f != null) + ", bodies " + bodies.Length);
     if (bodies.Length < 2) return;
+    // the disk has 3 faces (two planes and a cylinder); the tool is the other body
     object a = bodies[0], b = bodies[1];
+    if ((int)Call(a, "GetFaceCount") != 3) { object t = a; a = b; b = t; }
     foreach (var body in bodies) {
       string sf = "";
       foreach (var face in (object[])Call(body, "GetFaces")) {
@@ -73,6 +75,8 @@ class P {
       Log("  body faces (surface identity):" + sf + "  check=" + Call(body, "Check2"));
     }
     Log(Op("Operations2 disk - tool (Copy)", a, b, 15902));
+    Log(Op("Operations2 tool - disk (Copy)", b, a, 15902));
+    Log(Op("Operations2 disk + tool (Copy)", a, b, 15903));
     int err; object r = null;
     try { r = CallErr(Call(a, "Copy2", true), "Operations2", out err, 15902, Call(b, "Copy2", true)); Log("Operations2 (Copy2 preserve IDs): err=" + err + " " + (r != null)); }
     catch (Exception e) { Log("Copy2: " + e.Message); }
@@ -86,7 +90,7 @@ class P {
     modeler = Call(sw, "GetModeler");
     if (argv.Length > 0 && argv[0] == "feat") {
       Call(sw, "SetUserPreferenceToggle", 477, false); Call(sw, "SetUserPreferenceToggle", 10, false);
-      Feat((string)Call(sw, "GetUserPreferenceStringValue", 8)); return 0;
+      Feat((string)Call(sw, "GetUserPreferenceStringValue", 8), argv.Length > 1 ? double.Parse(argv[1]) : 1.0); return 0;
     }
     string[] planes = argv.Length > 0 ? argv : new[] { "Front Plane", "Right Plane" };
     bool autoNormal = (bool)Call(sw, "GetUserPreferenceToggle", 477);

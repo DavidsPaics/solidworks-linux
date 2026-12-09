@@ -31,6 +31,8 @@ SOLIDWORKS is best driven through its COM API:
   poll with it while SOLIDWORKS is starting.
 - SOLIDWORKS 2026 turns the view normal to each new sketch, which breaks `SelectByID2` picks by
   coordinates; scripts turn `swAutoNormalToSketchMode` (477) off.
+- Write angles to full precision (2π = `6.283185307179586`). A truncated 2π leaves "full" revolves
+  slightly open, and cuts through the gap fail; this was once mistaken for a Wine bug.
 
 Other tools: `tests/cdp.py` controls WebView2 pages over DevTools (set `SWL_WEBVIEW2_DEBUG_PORT`
 before the program starts); `tests/native/dlgctl.c` lists and operates Win32 dialogs (click by text,
@@ -51,12 +53,6 @@ screenshot, click windows) and `tests/swui.sh` (SOLIDWORKS-specific waits and cl
 4. Everything else: add-ins, per-document windows, a broad bug check.
 
 ## Open investigations
-
-### Cuts fail with "geometric condition"
-
-The cause is narrowed down in [STATUS.md](STATUS.md): Parasolid's `PK_BODY_boolean_2` fails when the
-cut tool crosses the seam of a round body, while the same subtraction through the older KI interface
-works. Wine's maths and C++ runtimes, FPU modes, CPU features and `longjmp` are ruled out.
 
 ### Fast clicks on ribbon buttons are ignored
 
@@ -97,6 +93,19 @@ Its MSI fails with error 1627. Run it with `WINEDEBUG=+msi` and look for the fai
 ### Per-document windows
 
 On Windows, each open document has its own Ctrl+Tab, Alt+Tab and taskbar entry. Not started.
+
+## Looking inside Parasolid
+
+`pskernel.dll` exports Parasolid's PK interface, so gdb can break on any `PK_*` function (export
+addresses from the PE export table, plus the DLL's load address from `/proc/<pid>/maps`). Parasolid
+reports internal failures through `longjmp`; the string arguments of its error routine name the module
+and function that gave up (for example `BOO_CLASS_UTILS`, `BOO__consolidate_facesets`). Attach with
+`handle all nostop noprint pass` so Wine's own signals pass through.
+
+One difference from Windows found this way: in SOLIDWORKS' main thread, while it handled API calls,
+the x87 control word was `0x137f` (Linux default, 64-bit precision) instead of Windows' `0x27f`. Parasolid and the CRT maths
+functions don't use x87, so it has no known effect; code that does use x87 (Intel's `libmmd.dll`)
+could compute slightly differently.
 
 ## Practical notes
 
