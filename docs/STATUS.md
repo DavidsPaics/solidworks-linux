@@ -85,13 +85,26 @@ Found 2026-12-09; probably a Wine problem, cause not known yet:
 
 The same happens from the UI (Cut-Revolve PropertyManager → OK shows "Rebuild Errors: Operation failed
 due to geometric condition"), so it is not the API. The geometry is valid (the disk's volume is exactly
-πr²h; the same cuts on an extruded disk of the same shape work). Ruled out: Wine's C runtime math
-(SOLIDWORKS run with Microsoft's `ucrtbase.dll`: no change), leftover state (fails right after a restart).
-Next ideas: Parasolid's handling of spun (revolved) surfaces in subtraction, its use of threads or
-exceptions under Wine (`+seh` showed no floating-point exceptions), and comparing with Windows.
+πr²h). More cases (2026-12-09, later):
 
-The sweep cannot cover API calls that need typed arrays or ByRef numbers from VBScript (splines, mates,
-SaveAs with error codes). Those were checked by hand in the UI.
+| Case | Result |
+|---|---|
+| revolved cut, profile and axis on the Front, Right or Top plane | fails on all three |
+| extruded cut into a disk revolved from the **Front** plane | fails |
+| the same cut into the same disk revolved from the **Right** plane (also when the cut crosses that disk's seam) | **works** |
+
+Ruled out:
+- Wine's C runtime math: SOLIDWORKS run with Microsoft's `ucrtbase.dll` (verified mapped in the process)
+  still fails the revolved cuts.
+- Threads: SOLIDWORKS pinned to one CPU (`taskset -c 0`) still fails.
+- The x87 control word: Wine starts threads with `0x27F`, as Windows does.
+- Leftover state: fails right after a restart.
+
+The plane dependence (Front-plane sketches have an identity transform, so many coordinates are exactly
+zero) suggests an exact-zero / signed-zero or tolerance edge case somewhere below Parasolid. Next ideas:
+compare `pskernel.dll`'s imports from Wine's builtin DLLs other than the CRT (kernel32/ntdll
+interlocked, `RtlUnwind`/SEH in error recovery: Parasolid signals failures through its own exception
+handling), run with `WINEDEBUG=+seh` restricted to the failing call, and compare with Windows.
 
 ## Add-ins (installer route, 2026-12-09)
 
