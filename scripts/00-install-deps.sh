@@ -26,7 +26,7 @@ fedora)
     fi
     swl_log "Fedora: tools"
     $SUDO dnf -y install mingw64-gcc mingw32-gcc ccache git-core rsync python3 curl \
-        winetricks cabextract msitools 7zip glx-utils xrdb psmisc ;;
+        winetricks cabextract msitools 7zip glx-utils xrdb xrandr psmisc ;;
 arch)
     swl_log "Arch: Wine build dependencies and tools"
     $SUDO pacman -Syu --needed --noconfirm \
@@ -35,8 +35,8 @@ arch)
         libpcap libpulse libxcomposite libxcursor libxi libxinerama libxkbcommon libxrandr libxxf86vm \
         mesa opencl-headers opencl-icd-loader pcsclite perl samba sane sdl2-compat unixodbc v4l-utils \
         vulkan-headers vulkan-icd-loader wayland \
-        rsync python curl winetricks cabextract msitools 7zip mesa-utils xorg-xrdb psmisc ;;
+        rsync python curl winetricks cabextract msitools 7zip mesa-utils xorg-xrdb xorg-xrandr psmisc ;;
 *)
-    swl_die "unsupported distribution '$ID': install Wine's build dependencies, MinGW (x86_64 and i686), winetricks, cabextract, msitools, 7-Zip, glxinfo, xrdb and fuser yourself" ;;
+    swl_die "unsupported distribution '$ID': install Wine's build dependencies, MinGW (x86_64 and i686), winetricks, cabextract, msitools, 7-Zip, glxinfo, xrdb, xrandr and fuser yourself" ;;
 esac
 swl_log "dependencies installed"

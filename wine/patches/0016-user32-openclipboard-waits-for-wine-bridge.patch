@@ -1,0 +1,39 @@
+Subject: user32: Wait in OpenClipboard while Wine's clipboard bridge holds the clipboard
+
+diff --git a/dlls/user32/clipboard.c b/dlls/user32/clipboard.c
+index 4a05d40..33d51da 100644
+--- a/dlls/user32/clipboard.c
++++ b/dlls/user32/clipboard.c
+@@ -587,8 +587,32 @@ INT WINAPI GetClipboardFormatNameA( UINT format, LPSTR buffer, INT maxlen )
+ /**************************************************************************
+  *		OpenClipboard (USER32.@)
+  */
++static BOOL held_by_wine_clipboard_manager(void)
++{
++    WCHAR name[32];
++    HWND owner = NtUserGetOpenClipboardWindow();
++
++    return owner && GetClassNameW( owner, name, ARRAY_SIZE(name) ) &&
++           !wcscmp( name, L"__wine_clipboard_manager" );
++}
++
+ BOOL WINAPI OpenClipboard( HWND hwnd )
+ {
++    unsigned int i;
++    MSG msg;
++
++    /* Wine's clipboard bridge (the __wine_clipboard_manager window in explorer.exe, which Windows
++     * doesn't have) opens the clipboard for a moment whenever it syncs with the host desktop.
++     * Programs that write the clipboard twice in a row, such as callers of OleSetClipboard, then
++     * fail with CLIPBRD_E_CANT_OPEN. Wait for the bridge (up to 2 s) instead, letting sent messages
++     * through, since it may be waiting for this thread to render a format. */
++    for (i = 0; i < 200; i++)
++    {
++        if (NtUserOpenClipboard( hwnd, 0 )) return TRUE;
++        if (!held_by_wine_clipboard_manager()) return FALSE;
++        MsgWaitForMultipleObjects( 0, NULL, FALSE, 10, QS_SENDMESSAGE );
++        PeekMessageW( &msg, 0, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE );
++    }
+     return NtUserOpenClipboard( hwnd, 0 );
+ }
+ 

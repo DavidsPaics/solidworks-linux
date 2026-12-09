@@ -105,6 +105,45 @@ swl_wineserver_running() {
     [[ -S "$dir/socket" ]] && fuser -s "$dir/lock" 2>/dev/null
 }
 
+# Programs running in this prefix other than Wine's and SOLIDWORKS' background services (licensing,
+# Flow Simulation dispatcher, Edge updater), which keep the wineserver alive after SOLIDWORKS closes.
+swl_prefix_busy() {
+    local pid exe
+    for pid in $(pgrep -u "$(id -u)" -f '\.exe' 2>/dev/null); do
+        tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qx "WINEPREFIX=$WINEPREFIX" || continue
+        exe=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+        case "${exe,,}" in
+            *'\services.exe'*|*'\winedevice.exe'*|*'\svchost.exe'*|*'\plugplay.exe'*|*'\rpcss.exe'*|\
+            *'\lsass.exe'*|*'\conhost.exe'*|*'\explorer.exe'*|*'\fnplicensingservice'*|\
+            *'\remotesolverdispatcherservice.exe'*|*'\dispatcher.exe'*|*'\microsoftedgeupdate.exe'*) ;;
+            *) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# The wineserver keeps the screen layout it saw when it started, and the background services keep it
+# running after SOLIDWORKS closes. After a monitor change, or a suspend that changed XWayland's screen
+# size, SOLIDWORKS would start with the old layout: half off screen, partly black, clicks landing in
+# the wrong place. So the layout is recorded whenever a wineserver starts, and a running one is
+# restarted first when the layout has changed, unless a program is running in the prefix.
+swl_check_screen_layout() {
+    command -v xrandr >/dev/null || return 0
+    local now saved="$SWL_DATA/screen-layout"
+    now=$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 {print $3, $4}')
+    [[ -n "$now" ]] || return 0
+    if swl_wineserver_running && [[ -f "$saved" && "$(cat "$saved")" != "$now" ]]; then
+        if swl_prefix_busy; then
+            swl_warn "the screen layout changed since Wine started; if SOLIDWORKS' windows are misplaced, close everything in the prefix and start it again"
+            return 0
+        fi
+        swl_log "screen layout changed: restarting the wineserver"
+        wineserver -k 2>/dev/null || true
+        sleep 1
+    fi
+    if ! swl_wineserver_running || [[ ! -f "$saved" ]]; then printf '%s\n' "$now" > "$saved"; fi
+}
+
 swl_sync_dpi() {
     local dpi="${SWL_DPI:-}" cur
     [[ -n "$dpi" ]] || dpi=$(xrdb -query 2>/dev/null | awk '/^Xft.dpi:/{printf "%d", $2}')

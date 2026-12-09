@@ -30,3 +30,9 @@ Windows Registry Editor Version 5.00
 [HKEY_LOCAL_MACHINE\Software\Wow6432Node\Microsoft\NET Framework Setup\NDP\v4\Full]
 "Release"=dword:00082348
 
+
+; No "Recent documents" shortcuts: SOLIDWORKS calls SHAddToRecentDocs on every open and save, and
+; Wine adds a new numbered shortcut each time (part.SLDPRT.lnk, part.SLDPRT (2).lnk, ...), next to
+; the document when it can't resolve the Recent folder. SOLIDWORKS' own recent-files list is separate.
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer]
+"NoRecentDocsHistory"=dword:00000001

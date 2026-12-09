@@ -111,6 +111,28 @@ the x87 control word was `0x137f` (Linux default, 64-bit precision) instead of W
 functions don't use x87, so it has no known effect; code that does use x87 (Intel's `libmmd.dll`)
 could compute slightly differently.
 
+## Not yet taken from ezeren76neptune/solidworks-wine
+
+[ezeren76neptune/solidworks-wine](https://github.com/ezeren76neptune/solidworks-wine) (`docs/FIXES.md`)
+fixes these as patched binaries or helper DLLs; they are candidates for Wine source patches here:
+
+- One taskbar entry per open document (`ITaskbarList3::RegisterTab`, a stub in Wine), and dragging a
+  maximized SOLIDWORKS by its title bar to restore it (`tools/swtaskbar.c`).
+- The desktop's own file dialogs for Open/Save (`IFileDialog`) and the folder picker
+  (`SHBrowseForFolderW`), folders opening in the Linux file manager, "Show in Folder"
+  (`swfiledlg.c`, `swopenfolder.c`, `shell32_openfolder.c`, `shell32_browse.c`).
+- 3DEXPERIENCE sign-in (needed for the 3DEXPERIENCE goal): `InternetErrorDlg` without a Wine
+  password box for 401s without an auth scheme, `InternetSetCookieEx2`, `LdrpHandleTlsData`,
+  `RtlIsNameInExpression`, interactive launcher service, admin token for services, and typing into
+  WebView2 pages (implicit `AttachThreadInput` between a parent window and a cross-thread child).
+- Fonts: `gasp` tables of the old core fonts (jagged text in WebView2 pages); Segoe UI Symbol.
+- Hostnames longer than 15 characters: SOLIDWORKS waits for DNS timeouts on Wine's truncated computer
+  name ("Loading registry…" for minutes); they map the name to 127.0.0.1.
+- NVIDIA PRIME offload rendering (front-buffer drawing without SwapBuffers, `GL_KTX_buffer_region`,
+  memory-DC pbuffer format) for `SWL_GPU=nvidia`.
+- McMaster-Carr add-in (EO.WebBrowser): executable file mappings, `VirtualProtect` on copy-on-write
+  views, `GetPointerDevice`, and a misaligned-stack `setjmp`.
+
 ## Practical notes
 
 - Windows partitions flagged dirty by Windows can only be mounted read-only:
