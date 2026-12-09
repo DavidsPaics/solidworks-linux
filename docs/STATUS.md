@@ -20,7 +20,7 @@ Linux container.
 | Area | State |
 |---|---|
 | Start SOLIDWORKS without visual bugs | Works, apart from the UI problems listed below |
-| Open, view and model parts (sketch, extrude, revolve, sweep, loft, patterns, sheet metal) | Works, except some cuts (below) |
+| Open, view and model parts (sketch, extrude, revolve, sweep, loft, patterns, sheet metal) | Works |
 | Save SLDPRT and export (STEP, IGES, Parasolid, STL, PDF, DWG, …) to the Linux file system | Works |
 | Large assemblies | Works (tested with the ShellEco car assembly, copy route) |
 | Drawings | Works |
@@ -32,20 +32,17 @@ Linux container.
 ## API feature sweep
 
 `tests/api/feature_sweep.vbs` drives the running SOLIDWORKS through COM. Run it with
-`tests/run-api-sweep.sh`. Result on the installer-route install (2026-12-09, Intel): 54 pass, 2 fail.
+`tests/run-api-sweep.sh`. Result on the installer-route install (2026-12-09, Intel): all 59 checks pass.
 
 Passing:
 - sketch: line, centerline, corner/center/3-point rectangle, parallelogram, circle, center arc, 3-point arc,
   ellipse, polygon, slot, point, text, sketch fillet, sketch chamfer
-- features: extruded boss, extruded cut, fillet, chamfer, simple hole, shell, draft, dome, revolved boss,
-  mirror, reference axis, circular pattern, linear pattern, sweep, offset plane, loft, helix,
-  extruded sketch text, sheet-metal base flange
+- features: extruded boss, extruded cut, cut through all, fillet, chamfer, simple hole, shell, draft,
+  dome, revolved boss, revolved cut, mirror, reference axis, circular pattern, linear pattern, sweep,
+  offset plane, loft, helix, extruded sketch text, sheet-metal base flange
 - save/export: SLDPRT, STEP, IGES, X_T, X_B, STL, 3MF, SAT, EPRT, PDF
 - drawings: new, standard 3 views, isometric view, save as PDF/DXF/DWG/SLDDRW
 - assemblies: new, insert two components, save, export STEP
-
-Failing: revolved cut and cut through all (on the revolved disk). Not a scripting problem: see
-"Cuts involving revolved bodies" below.
 
 What was wrong in the script and is fixed (2026-12-09):
 - `ModelDoc2.SimpleHole2` and `ModelDoc2.InsertDome` (old one-call methods) create nothing in 2026:
@@ -57,57 +54,23 @@ What was wrong in the script and is fixed (2026-12-09):
 - SOLIDWORKS 2026 turns the view normal to each new sketch by default, and `SelectByID2` picks along
   the view direction, so later face picks by coordinates missed. The sweep turns
   `swAutoNormalToSketchMode` off while it runs.
+- 2π was written as `6.283185307`. A "full" revolve with that angle stops about 1e-8 rad short of
+  360°, which leaves a gap below Parasolid's tolerance at the sketch plane. Every cut that crossed that
+  gap failed with "Operation failed due to geometric condition", which looked like a Wine bug in
+  revolved cuts (see below). The sweep now uses 2π to full precision, and `tests/api/seam_cut.vbs`
+  shows the difference.
+- The circular-pattern axis was the Z axis instead of the disk's Y axis. This was hidden while the cut
+  before it failed.
 
-### Cuts involving revolved bodies fail ("Operation failed due to geometric condition")
+### Resolved: "cuts involving revolved bodies fail"
 
-Found 2026-12-09; probably a Wine problem, cause not known yet. Revolved bodies are only the common
-case: what matters is where the cut crosses the circular geometry (below).
-
-| Case | Result |
-|---|---|
-| extruded cut into an extruded body (from a face, a plane on a face, a mid plane; blind, through all) | works |
-| revolved boss, also merging into an existing revolved body | works |
-| revolved cut into a revolved disk (any angle: 86°, 180°, 355°, 360°) | fails |
-| revolved cut into an extruded disk of the same shape | fails |
-| extruded cut (blind or through all, either direction) into a revolved disk | fails |
-
-The same happens from the UI (Cut-Revolve PropertyManager → OK shows "Rebuild Errors: Operation failed
-due to geometric condition"), so it is not the API. The geometry is valid (the disk's volume is exactly
-πr²h). More cases (2026-12-09, later):
-
-| Case | Result |
-|---|---|
-| revolved cut, profile and axis on the Front, Right or Top plane | fails on all three |
-| extruded cut into a disk revolved from the Front plane | fails |
-| the same cut into the same disk revolved from the Right plane | works or fails depending on where the cut is (see below) |
-
-What decides it (2026-12-09, `tests/dotnet/booltest.cs`, debug scripts in `$SWL_DATA/dbg/dbg29-31.vbs`):
-
-- A cut fails when its tool crosses the half-plane z = 0, x > 0 (the 0°/360° seam of the disk's
-  circular geometry): a rim cut at +X fails, the same cut at −X, at ±Z, or above z = 0 works; even a
-  hole through the flat faces at x = 20 mm fails if it crosses z = 0, and works at z = ±10 mm.
-- Parasolid itself rejects it: the feature calls `PK_BODY_boolean_2` (subtract), which returns
-  success but result 21653 with no bodies (21650 when it works). Traced with gdb on the exported PK
-  functions; all ~21,000 PK calls of the failing cut return 0, so the failure is inside the boolean.
-- The same subtraction through `Body2.Operations2` (Parasolid's older KI interface) succeeds on the
-  same bodies, also with tool faces exactly on the seam.
-
-Ruled out:
-- Wine's C runtime maths: Microsoft's `ucrtbase.dll` (verified mapped in the process) still fails.
-- Wine's C++ runtime: Microsoft's `msvcp140`, `msvcp140_2`, `vcruntime140_1` still fail.
-- Floating-point modes: MXCSR is 0x1F80 and the x87 control word 0x27F in all Windows threads.
-- CPU features: `IsProcessorFeaturePresent` matches the CPU (AVX2, FMA reported).
-- Threads: pinning to one CPU (`taskset -c 0`) still fails. Reporting one CPU to Windows code (an
-  `LD_PRELOAD` shim for `sysconf`) makes SOLIDWORKS hang at the splash screen, so Parasolid's
-  multi-threading could not be switched off this way.
-- `longjmp`: Parasolid longjmps inside the failing boolean (2 per failed subtract); Wine's
-  `RtlUnwindEx` restores rbx–r15, xmm6–15, MXCSR and the x87 control word from the jump buffer.
-- Leftover state: fails right after a restart.
-
-Next: decode `PK_BODY_boolean_o_t` (version 19, captured in the trace) and replay the boolean with
-default options through a small add-in that calls `pskernel.dll` in-process; or turn Parasolid SMP
-off (`PK_SESSION_set_smp`) from inside the process. Comparing with Windows on the same file would
-settle whether it is Wine at all.
+From 2026-12-02 to 2026-12-09 revolved cuts, and cuts into revolved parts, were listed here as a Wine
+bug. The cause was the truncated 2π in the test scripts (above): the API-made disks had a tiny gap at
+their seam, and only cuts through that gap failed. With 2π at full precision all
+cases work. Ruled out along the way, which is still useful to know: Wine's C and C++ runtimes, the FP
+control state that Parasolid sees, CPU feature reporting, thread count, timing calls, and heap
+contents. Tools from that investigation: `tests/dotnet/booltest.cs` (Parasolid booleans through
+`Body2.Operations2`) and the gdb notes in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Add-ins (installer route, 2026-12-09)
 

@@ -12,7 +12,10 @@ Option Explicit
 
 Const swDefaultTemplatePart = 8, swDefaultTemplateAssembly = 9, swDefaultTemplateDrawing = 10
 Const swInputDimValOnCreate = 10, swAutoNormalToSketchMode = 477
-Const PI2 = 6.283185307
+' 2*pi to full double precision. A truncated value (6.283185307) makes a "full" revolve stop
+' ~1e-8 rad short of 360 degrees, leaving a gap below Parasolid's tolerance at the profile plane;
+' cuts through that gap then fail with "geometric condition".
+Const PI2 = 6.283185307179586
 
 Dim sw, tmplPart, tmplAsm, tmplDrw, outDir, fso, logf, nPass, nFail, oldInputDim, oldNormalToSketch
 Set sw = CreateObject("SldWorks.Application")
@@ -283,7 +286,8 @@ Sub TestRevolvePatternMirror()
     Set f = Nothing : Set f = d.FeatureManager.InsertMirrorFeature2(False, False, False, False, 0)
     Report "feature: mirror", IsObj(f) Or FeatCount(d) > n, ErrText()
     d.ClearSelection2 True
-    SelPlane d, "Top Plane", False, 0
+    ' the disk's axis (Y): Front plane x Right plane
+    SelPlane d, "Front Plane", False, 0
     SelPlane d, "Right Plane", True, 0
     n = FeatCount(d)
     d.InsertAxis2 True
