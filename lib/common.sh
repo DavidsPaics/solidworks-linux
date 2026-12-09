@@ -24,6 +24,45 @@ SWL_REGOUT="${SWL_REGOUT:-$SWL_DATA/reg}"
 SWL_LOGS="${SWL_LOGS:-$SWL_DATA/logs}"
 
 export WINEARCH=win64
+# Wine's menu builder would turn every installer shortcut into a desktop-menu entry that starts
+# the program with the system Wine (no fixes, wrong environment). bin/solidworks --install-desktop
+# adds one correct entry instead.
+case ",${WINEDLLOVERRIDES:-}," in *winemenubuilder*) ;; *) export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}winemenubuilder.exe=d" ;; esac
+
+# GPU selection on hybrid laptops. Wine's explorer.exe loads every Vulkan ICD and EGL vendor
+# library, and the NVIDIA ones open /dev/nvidia0, which keeps a runtime-suspended dGPU awake for
+# as long as the prefix runs. Default ("auto"): on a hybrid system (NVIDIA plus an integrated
+# Intel/AMD GPU) hide the NVIDIA libraries so only the integrated GPU is used.
+# SWL_GPU=nvidia renders on the NVIDIA GPU (PRIME render offload); SWL_GPU=all changes nothing.
+swl_select_gpu() {
+    local mode="${SWL_GPU:-auto}" icd
+    [[ "$mode" == all ]] && return 0
+    if [[ "$mode" == nvidia ]]; then
+        export __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only
+        return 0
+    fi
+    # only on hybrid systems: an NVIDIA GPU and at least one other GPU (on an NVIDIA-only
+    # machine the NVIDIA libraries are the GPU)
+    local v nv=0 other=0
+    for v in /sys/class/drm/renderD*/device/vendor; do
+        [[ -r "$v" ]] || continue
+        if [[ "$(cat "$v")" == 0x10de ]]; then nv=1; else other=1; fi
+    done
+    [[ $nv == 1 && $other == 1 ]] || return 0
+    export __GLX_VENDOR_LIBRARY_NAME=mesa
+    [[ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ]] && \
+        export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+    # Vulkan: every installed Mesa ICD except NVIDIA's (nouveau included: it would also wake it)
+    local files=()
+    for icd in /usr/share/vulkan/icd.d/*.json; do
+        case "$(basename "$icd")" in nvidia*|nouveau*) ;; *) files+=("$icd") ;; esac
+    done
+    if ((${#files[@]})); then
+        export VK_DRIVER_FILES="$(IFS=:; echo "${files[*]}")"
+        export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+    fi
+}
+swl_select_gpu
 
 swl_log()  { printf '\033[1;34m[swl]\033[0m %s\n' "$*" >&2; }
 swl_warn() { printf '\033[1;33m[swl] warning:\033[0m %s\n' "$*" >&2; }
@@ -106,10 +145,10 @@ swl_gl_identity() {
             r="${r#Mesa }"; export WINE_GL_VENDOR="Intel" WINE_GL_RENDERER="${r%% (*}" SWL_RV_FAMILY=Other ;;
         *) return 0 ;;   # NVIDIA's driver already reports Windows-identical strings
     esac
-    swl_log "GPU identity for SOLIDWORKS: $WINE_GL_VENDOR / $WINE_GL_RENDERER / $WINE_GL_VERSION"
+    swl_log "GPU identity for SOLIDWORKS: $WINE_GL_VENDOR / $WINE_GL_RENDERER${WINE_GL_VERSION:+ / $WINE_GL_VERSION}"
     # SOLIDWORKS caches its graphics validation in AllowList\Current and only redoes it when the
     # vendor or renderer change: clear it whenever the identity we present changes.
-    local stamp="$WINEPREFIX/.swl-gl-identity" ident="$WINE_GL_VENDOR|$WINE_GL_RENDERER|$WINE_GL_VERSION"
+    local stamp="$WINEPREFIX/.swl-gl-identity" ident="$WINE_GL_VENDOR|$WINE_GL_RENDERER|${WINE_GL_VERSION:-}"
     if [[ "$(cat "$stamp" 2>/dev/null)" != "$ident" ]]; then
         WINEDEBUG=-all wine reg delete 'HKCU\Software\SolidWorks\AllowList\Current' /f >/dev/null 2>&1 || true
         echo "$ident" > "$stamp"
@@ -134,4 +173,15 @@ swl_sw_settings() {
         WINEDEBUG=-all wine reg add 'HKCU\Software\SolidWorks\SOLIDWORKS 2026\Performance' \
             /v 'Use Performance Pipeline 2020' /t REG_DWORD /d 0 /f >/dev/null 2>&1 || true
     fi
+}
+
+# WebView2 browser arguments (machine policy; SOLIDWORKS' WebView2Loader ignores the environment
+# variable). With SWL_WEBVIEW2_DEBUG_PORT set, WebView2 pages also get a Chrome DevTools port on
+# 127.0.0.1 so scripts can drive them without the mouse (tests/cdp.py). Without it the default
+# arguments from config/wine-tweaks.reg are restored.
+swl_webview2_args() {
+    local args="--no-sandbox --disable-gpu --disable-gpu-compositing"
+    [[ -n "${SWL_WEBVIEW2_DEBUG_PORT:-}" ]] && args+=" --remote-debugging-port=$SWL_WEBVIEW2_DEBUG_PORT --remote-allow-origins=*"
+    WINEDEBUG=-all wine reg add 'HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' \
+        /v '*' /t REG_SZ /d "$args" /f >/dev/null 2>&1 || true
 }

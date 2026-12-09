@@ -93,5 +93,13 @@ if compgen -G "$W/fonts/*" >/dev/null; then
     swl_log "fonts ($(ls "$W/fonts" | wc -l))"
     cp -f "$W"/fonts/* "$C/windows/Fonts/"
 fi
+# Without Windows' own Segoe UI (installer route) parts of the UI fall back to a serif font:
+# substitute Tahoma, which Wine ships and uses for its own UI
+if ! compgen -G "$C/windows/Fonts/segoeui*.ttf" >/dev/null; then
+    swl_log "no Segoe UI font: substituting Tahoma"
+    for f in "Segoe UI" "Segoe UI Semibold" "Segoe UI Light" "Segoe UI Semilight"; do
+        wine reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes' /v "$f" /t REG_SZ /d Tahoma /f >/dev/null
+    done
+fi
 wineserver -k 2>/dev/null || true   # services (FlexNet) keep running, so -w would never return
 swl_log "prefix populated"

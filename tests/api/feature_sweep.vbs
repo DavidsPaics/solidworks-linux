@@ -11,10 +11,10 @@
 Option Explicit
 
 Const swDefaultTemplatePart = 8, swDefaultTemplateAssembly = 9, swDefaultTemplateDrawing = 10
-Const swInputDimValOnCreate = 10
+Const swInputDimValOnCreate = 10, swAutoNormalToSketchMode = 477
 Const PI2 = 6.283185307
 
-Dim sw, tmplPart, tmplAsm, tmplDrw, outDir, fso, logf, nPass, nFail, oldInputDim
+Dim sw, tmplPart, tmplAsm, tmplDrw, outDir, fso, logf, nPass, nFail, oldInputDim, oldNormalToSketch
 Set sw = CreateObject("SldWorks.Application")
 Set fso = CreateObject("Scripting.FileSystemObject")
 outDir = WScript.Arguments(0)
@@ -26,6 +26,10 @@ tmplDrw = sw.GetUserPreferenceStringValue(swDefaultTemplateDrawing)
 nPass = 0 : nFail = 0
 oldInputDim = sw.GetUserPreferenceToggle(swInputDimValOnCreate)
 sw.SetUserPreferenceToggle swInputDimValOnCreate, False   ' no Modify box while scripting
+' Selections by coordinates (SelectByID2) pick along the view direction: keep the view from turning
+' normal to each new sketch (on by default in 2026), or faces end up edge-on and cannot be picked
+oldNormalToSketch = sw.GetUserPreferenceToggle(swAutoNormalToSketchMode)
+sw.SetUserPreferenceToggle swAutoNormalToSketchMode, False
 
 Sub Report(name, ok, detail)
     Dim line
@@ -126,6 +130,18 @@ Function FeatCount(d)
     FeatCount = d.GetFeatureCount()
 End Function
 
+' Run a feature command the way a click does (opens its PropertyManager with the current selection)
+' and press OK. For features whose old one-call API methods (ModelDoc2.InsertDome, ...) no longer
+' create anything. Returns True when a feature was added.
+Const swCommands_PmOK = -2
+Function CmdOK(d, cmdId)
+    Dim n
+    n = FeatCount(d)
+    sw.RunCommand cmdId, ""
+    sw.RunCommand swCommands_PmOK, ""
+    CmdOK = FeatCount(d) > n
+End Function
+
 ' ---------------------------------------------------------------- sketch entities
 Sub TestSketchEntities()
     Dim d, sm, r
@@ -185,8 +201,11 @@ Sub TestExtrudeCutFilletChamfer()
     Report "feature: chamfer", IsObj(f) Or FeatCount(d) > n, ErrText()
     n = FeatCount(d)
     Sel d, "FACE", 0.03, 0.04, 0.01, False, 0
-    d.SimpleHole2 0.004, True, False, False, 0, 0, 0.01, 0, False, False, False, False, 0, 0, False, False
-    Report "feature: simple hole", FeatCount(d) > n, ErrText()
+    ' ModelDoc2.SimpleHole2 (older API) no longer creates anything in 2026; the FeatureManager one works
+    Set f = Nothing
+    Set f = d.FeatureManager.SimpleHole2(0.004, True, False, False, 0, 0, 0.01, 0, False, False, False, False, 0, 0, _
+        False, False, False, False, True, True, False, False, False)
+    Report "feature: simple hole", IsObj(f) Or FeatCount(d) > n, ErrText()
     CloseDoc d
 End Sub
 
@@ -208,8 +227,8 @@ Sub TestShellDraftDome()
     Report "feature: draft", IsObj(f) Or FeatCount(d) > n, ErrText()
     n = FeatCount(d)
     Sel d, "FACE", 0.03, 0.02, 0.02, False, 0
-    d.InsertDome 0.005, False, False
-    Report "feature: dome", FeatCount(d) > n, ErrText()
+    ' ModelDoc2.InsertDome does nothing in 2026 (no IFeatureManager equivalent): use the command
+    Report "feature: dome (command)", CmdOK(d, 137), ErrText()
     CloseDoc d
 End Sub
 
@@ -240,6 +259,10 @@ Sub TestRevolvePatternMirror()
     Set f = d.FeatureManager.FeatureRevolve2(True, True, False, True, False, False, 0, 0, PI2, 0, False, False, _
         0, 0, 0, 0, 0, True, True, True)
     Report "feature: revolved cut", IsObj(f), ErrText()
+    ' a failed revolved cut can leave its sketch open: start the remaining tests on a fresh disk
+    CloseDoc d
+    Set d = NewPart()
+    Set f = Nothing : Set f = MakeDisk(d)
     ' hole through the disk: sketch on the Top plane, through all in both directions
     SelPlane d, "Top Plane", False, 0
     BeginSketch d
@@ -247,7 +270,9 @@ Sub TestRevolvePatternMirror()
     EndSketch d
     SelLast d, 0
     Set hole = Nothing
-    Set hole = d.FeatureManager.FeatureCut4(False, False, False, 1, 1, 0.01, 0.01, False, False, False, False, 0, 0, _
+    ' the sketch plane is the disk's bottom face: cut through all in the reversed direction (Dir=True), up
+    ' into the disk (FeatureCut4's 2nd argument "Flip" is the side to cut, the 3rd "Dir" the direction)
+    Set hole = d.FeatureManager.FeatureCut4(True, False, True, 1, 0, 0.01, 0.01, False, False, False, False, 0, 0, _
         False, False, False, False, False, True, True, True, True, False, 0, 0, False, False)
     Report "feature: cut through all", IsObj(hole), ErrText()
     If Not IsObj(hole) Then CloseDoc d : Exit Sub
@@ -356,7 +381,7 @@ Sub TestSweepLoftHelix()
 End Sub
 
 Sub TestSheetMetalAndText()
-    Dim d, f, n
+    Dim d, f, n, ok
     On Error Resume Next
     Set d = NewPart()
     SelPlane d, "Front Plane", False, 0
@@ -366,9 +391,9 @@ Sub TestSheetMetalAndText()
     SelLast d, 0
     n = FeatCount(d)
     Set f = Nothing
-    Set f = d.FeatureManager.InsertSheetMetalBaseFlange2(0.002, False, 0.002, 0.02, 0.01, False, 0, 0, 0, Nothing, _
-        True, 0, 0, 0, 0.5, False, True, True, True)
-    Report "sheet metal: base flange", IsObj(f) Or FeatCount(d) > n, ErrText()
+    ' InsertSheetMetalBaseFlange2 returns Nothing here (also with a CustomBendAllowance); the command works
+    ok = CmdOK(d, 320)
+    Report "sheet metal: base flange (command)", ok, ErrText()
     CloseDoc d
     Set d = NewPart()
     SelPlane d, "Front Plane", False, 0
@@ -431,6 +456,7 @@ TestSweepLoftHelix
 TestSheetMetalAndText
 TestDocuments
 sw.SetUserPreferenceToggle swInputDimValOnCreate, oldInputDim
+sw.SetUserPreferenceToggle swAutoNormalToSketchMode, oldNormalToSketch
 WScript.Echo "TOTAL pass " & nPass & " fail " & nFail
 logf.WriteLine "TOTAL pass " & nPass & " fail " & nFail
 logf.Close

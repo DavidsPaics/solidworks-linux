@@ -57,12 +57,63 @@ Applied on every start:
 | `swl_realview` | Adds the usual `AllowList\Gl2Shaders\<family>\<renderer>` entry for the detected GPU, as people do on Windows for non-certified cards. `SWL_REALVIEW=0` skips it |
 | `swl_sw_settings` | Forces "Use Performance Pipeline 2020" off: the OpenGL 4 pipeline renders a black viewport under Wine. `SWL_PERF_PIPELINE=1` allows it |
 
+## Launcher and environment (`lib/common.sh`, applied to every script)
+
+| Setting | Why |
+|---|---|
+| `swl_select_gpu`: on hybrid laptops (NVIDIA + Intel/AMD), hide NVIDIA's Vulkan ICD and EGL/GLX vendor libraries (`VK_DRIVER_FILES`, `__EGL_VENDOR_LIBRARY_FILENAMES`, `__GLX_VENDOR_LIBRARY_NAME=mesa`) | Wine's `explorer.exe` loads every Vulkan ICD and EGL vendor library; NVIDIA's open `/dev/nvidia0` and keep a runtime-suspended dGPU awake as long as the prefix runs. `SWL_GPU=nvidia` renders on the NVIDIA GPU (PRIME offload), `SWL_GPU=all` changes nothing. Not applied on single-GPU machines |
+| `WINEDLLOVERRIDES=winemenubuilder.exe=d` | Otherwise every installer shortcut becomes a desktop-menu entry that starts the program with the system Wine. `bin/solidworks --install-desktop` adds one correct entry (and the `.sldprt`/`.sldasm`/`.slddrw` associations) |
+| `swl_webview2_args` | Sets the WebView2 browser-arguments policy; with `SWL_WEBVIEW2_DEBUG_PORT` it adds a DevTools port, which `scripts/03a` uses to drive the Installation Manager |
+
+## Downloading with the Installation Manager (`scripts/03a-download-media.sh`, `scripts/sldim_driver.py`)
+
+`SolidWorksSetup2026.exe` is a self-extracting zip holding the Installation Manager (`sldIM.exe`) and a
+WebView2 runtime installer. sldIM draws every page in WebView2 and takes input through
+`chrome.webview.postMessage`; the driver calls the page's own functions (`OnHTML_BUTTON`, `OnHTML_RADIO`,
+`OnHTML_EDIT`, …) over the Chrome DevTools Protocol, so no mouse is needed.
+
+| Step | Why |
+|---|---|
+| install the bundled WebView2 runtime, then `wineboot -r` | sldIM needs WebView2; the runtime installer (and .NET) leave a "reboot pending" marker that makes sldIM warn before starting. Wine's simulated reboot clears it (the driver also continues past the warning) |
+| "Install on this computer" → serial → Download Options: "Download only", no background downloader | The files are installed by `scripts/03b` with the table changes below, not by sldIM's own msiexec run |
+| licence agreement | Never ticked by the script unless `--accept-eula` is given: the person running it ticks it in the window. sldIM remembers the acceptance for later runs |
+| up to 4 attempts | sldIM crashed once at ~65 % (NULL read in 32-bit code, not reproduced with tracing). A new run verifies finished files by checksum and continues |
+| "internal error with the download process" page ignored when sldIM's log says all files were downloaded | That page appears when a completeness check runs while files are still arriving |
+| Wine's IE cache (`INetCache`) emptied afterwards | sldIM downloads through urlmon/WinINet, which keeps a second copy of every file in the cache (~9 GB) |
+
 ## Media install (`scripts/03b-install-from-media.sh`)
 
-Table changes applied to a copy of `SolidWorks.Msi` with `msibuild`:
+Understands both the Installation Manager's download folder (`swwi/data/solidworks.msi`, `PreReqs/`, one
+folder per product) and an administrative image (`SOLIDWORKS/SolidWorks.Msi`). Default products: CEF, Login
+Manager, VBA 7.1, SOLIDWORKS, eDrawings; add-ins are installed when named (`flow plastics cam exchange
+marketplace visualize`, not tested yet).
+
+Changes applied to a copy of the SOLIDWORKS MSI with `msibuild`, and how it is run:
 
 - `InstallSpatialIOP` is disabled. It unpacks `spatialiop.zip` through the Windows shell's zip-folder API,
   which Wine lacks; the script unpacks the zip with `7z` afterwards.
 - SOLIDWORKS' own deferred custom actions (`SWRegistration`, `SldToolboxUpdater`, `run_ActivationHooksInsert`,
   `Run_SwLicServInstOEM`, …) get the "continue on error" flag (+64): some `regsvr32` registrations fail
   under Wine, and licensing setup is finished by `scripts/04-populate-prefix.sh --no-copy`.
+- **`ADDLOCAL` is an explicit list of every feature**, not `ALL`: the MSI's `set_InstallDesktopExtra` action
+  appends `,i386_Treehouse` to `ADDLOCAL`, and Wine's msi treats `ALL` as "everything" only when it is the
+  whole value. `ALL,i386_Treehouse` selects nothing, and the install "succeeds" in seconds without copying a
+  file. (The Installation Manager passes a feature list as well.)
+- **`INSTALLDIR` and `TOOLBOXFOLDER` are Property-table rows** (`C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\`,
+  `C:\SOLIDWORKS Data`, the Installation Manager's defaults; the MSI's own are `C:\Program Files\SOLIDWORKS`
+  and a relative `SOLIDWORKS Data`). On the command line they would fail: Wine passes an argument with
+  spaces to msiexec quoted as a whole (`"INSTALLDIR=C:\…"`), which msiexec rejects (error 1639).
+- MSI logs contain the serial number (also a derived 16-digit form): only a summary is kept
+  (`SWL_KEEP_MSI_LOG=1` keeps the full log, mode 600, for debugging).
+
+Add-ins (`flow plastics cam exchange marketplace`, when named) get, in their staged MSI: `SWFOUND=1`
+(set by the Installation Manager; without it the `SWNotFound` action ends the install), their own
+`INSTALLDIR` under `SOLIDWORKS Corp` (without it Flow Simulation's InstallShield action points at the
+SOLIDWORKS folder and refuses), and "continue on error" on deferred `SwInst` actions and `/RegServer` EXEs.
+
+After installing, `scripts/swregister.py` redoes the registrations listed in each MSI's `SWRegSvr` and
+`SWRegAsm` tables (regsvr32, RegAsm /codebase) with the SOLIDWORKS folder on the DLL path (`WINEPATH`):
+SOLIDWORKS' own `SWRegistration` action fails part-way under Wine, which left most add-ins unregistered.
+
+`scripts/04-populate-prefix.sh --no-copy` also substitutes Tahoma for Segoe UI when the prefix has no Segoe UI
+font (installer route: no Windows to copy fonts from); otherwise some panes fall back to a serif font.
