@@ -87,6 +87,9 @@ stage() {  # stage <relative msi path> -> prints the staged MSI's Windows path
     local rel="$1" src dst name f
     src="$MEDIA/$(dirname "$rel")"; name="$(basename "$rel")"
     dst="$WORK/media/$(dirname "$rel")"
+    # a sibling symlink made while staging another product must not be written through (media is read-only input)
+    local top="$WORK/media/${rel%%/*}"
+    [[ -L "$top" ]] && rm -f "$top"
     rm -rf "$dst"; mkdir -p "$dst"
     for f in "$src"/*; do
         [[ "$(basename "$f")" == "$name" ]] && continue
@@ -94,6 +97,11 @@ stage() {  # stage <relative msi path> -> prints the staged MSI's Windows path
     done
     cp "$src/$name" "$dst/$name"
     chmod u+w "$dst/$name"
+    # the rest of the media next to it (symlinks): custom actions look for sibling folders, e.g. the
+    # Toolbox updater finds the standards' zips in Toolbox/ beside swwi/
+    for f in "$MEDIA"/*; do
+        [[ -e "$WORK/media/$(basename "$f")" ]] || ln -s "$f" "$WORK/media/$(basename "$f")"
+    done
     winepath -w "$dst/$name"
 }
 
@@ -170,6 +178,8 @@ install_core() {
     P="$WORK/media/$rel"
     swl_log "patching $(basename "$rel")"
     msibuild "$P" -q "UPDATE InstallExecuteSequence SET Condition='0' WHERE Action='InstallSpatialIOP'"
+    # the Toolbox updater never exits under Wine (its WPF progress window): run it ourselves below
+    msibuild "$P" -q "UPDATE InstallExecuteSequence SET Condition='0' WHERE Action='SldToolboxUpdater'"
     # The Installation Manager's locations (the MSI's own default is C:\Program Files\SOLIDWORKS,
     # and TOOLBOXFOLDER came out relative). Set as Property rows, not on the command line: Wine
     # passes "PROP=value with spaces" to msiexec quoted as a whole, which msiexec rejects (1639).
@@ -196,6 +206,31 @@ install_core() {
         mkdir -p "$swdir/spiop/files"
         7z x -y -o"$swdir/spiop/files" "$zip" >/dev/null
     fi
+    toolbox_data
+}
+
+# Toolbox standards (ToolboxStandards.xml lists them; the zips are in the media's Toolbox folder).
+# sldtoolboxupdater.exe unpacks them into C:\SOLIDWORKS Data\browser and writes ToolboxFiles.index,
+# then spins forever in a WPF window that never appears: stop it once its output is complete and
+# has stopped changing.
+toolbox_data() {
+    local tb="$C/SOLIDWORKS Data" zips="$MEDIA/Toolbox" exe="C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldtoolboxupdater.exe"
+    [[ -d "$zips" && -f "$tb/ToolboxStandards.xml" ]] || { swl_warn "Toolbox: no standards to install"; return 0; }
+    [[ -f "$tb/browser/ToolboxFiles.index" ]] && { swl_log "Toolbox standards already installed"; return 0; }
+    swl_log "installing Toolbox standards (~400 MB, a few minutes)"
+    WINEPATH="C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS" wine "$exe" 'C:\SOLIDWORKS Data' "$(winepath -w "$zips")" >/dev/null 2>&1 &
+    local pid=$! last="" now i
+    for ((i = 0; i < 360; i++)); do                   # at most 30 minutes
+        sleep 5
+        kill -0 $pid 2>/dev/null || break
+        [[ -f "$tb/browser/ToolboxFiles.index" ]] || continue
+        now=$(du -s "$tb" | cut -f1)
+        [[ "$now" == "$last" ]] && break             # nothing written for 5 s after the index appeared
+        last=$now; sleep 25                            # give it time to finish writing
+    done
+    kill $pid 2>/dev/null; pkill -f 'sldtoolboxupdater[.]exe' 2>/dev/null || true
+    [[ -f "$tb/browser/ToolboxFiles.index" ]] && swl_log "Toolbox standards: $(ls "$tb/browser" | grep -vc '\.index$') installed" \
+        || swl_warn "Toolbox standards were not installed (rerun scripts/03b ... core to retry)"
 }
 
 for p in "${PRODUCTS[@]}"; do

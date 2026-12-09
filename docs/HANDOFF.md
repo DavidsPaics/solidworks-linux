@@ -32,11 +32,9 @@ takes: the Installation Manager driven over DevTools, explicit `ADDLOCAL`, Prope
 - Run it once on a real Arch machine (only the package list and the Wine build were checked, in a container).
 - Activation from the installer route has not been done (the licence owner decides when to use an
   activation); the copy route activated fine, so no problem is expected.
-- Toolbox standards: `SldToolboxUpdater` skips them ("No standards selected"); find the properties the
-  Installation Manager passes (its log records install steps only when it installs, so run sldIM with
-  "Install" once in a throw-away prefix with `SWL_KEEP_MSI_LOG`-style logging, or read `swinst.dll`).
 - Add-ins: Simulation works (study solved through the API), Motion, Toolbox Library, Flow, Plastics load.
-  Open: CAM (class ID mismatch, see STATUS.md), Marketplace (msiexec 1627), Toolbox standards data.
+  Toolbox standards install (03b runs the updater with a watchdog). Open: CAM (class ID mismatch, see
+  STATUS.md), Marketplace (msiexec 1627), why the Toolbox updater's WPF window hangs.
 - sldIM crashed once mid-download (32-bit NULL read); the retry loop covers it. If it recurs, run with
   `+loaddll,+seh` to map the address.
 

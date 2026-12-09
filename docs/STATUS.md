@@ -105,7 +105,7 @@ Library). 104 of 115 registrations succeed; log in `$SWL_DATA/logs/swregister.lo
 |---|---|---|
 | **Simulation** | (core) | **works**: loads at startup; a static study (material, fixture, force) meshes, solves and reports stresses (`tests/dotnet/simtest.cs`) |
 | Motion | (core) | loads (not used yet) |
-| Toolbox Library | (core) | loads; the standards data is not installed yet |
+| Toolbox Library | (core) | **works**: 19 standards installed (1,844 parts in `C:\SOLIDWORKS Data\browser`); Toolbox parts open |
 | Flow Simulation | yes | loads (not used yet) |
 | Plastics | yes | loads (not used yet) |
 | TolAnalyst, ScanTo3D, Autotrace, Presentation Manager | (core) | load |
@@ -133,5 +133,5 @@ right after startup the first `LoadAddIn` can fail (−1) until SOLIDWORKS has f
 | SOLIDWORKS 2026 starts in the Simplified Interface | Expected (new default); "Simplified Interface" in the status bar switches. Registry: `HKCU\Software\SolidWorks\SOLIDWORKS 2026\General\Use Simplified Interface` |
 | Dome PropertyManager shows no live preview (the dome is created correctly on OK) | Not investigated |
 | Shading of revolved faces shows dark/light bands (Intel iGPU) | Not investigated |
-| Toolbox standards are not installed by the installer route | `SldToolboxUpdater` reads which standards to install from properties the Installation Manager passes; not done yet |
+| Toolbox updater (`sldtoolboxupdater.exe`) never exits under Wine | After unpacking it spins in a WPF window that is never shown; `scripts/03b` runs it with a watchdog and stops it once its output is complete |
 | The whole OS hard-froze once (2026-12-09 00:38) while an API test ran | Cause unknown: the journal ends with the laptop switching to battery and the firmware to low-power mode, nothing from Wine or the GPU drivers. Not seen again |
