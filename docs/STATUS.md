@@ -100,16 +100,16 @@ right after startup the first `LoadAddIn` can fail (−1) until SOLIDWORKS has f
 
 | Problem | State |
 |---|---|
-| Fast clicks on ribbon (CommandManager) buttons are sometimes ignored: a ~50 ms click does nothing, a normal one works | Partly traced, see [DEVELOPMENT.md](DEVELOPMENT.md) |
+| Fast clicks on ribbon (CommandManager) buttons are sometimes ignored: a ~50 ms click does nothing, a normal one works | Seen on the Arch/AMD desktop (copy route). Not reproduced on the Fedora/Intel laptop (installer route, 2026-12-09): 38 of 38 50 ms clicks on Mass Properties worked, with and without the ribbon tooltip showing. Notes in [DEVELOPMENT.md](DEVELOPMENT.md) |
 | Mouse capture occasionally stays stuck on the CommandManager (`swCmdMgr`) | Open; possibly the same root cause as above |
-| Black background behind the right-click shortcut menu | Not investigated |
-| The menu bar (File, Edit, …) sometimes shows a cropped second copy of the ribbon | Not investigated |
+| Black background behind the right-click shortcut menu | Seen on the Arch/AMD desktop. Not reproduced on the Fedora/Intel laptop: the menus on a face, on empty space and in the FeatureManager tree draw correctly |
+| The menu bar (File, Edit, …) sometimes shows a cropped second copy of the ribbon | Seen on the Arch/AMD desktop. Not reproduced on the Fedora/Intel laptop (File and View menus) |
 | Simulation: New Study crashed SOLIDWORKS on the copy route (2026-12-02) | On the installer route a study is created, meshed and solved through the API; not yet tried from the UI |
 | "Use Performance Pipeline 2020" renders a black viewport | Worked around: the launcher keeps it off |
 | After monitors sleep or disconnect, SOLIDWORKS windows can vanish or land off-screen | Mitigated by patch 0013; `bin/sw-recover` brings windows back. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | Installation Manager crashed once at ~65 % of the download | Not reproduced; `scripts/03a` retries and the download resumes |
 | SOLIDWORKS 2026 starts in the Simplified Interface | Expected (new default); "Simplified Interface" in the status bar switches. Registry: `HKCU\Software\SolidWorks\SOLIDWORKS 2026\General\Use Simplified Interface` |
 | Dome PropertyManager shows no live preview (the dome is created correctly on OK) | Not investigated |
-| Shading of revolved faces shows dark/light bands (Intel iGPU) | Not investigated |
+| Shading of revolved faces shows dark/light bands (Intel iGPU) | Vertical bands in the highlight on cylinders: per-vertex lighting of the legacy renderer, which is used because the launcher keeps "Use Performance Pipeline 2020" off (black viewport on AMD). Whether the 2020 pipeline works on Intel was not tested yet |
 | Toolbox updater (`sldtoolboxupdater.exe`) never exits under Wine | After unpacking it spins in a WPF window that is never shown; `scripts/03b` runs it with a watchdog and stops it once its output is complete |
 | The whole OS froze once while an API test ran (2026-12-09) | Cause unknown; the system log shows nothing from Wine or the GPU drivers. Not seen again |

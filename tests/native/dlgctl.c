@@ -13,6 +13,7 @@
  *                                                      WM_COMMAND for the first item matching;
  *                                                      with an owner-drawn menu bar, the popup
  *                                                      menu that is open is used instead
+ *   dlgctl.exe close <title substring>                 post WM_CLOSE (like the title bar's X)
  *
  * The title match is a case-sensitive substring over visible top-level windows. Control text
  * matches ignoring '&' (mnemonics) and case. Exit code 0 on success, 1 if nothing matched.
@@ -107,13 +108,14 @@ static void walk_menu(HWND owner, HMENU m, int depth, const WCHAR *want)
 int wmain(int argc, WCHAR **argv)
 {
     struct ctx c = {0};
-    if (argc < 3) { fwprintf(stderr, L"usage: dlgctl list|text|click|settext <title> [...]\n"); return 2; }
+    if (argc < 3) { fwprintf(stderr, L"usage: dlgctl list|text|click|settext|combo|clickat|menu|close <title> [...]\n"); return 2; }
     /* physical pixels, like the X11 coordinates screenshots and xwin.sh use */
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     c.cmd = argv[1];
     want_title = argv[2];
     EnumWindows(find_top, 0);
     if (!found) { fwprintf(stderr, L"no visible window titled *%ls*\n", want_title); return 1; }
+    if (!wcscmp(c.cmd, L"close")) { PostMessageW(found, WM_CLOSE, 0, 0); return 0; }
     if (!wcscmp(c.cmd, L"click") && argc > 3) c.arg = argv[3];
     if (!wcscmp(c.cmd, L"settext") && argc > 4) c.index = _wtoi(argv[3]);
     if (!wcscmp(c.cmd, L"clickat") && argc > 4)

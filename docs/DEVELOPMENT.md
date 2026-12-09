@@ -39,7 +39,11 @@ before the program starts); `tests/native/dlgctl.c` lists and operates Win32 dia
 combo boxes, menus); `tests/native/winlist.c` lists windows with their styles.
 
 XWayland under KWin ignores XTEST pointer events, so `xdotool click` does nothing. UI tests use a
-uinput virtual pointer instead (`sudo tests/vpointer.py serve FIFO`, then `SWL_VP_FIFO=FIFO`). It moves
+uinput virtual pointer instead (`tests/vpointer.py serve FIFO`, then `SWL_VP_FIFO=FIFO`). It needs
+python-evdev and write access to `/dev/uinput`; on Fedora the desktop user has that through an ACL,
+so no sudo is needed (`$SWL_DATA/venv/bin/pip install evdev`). On a 125 % desktop pass
+`SWL_XSCALE=1.25 SWL_LOGICAL=2048x1280` (logical size from `kscreen-doctor -o`). Ribbon tooltips only
+appear when the pointer moves onto a button in small steps, as a hand does; a single jump shows none. It moves
 the real cursor, so nobody may use the mouse while a test runs. Helpers: `tests/xwin.sh` (list,
 screenshot, click windows) and `tests/swui.sh` (SOLIDWORKS-specific waits and clicks).
 
