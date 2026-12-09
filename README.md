@@ -88,10 +88,12 @@ Start **SOLIDWORKS** from the menu (or `bin/solidworks`). On the first start:
 - SOLIDWORKS 2026 starts in the new **Simplified Interface**. Click "Simplified Interface" in
   the status bar to switch to the full interface.
 
-Add-ins that are downloaded but not installed by default (not tested under Wine yet):
+Add-ins are downloaded but not installed by default. Flow Simulation and Plastics install and load;
+CAM installs but does not start yet, and SOLIDWORKS Simulation/Motion are not registered yet on this
+route (see [docs/STATUS.md](docs/STATUS.md)):
 
 ```bash
-scripts/03b-install-from-media.sh ~/Downloads/"SOLIDWORKS Downloads"/"SOLIDWORKS 2026 SP05.4" flow plastics cam
+scripts/03b-install-from-media.sh ~/Downloads/"SOLIDWORKS Downloads"/"SOLIDWORKS 2026 SP05.4" flow plastics
 ```
 
 ## Install (copying from a Windows partition)
