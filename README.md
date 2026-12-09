@@ -1,56 +1,60 @@
 # solidworks-linux
 
-Run **SOLIDWORKS 2026** on Linux with Wine: no VM, the GPU used directly through Mesa/OpenGL.
+Run SOLIDWORKS 2026 on Linux with Wine. No virtual machine: SOLIDWORKS draws with your GPU through
+the normal Linux OpenGL driver.
 
-`install.sh` takes Dassault's own installer (`SolidWorksSetup2026.exe`), builds a Wine with the
-fixes SOLIDWORKS needs, runs the SOLIDWORKS Installation Manager under it to download the
-installation files, installs them, and adds a menu entry. No Windows installation is needed.
-A second route copies SOLIDWORKS from a Windows partition on the same machine instead.
+`install.sh` takes the SOLIDWORKS installer (`SolidWorksSetup2026.exe`) and your serial number,
+builds a Wine with the fixes SOLIDWORKS needs, downloads and installs SOLIDWORKS with it, and adds
+a menu entry. You don't need Windows. If SOLIDWORKS is already installed on a Windows partition of
+the same computer, it can be copied from there instead.
 
 > Not affiliated with or endorsed by Dassault Systèmes. SOLIDWORKS is a trademark of Dassault Systèmes.
-> You need your own valid SOLIDWORKS licence; nothing here bypasses or alters licensing.
-> Running SOLIDWORKS under Wine is not a supported configuration.
+> You need your own SOLIDWORKS licence; nothing here bypasses or changes licensing.
+> SOLIDWORKS does not support running under Wine.
 
 ## Status
 
-**Work in progress.** SOLIDWORKS 2026 SP5.4 installs from Dassault's installer with `install.sh`
-and runs: parts, sketches, the main features, assemblies, drawings, RealView, and saving or exporting
-to the Linux file system work. 54 of 56 scripted feature checks pass on a fresh install
-(`tests/run-api-sweep.sh`). Open problems include **cuts involving revolved bodies** (revolved cut,
-cuts into a revolved part fail with "geometric condition"), ignored fast clicks on the ribbon, a black
-background behind the right-click menu, and a crash on Simulation > New Study
-(see [docs/STATUS.md](docs/STATUS.md)).
-3DEXPERIENCE is not started yet.
+SOLIDWORKS 2026 SP5 installs and runs. Parts, sketches, most features, assemblies, drawings,
+RealView, Simulation (static studies), Toolbox, and saving or exporting to the Linux file system
+work. 54 of 56 scripted feature checks pass (`tests/run-api-sweep.sh`).
 
-Priorities, in order:
+Known problems (details in [docs/STATUS.md](docs/STATUS.md)):
 
-1. **Installer route**: clone the repo, run the scripts (installing from media), SOLIDWORKS works.
-2. **Core functions**: the UI and the everyday modelling tools, without bugs.
-3. **3DEXPERIENCE**: a major requirement.
-4. **Other functions and bug checking**: Simulation, add-ins, everything else.
+- Some cuts fail with "Operation failed due to geometric condition": revolved cuts, and cuts that
+  cross a round body at a particular angle.
+- Very short clicks on ribbon buttons are sometimes ignored.
+- The right-click menu has a black background.
+- SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work. 3DEXPERIENCE hasn't been tried yet.
 
-- [docs/STATUS.md](docs/STATUS.md): what works, how it was tested, known problems
-- [docs/HANDOFF.md](docs/HANDOFF.md): where development stopped and what to do next
-- [docs/FIXES.md](docs/FIXES.md): every Wine patch and setting, and why
-- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md): common problems and debugging
-- [docs/APPROACH.md](docs/APPROACH.md): options considered and design decisions
+Tested on Fedora 45 (KDE, Intel + NVIDIA laptop) with the installer, and on Arch Linux (KDE, AMD)
+with a copy of a Windows install.
 
 ## Requirements
 
-- x86-64 Linux, **Fedora** or **Arch Linux** (or a distribution based on them), with an X11 or
-  Wayland (XWayland) desktop. `install.sh` was tested end to end on Fedora 45 (KDE, Intel + NVIDIA
-  laptop); on Arch its package installation and the Wine build were tested in a clean Arch
-  container, and SOLIDWORKS itself has run on Arch (KDE, AMD) through the copy route.
-- A GPU with a working OpenGL driver (Mesa for Intel/AMD, or NVIDIA's driver).
-- The SOLIDWORKS installer and a serial number: `SolidWorksSetup2026.exe` from your
-  SOLIDWORKS account or reseller (Student, Education and commercial serials work the same way).
-- ~45 GB free disk space: Wine build ~4 GB, prefix ~3 GB, downloaded installation files ~11 GB,
-  installed SOLIDWORKS ~10 GB, plus temporary space.
-- 1.5–2 hours, mostly compiling Wine, installing .NET and downloading.
+- 64-bit Linux with an X11 or Wayland desktop (Wayland through XWayland). `install.sh` installs
+  packages with `dnf` (Fedora) or `pacman` (Arch and Arch-based distributions). On other
+  distributions, install the packages yourself (see `scripts/00-install-deps.sh`) and run
+  `install.sh --no-deps`.
+- A GPU with a working OpenGL driver: Mesa for Intel and AMD, or NVIDIA's driver.
+- The SOLIDWORKS installer and a serial number (see below).
+- About 45 GB of free disk space and 1.5–2 hours. Most of the time goes into compiling Wine,
+  installing .NET and downloading about 10 GB.
 
-## Install (from the SOLIDWORKS installer)
+## Getting the installer
 
-Copy and paste, with the path to your installer:
+You need `SolidWorksSetup2026.exe` and a serial number for SOLIDWORKS 2026:
+
+- **Commercial licences** (subscription customers): log in at
+  [solidworks.com/support/downloads](https://www.solidworks.com/support/downloads) and use
+  *Access Downloads*. Your reseller can also send it.
+- **Students**: enter your serial number at
+  [my.solidworks.com/account/student-access](https://my.solidworks.com/account/student-access).
+  If your school provides SOLIDWORKS, ask it for the serial number and the download.
+- **Education and research licences**: your institution's SOLIDWORKS administrator.
+
+Only the small installer is needed. `install.sh` uses it to download the rest.
+
+## Install
 
 ```bash
 git clone https://github.com/DavidsPaics/solidworks-linux.git
@@ -60,60 +64,62 @@ cd solidworks-linux
 
 What happens:
 
-1. `sudo` installs the build dependencies and tools (`scripts/00-install-deps.sh`: `dnf` on Fedora,
-   `pacman` on Arch). Pass `--no-deps` to skip this if you install them yourself.
-2. The patched Wine is built into `~/.local/share/solidworks-linux` (nothing system-wide).
-3. A Wine prefix is created with .NET Framework 4.8, the VC++ runtime and MSXML.
-4. The script asks for your **serial number**, then starts the SOLIDWORKS Installation Manager and
-   fills in its pages for you ("Download only", your serial). When it reaches the summary page,
-   **read the licence agreement in the Installation Manager window, tick "I accept" and press
-   "Download Now"**. (Or pass `--accept-eula` to `install.sh` if you accept the licence agreement
-   and want no stop.) The download (~10 GB) then runs on its own.
-5. SOLIDWORKS, eDrawings, VBA and the sign-in components are installed from the downloaded files.
-6. The prefix is finished (licensing folder, Wine settings, fonts) and a **SOLIDWORKS** entry is
-   added to your application menu, which also opens `.sldprt`/`.sldasm`/`.slddrw` files.
+1. `sudo` installs the build dependencies and tools (`scripts/00-install-deps.sh`). Pass
+   `--no-deps` to skip this.
+2. Wine is built with this project's patches into `~/.local/share/solidworks-linux`. Nothing is
+   installed system-wide.
+3. A Wine prefix is created with .NET Framework 4.8, the Visual C++ runtime and MSXML.
+4. The script asks for your serial number, starts the SOLIDWORKS Installation Manager and fills in
+   its pages ("Download only", your serial). On the summary page, read the licence agreement in
+   the Installation Manager window, tick "I accept" and press "Download Now". `--accept-eula`
+   skips this stop if you accept the agreement. The download then runs by itself.
+5. SOLIDWORKS, eDrawings, VBA, Toolbox and the sign-in components are installed from the
+   downloaded files.
+6. A SOLIDWORKS entry is added to your application menu. It also opens `.sldprt`, `.sldasm` and
+   `.slddrw` files.
 
-If anything fails, fix the cause and run `./install.sh …` again: finished steps are skipped.
+If a step fails, fix the cause and run the same command again. Finished steps are skipped.
 
 ### First start
 
-Start **SOLIDWORKS** from the menu (or `bin/solidworks`). On the first start:
+Start SOLIDWORKS from the menu, or with `bin/solidworks`. The first time:
 
-- **SOLIDWORKS License Agreement**: read it and press *Accept* (SOLIDWORKS itself asks once).
-- **Product Activation**: activate the licence over the internet. The Wine prefix counts as a new
-  computer, so this uses one activation of your licence. Before deleting the prefix, release it
-  with *Help > Licenses > Deactivate*. You can also choose "activate later" (30-day grace period).
-- **Units and Dimension Standard** (first new document): choose e.g. MMGS / ISO. SOLIDWORKS
-  creates its default templates from this.
-- SOLIDWORKS 2026 starts in the new **Simplified Interface**. Click "Simplified Interface" in
-  the status bar to switch to the full interface.
+- Accept the SOLIDWORKS licence agreement.
+- Activate your licence, or choose to activate later (30-day grace period). The Wine prefix counts
+  as a new computer and uses one activation. Before you delete the prefix, release the activation
+  with *Help > Licenses > Deactivate*.
+- At the first new document, choose units and a dimension standard (for example MMGS and ISO).
+  SOLIDWORKS creates its templates from this.
+- SOLIDWORKS 2026 starts in the Simplified Interface. Click "Simplified Interface" in the status bar
+  to get the full interface.
 
-Add-ins are downloaded but not installed by default. Flow Simulation and Plastics install and load;
-CAM installs but does not start yet, and SOLIDWORKS Simulation/Motion are not registered yet on this
-route (see [docs/STATUS.md](docs/STATUS.md)):
+### Add-ins
+
+Simulation, Motion and Toolbox are installed with SOLIDWORKS. Flow Simulation and Plastics are
+downloaded but must be installed separately:
 
 ```bash
 scripts/03b-install-from-media.sh ~/Downloads/"SOLIDWORKS Downloads"/"SOLIDWORKS 2026 SP05.4" flow plastics
 ```
 
-## Install (copying from a Windows partition)
+## Install by copying from a Windows partition
 
-If SOLIDWORKS is installed on a Windows partition of the same machine:
+If SOLIDWORKS is installed and activated on a Windows partition of the same computer:
 
 ```bash
-udisksctl mount -b /dev/nvme0n1pX -o ro   # the Windows partition, read-only is enough
+udisksctl mount -b /dev/nvme0n1pX -o ro   # the Windows partition; read-only is enough
 scripts/00-install-deps.sh
-scripts/01-copy-from-windows.sh            # SOLIDWORKS, WebView2, fonts, registry hives (~5 min)
-scripts/02-build-wine.sh                   # patched Wine (~20 min)
-scripts/03-setup-prefix.sh                 # prefix + .NET 4.8 etc. (~20 min)
-scripts/04-populate-prefix.sh              # program files and registry into the prefix (~5 min)
+scripts/01-copy-from-windows.sh            # SOLIDWORKS, WebView2, fonts, registry (~5 min)
+scripts/02-build-wine.sh                   # Wine (~20 min)
+scripts/03-setup-prefix.sh                 # prefix with .NET 4.8 and runtimes (~20 min)
+scripts/04-populate-prefix.sh              # files and registry into the prefix (~5 min)
 bin/solidworks --install-desktop
 bin/solidworks
 ```
 
 ## Uninstall
 
-Deactivate the licence first (*Help > Licenses > Deactivate* in SOLIDWORKS), then:
+Deactivate the licence first (*Help > Licenses > Deactivate*), then:
 
 ```bash
 rm -rf ~/.local/share/solidworks-linux ~/.local/share/applications/solidworks-linux.desktop \
@@ -122,42 +128,40 @@ rm -rf ~/.local/share/solidworks-linux ~/.local/share/applications/solidworks-li
 
 The downloaded installation files are in `~/Downloads/SOLIDWORKS Downloads/`.
 
-### Options
+## Options
 
 | Variable | Effect |
 |---|---|
-| `SWL_DATA` | where Wine, the prefix and logs live (default `~/.local/share/solidworks-linux`) |
-| `SWL_GPU=nvidia` | on a laptop with NVIDIA + integrated GPU, render on the NVIDIA GPU (default: the integrated GPU, so the NVIDIA GPU can sleep) |
-| `SWL_DPI=144` | force the UI scale (default: your desktop's `Xft.dpi`) |
-| `SWL_DEBUG=1` | verbose Wine log in `$SWL_DATA/logs` |
+| `SWL_DATA` | where Wine, the prefix and the logs go (default `~/.local/share/solidworks-linux`) |
+| `SWL_GPU=nvidia` | on a laptop with an integrated GPU and an NVIDIA GPU, draw on the NVIDIA GPU. By default the integrated GPU is used so the NVIDIA GPU can sleep |
+| `SWL_DPI=144` | set the UI scale (default: your desktop's `Xft.dpi`) |
+| `SWL_DEBUG=1` | write a detailed Wine log to `$SWL_DATA/logs` |
 
-## Layout
+Problems and fixes: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
-| Path | What |
+## Repository
+
+| Path | Contents |
 |---|---|
+| `install.sh` | the whole installation from the SOLIDWORKS installer |
 | `bin/solidworks` | launcher; converts Linux paths to Windows paths, logs to `$SWL_DATA/logs` |
-| `bin/sw-wine` | run any command in the SOLIDWORKS Wine environment (`sw-wine winecfg`, `sw-wine wineserver -k`) |
-| `install.sh` | the whole installation from the SOLIDWORKS installer, start to finish |
-| `scripts/` | the individual steps, in order (`00` packages, `02` Wine, `03` prefix, `03a` download with the Installation Manager, `03b` install from the downloaded files, `04` finish the prefix; `01` copies from Windows instead of `03a`/`03b`) |
-| `wine/patches/` | patches applied to upstream Wine (LGPL-2.1-or-later, like Wine) |
-| `config/` | registry tweaks applied to the prefix |
-| `docs/` | design notes, fix list, status, troubleshooting |
-| `bin/sw-recover` | bring SOLIDWORKS windows back after a display change left them hidden or off-screen |
-| `tests/` | API feature sweep (`tests/run-api-sweep.sh`), WebView2 control over DevTools (`tests/cdp.py`), Win32 dialog control without the mouse (`tests/native/dlgctl.c`), API signature lookup (`tests/dotnet/apisig.cs`), probe programs, UI test helpers |
+| `bin/sw-wine` | runs a command in the SOLIDWORKS Wine environment (`bin/sw-wine winecfg`) |
+| `bin/sw-recover` | brings SOLIDWORKS windows back after a display change hid them |
+| `scripts/` | the installation steps, numbered in order; `01` is the Windows-copy route |
+| `wine/patches/` | changes to Wine |
+| `config/` | registry settings for the prefix |
+| `tests/` | API test of the modelling features, and tools for debugging and scripting |
+| `docs/` | [STATUS](docs/STATUS.md) (what works), [FIXES](docs/FIXES.md) (every change and why), [TROUBLESHOOTING](docs/TROUBLESHOOTING.md), [DEVELOPMENT](docs/DEVELOPMENT.md) (working on this project), [APPROACH](docs/APPROACH.md) (design choices) |
 
-All machine-specific data lives outside the repository in `$SWL_DATA`
-(default `~/.local/share/solidworks-linux`): Wine source/build, the prefix, the unpacked
-Installation Manager or the copied Windows install, extracted registry data (contains your serial
-number) and logs. The serial number is never written to the repository.
+Your serial number and registry data are kept only in `$SWL_DATA`, never in the repository.
 
-## Acknowledgements
+## Credits
 
-The analysis of several Wine bugs SOLIDWORKS triggers was first published by
-[ezeren76neptune/solidworks-wine](https://github.com/ezeren76neptune/solidworks-wine), which patches Wine
-binaries at runtime. This project re-implements the relevant fixes as Wine source patches, takes a
-different route to installation (reusing an existing Windows install), and targets Arch/KDE/AMD.
+Several of the Wine problems SOLIDWORKS runs into were first analysed in
+[ezeren76neptune/solidworks-wine](https://github.com/ezeren76neptune/solidworks-wine), which patches
+Wine binaries at runtime. This project fixes them in Wine's source instead.
 
 ## License
 
 Scripts and documentation: MIT (see `LICENSE`). Wine patches in `wine/patches/`: LGPL-2.1-or-later,
-the license of the Wine code they modify.
+like Wine.

@@ -47,13 +47,20 @@ before deleting or rebuilding the prefix**, or you use up an activation.
 
 ## A click on a ribbon button does nothing
 
-Known bug: very short clicks (~50 ms) are sometimes swallowed. Click a little slower. See
-[HANDOFF.md](HANDOFF.md) for the investigation so far.
+Known bug: very short clicks (~50 ms) are sometimes ignored. Click a little slower. The investigation
+so far is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
-## `scripts/04-populate-prefix.sh` hangs at the end
+## "Operation failed due to geometric condition" on a cut
 
-Older versions waited with `wineserver -w`, which never returns because the FlexNet service keeps
-running. The current script uses `wineserver -k`.
+Known bug, cause not found yet ([STATUS.md](STATUS.md)). Revolved cuts fail. Other cuts fail when they
+cross the seam of a round body: for a part revolved or extruded from a sketch on the Front plane, the
+half of the Front plane on the +X side of the axis. A cut that doesn't cross that half-plane works.
+
+## An add-in is missing or doesn't load
+
+Check *Tools > Add-ins*: add-ins that are off at startup can be turned on there. The COM registrations
+made during installation are logged in `$SWL_DATA/logs/swregister.log`; [STATUS.md](STATUS.md) lists
+which add-ins work.
 
 ## Debug channels
 
@@ -62,10 +69,3 @@ running. The current script uses `wineserver -k`.
 | `+mousebtn` | mouse button dispatch, capture changes, button key-state queries, timers on the capture window (patches 0011, 0015) |
 | `+seh,+loaddll` | exceptions and DLL loading (`SWL_DEBUG=1` sets these) |
 | `+relay` | every API call. SOLIDWORKS becomes so slow that timing bugs disappear: don't use it for click bugs |
-
-## Scripted UI testing on Wayland
-
-XWayland under KWin ignores XTEST pointer events, so `xdotool click` does nothing. Tests use a uinput
-virtual pointer instead (`sudo tests/vpointer.py serve FIFO`, then `SWL_VP_FIFO=FIFO`). It moves the
-real cursor, so don't touch the mouse while a test runs. Helpers: `tests/xwin.sh` (list, screenshot,
-click windows) and `tests/swui.sh` (SOLIDWORKS-specific waits and clicks).

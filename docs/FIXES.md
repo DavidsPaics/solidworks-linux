@@ -22,10 +22,10 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0012 | wbemprox | Graphics card checks that read WMI disagree with the GL strings | `Win32_VideoController.AdapterCompatibility` reports the driver provider, as Windows does |
 | 0013 | winex11 | SOLIDWORKS window vanishes or moves to a fake 1024×768 screen after monitors sleep/disconnect | Keep the previous display configuration while the host reports no monitor attached; the real layout comes back with the monitors |
 | 0014 | msi | Installing from media (`scripts/03b`) installs wrong copies of ~300 files | Resolve source files by long name first unless the package declares short names (`msidbSumInfoSourceTypeSFN`). Trying the 8.3 name first picks the wrong file on media whose real 8.3 names differ from the File table (e.g. an administrative image on NTFS) |
-| 0015 | win32u | (diagnostics only) | Extends the `mousebtn` channel: `GetKeyState`/`GetAsyncKeyState` queries for mouse buttons and timers set on the capture window. Added while chasing the swallowed fast-click bug (see [HANDOFF.md](HANDOFF.md)) |
+| 0015 | win32u | (diagnostics only) | Extends the `mousebtn` channel: `GetKeyState`/`GetAsyncKeyState` queries for mouse buttons and timers set on the capture window. Used for the swallowed fast-click bug (see [DEVELOPMENT.md](DEVELOPMENT.md)) |
 
 0011 and 0015 only add trace output (`TRACE_(mousebtn)`), which costs nothing unless the channel is
-enabled. They can be dropped once the click bug is fixed.
+enabled.
 
 Several of the UI patches re-implement, as Wine source changes, fixes whose analysis was first published
 by [ezeren76neptune/solidworks-wine](https://github.com/ezeren76neptune/solidworks-wine) (which patches
@@ -39,7 +39,7 @@ Wine binaries at runtime instead; its `docs/FIXES.md` has the original analysis)
 | `WineDbg\ShowCrashDialog = 0` | No winedbg pop-ups; crashes are in the launcher log |
 | `Avalon.Graphics\DisableHWAcceleration = 1` | WPF parts of the UI and eDrawings render black through Direct3D 9 under Wine; software rendering works |
 | WebView2 `AdditionalBrowserArguments` policy: `--no-sandbox --disable-gpu --disable-gpu-compositing` | The WebView2 sandbox and GPU process don't work under Wine. It has to be a machine policy: SOLIDWORKS' `WebView2Loader` ignores `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` |
-| `AppDefaults\msedgewebview2.exe\Version = win7` | WebView2's browser process runs with Windows version set to 7 (part of the WebView2 setup above; the exact failure it avoids was not recorded) |
+| `AppDefaults\msedgewebview2.exe\Version = win7` | WebView2's browser process runs with the Windows version set to 7, part of the WebView2 setup above |
 | .NET `Release = 0x82348` (4.8.1) | SOLIDWORKS asks for 4.8.1; winetricks installs 4.8, which runs everything needed |
 
 `scripts/04-populate-prefix.sh` also creates `C:\ProgramData\FLEXnet`. Dassault's installer
@@ -84,36 +84,47 @@ WebView2 runtime installer. sldIM draws every page in WebView2 and takes input t
 ## Media install (`scripts/03b-install-from-media.sh`)
 
 Understands both the Installation Manager's download folder (`swwi/data/solidworks.msi`, `PreReqs/`, one
-folder per product) and an administrative image (`SOLIDWORKS/SolidWorks.Msi`). Default products: CEF, Login
-Manager, VBA 7.1, SOLIDWORKS, eDrawings; add-ins are installed when named (`flow plastics cam exchange
-marketplace visualize`, not tested yet).
+folder per product) and an administrative image (`SOLIDWORKS/SolidWorks.Msi`). Default products: CEF,
+Login Manager, VBA 7.1, SOLIDWORKS and eDrawings. Add-ins are installed when named on the command line
+(`flow plastics cam exchange marketplace visualize`).
 
 Changes applied to a copy of the SOLIDWORKS MSI with `msibuild`, and how it is run:
 
 - `InstallSpatialIOP` is disabled. It unpacks `spatialiop.zip` through the Windows shell's zip-folder API,
-  which Wine lacks; the script unpacks the zip with `7z` afterwards.
+  which Wine lacks; the script unpacks the zip with 7-Zip afterwards.
 - SOLIDWORKS' own deferred custom actions (`SWRegistration`, `SldToolboxUpdater`, `run_ActivationHooksInsert`,
   `Run_SwLicServInstOEM`, …) get the "continue on error" flag (+64): some `regsvr32` registrations fail
   under Wine, and licensing setup is finished by `scripts/04-populate-prefix.sh --no-copy`.
-- **`ADDLOCAL` is an explicit list of every feature**, not `ALL`: the MSI's `set_InstallDesktopExtra` action
+- `ADDLOCAL` is an explicit list of every feature, not `ALL`: the MSI's `set_InstallDesktopExtra` action
   appends `,i386_Treehouse` to `ADDLOCAL`, and Wine's msi treats `ALL` as "everything" only when it is the
   whole value. `ALL,i386_Treehouse` selects nothing, and the install "succeeds" in seconds without copying a
   file. (The Installation Manager passes a feature list as well.)
-- **`INSTALLDIR` and `TOOLBOXFOLDER` are Property-table rows** (`C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\`,
+- `INSTALLDIR` and `TOOLBOXFOLDER` are Property-table rows (`C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\`,
   `C:\SOLIDWORKS Data`, the Installation Manager's defaults; the MSI's own are `C:\Program Files\SOLIDWORKS`
   and a relative `SOLIDWORKS Data`). On the command line they would fail: Wine passes an argument with
   spaces to msiexec quoted as a whole (`"INSTALLDIR=C:\…"`), which msiexec rejects (error 1639).
 - MSI logs contain the serial number (also a derived 16-digit form): only a summary is kept
   (`SWL_KEEP_MSI_LOG=1` keeps the full log, mode 600, for debugging).
+- Toolbox: `SldToolboxUpdater` is disabled in the MSI and `sldtoolboxupdater.exe` is run afterwards to
+  unpack the Toolbox standards into `C:\SOLIDWORKS Data`. Under Wine it never exits (after unpacking it
+  waits in a WPF window that is never shown), so the script stops it once its index file exists and
+  the folder has stopped growing.
 
-Add-ins (`flow plastics cam exchange marketplace`, when named) get, in their staged MSI: `SWFOUND=1`
-(set by the Installation Manager; without it the `SWNotFound` action ends the install), their own
-`INSTALLDIR` under `SOLIDWORKS Corp` (without it Flow Simulation's InstallShield action points at the
-SOLIDWORKS folder and refuses), and "continue on error" on deferred `SwInst` actions and `/RegServer` EXEs.
+Add-ins get, in their staged MSI: `SWFOUND=1` (set by the Installation Manager; without it the
+`SWNotFound` action ends the install), their own `INSTALLDIR` under `SOLIDWORKS Corp` (without it Flow
+Simulation's InstallShield action points at the SOLIDWORKS folder and refuses), and "continue on error"
+on deferred `SwInst` actions and `/RegServer` EXEs.
 
-After installing, `scripts/swregister.py` redoes the registrations listed in each MSI's `SWRegSvr` and
-`SWRegAsm` tables (regsvr32, RegAsm /codebase) with the SOLIDWORKS folder on the DLL path (`WINEPATH`):
-SOLIDWORKS' own `SWRegistration` action fails part-way under Wine, which left most add-ins unregistered.
+After installing, `scripts/swregister.py` redoes the registrations in each MSI's `SWRegSvr`, `SWRegAsm`
+and `SWRegTlb` tables, because SOLIDWORKS' own `SWRegistration` action fails part-way under Wine:
+
+- `regsvr32` and `RegAsm /codebase` with the SOLIDWORKS folder on the DLL path (`WINEPATH`); x86-only
+  assemblies with the 32-bit RegAsm.
+- Type libraries for win64 as well (the MSI registers them for win32 only), with a small helper built
+  from `tests/dotnet/tlbinfo.cs`.
+- The add-in entries the Installation Manager normally writes (`HKLM\Software\SolidWorks\AddIns`) for
+  Simulation, Motion and Toolbox Library. Simulation's own `DllRegisterServer` needs a running
+  SOLIDWORKS, so its COM class is written directly.
 
 `scripts/04-populate-prefix.sh --no-copy` also substitutes Tahoma for Segoe UI when the prefix has no Segoe UI
 font (installer route: no Windows to copy fonts from); otherwise some panes fall back to a serif font.
