@@ -39,7 +39,7 @@ Wine binaries at runtime instead; its `docs/FIXES.md` has the original analysis)
 | `WineDbg\ShowCrashDialog = 0` | No winedbg pop-ups; crashes are in the launcher log |
 | `Avalon.Graphics\DisableHWAcceleration = 1` | WPF parts of the UI and eDrawings render black through Direct3D 9 under Wine; software rendering works |
 | WebView2 `AdditionalBrowserArguments` policy: `--no-sandbox --disable-gpu --disable-gpu-compositing` | The WebView2 sandbox and GPU process don't work under Wine. It has to be a machine policy: SOLIDWORKS' `WebView2Loader` ignores `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` |
-| `AppDefaults\msedgewebview2.exe\Version = win7` | WebView2's browser process runs with the Windows version set to 7, part of the WebView2 setup above |
+| `AppDefaults\msedgewebview2.exe\Version = win7` | WebView2 runs with the Windows version set to 7, part of the WebView2 setup above. As Windows 10, Chromium composites into layered "Intermediate D3D Window" children that Wine never shows (white or black page); as Windows 7 it draws its own window with GDI. `swl_webview2_args` sets it too, so the Installation Manager has it before `04-populate-prefix.sh` runs |
 | .NET `Release = 0x82348` (4.8.1) | SOLIDWORKS asks for 4.8.1; winetricks installs 4.8, which runs everything needed |
 
 `scripts/04-populate-prefix.sh` also creates `C:\ProgramData\FLEXnet`. Dassault's installer
@@ -63,7 +63,7 @@ Applied on every start:
 |---|---|
 | `swl_select_gpu`: on hybrid laptops (NVIDIA + Intel/AMD), hide NVIDIA's Vulkan ICD and EGL/GLX vendor libraries (`VK_DRIVER_FILES`, `__EGL_VENDOR_LIBRARY_FILENAMES`, `__GLX_VENDOR_LIBRARY_NAME=mesa`) | Wine's `explorer.exe` loads every Vulkan ICD and EGL vendor library; NVIDIA's open `/dev/nvidia0` and keep a runtime-suspended dGPU awake as long as the prefix runs. `SWL_GPU=nvidia` renders on the NVIDIA GPU (PRIME offload), `SWL_GPU=all` changes nothing. Not applied on single-GPU machines |
 | `WINEDLLOVERRIDES=winemenubuilder.exe=d` | Otherwise every installer shortcut becomes a desktop-menu entry that starts the program with the system Wine. `bin/solidworks --install-desktop` adds one correct entry (and the `.sldprt`/`.sldasm`/`.slddrw` associations) |
-| `swl_webview2_args` | Sets the WebView2 browser-arguments policy; with `SWL_WEBVIEW2_DEBUG_PORT` it adds a DevTools port, which `scripts/03a` uses to drive the Installation Manager |
+| `swl_webview2_args` | Sets the WebView2 browser-arguments policy and the `win7` version for `msedgewebview2.exe`; with `SWL_WEBVIEW2_DEBUG_PORT` it adds a DevTools port, which `scripts/03a` uses to drive the Installation Manager |
 
 ## Downloading with the Installation Manager (`scripts/03a-download-media.sh`, `scripts/sldim_driver.py`)
 
