@@ -65,6 +65,9 @@ if (($#)); then PRODUCTS=("$@")
     for p in "${PRODUCTS[@]}"; do
         [[ -n "$p" && -n "${MSIS[$p]:-}" ]] || swl_die "unknown product: $p"
     done
+    for p in "${PRODUCTS[@]}"; do
+        [[ -n "$(find_msi "$p")" ]] || swl_die "$p: MSI not found in media: $MEDIA"
+    done
 else
     PRODUCTS=()
     for p in "${DEFAULT_PRODUCTS[@]}"; do [[ -n "$(find_msi "$p")" ]] && PRODUCTS+=("$p"); done
