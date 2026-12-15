@@ -109,8 +109,9 @@ swl_find_windows() {
 # manager's title bar. So the value is read from user.reg without starting Wine, and after a
 # change the wineserver is restarted, but only if nothing else is running in the prefix.
 swl_wineserver_running() {
-    local dir
-    dir="/tmp/.wine-$(id -u)/server-$(printf '%x-%x' "$(stat -c %d "$WINEPREFIX")" "$(stat -c %i "$WINEPREFIX")")"
+    local device inode dir
+    read -r device inode < <(stat -Lc '%d %i' -- "$WINEPREFIX" 2>/dev/null) || return 1
+    dir="/tmp/.wine-$(id -u)/server-$(printf '%x-%x' "$device" "$inode")"
     [[ -S "$dir/socket" ]] && fuser -s "$dir/lock" 2>/dev/null
 }
 
@@ -119,8 +120,8 @@ swl_wineserver_running() {
 swl_prefix_busy() {
     local pid exe
     for pid in $(pgrep -u "$(id -u)" -f '\.exe' 2>/dev/null); do
-        tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qx "WINEPREFIX=$WINEPREFIX" || continue
-        exe=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+        grep -zFxq -- "WINEPREFIX=$WINEPREFIX" "/proc/$pid/environ" 2>/dev/null || continue
+        exe=$(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline") || continue
         case "${exe,,}" in
             *'\services.exe'*|*'\winedevice.exe'*|*'\svchost.exe'*|*'\plugplay.exe'*|*'\rpcss.exe'*|\
             *'\lsass.exe'*|*'\conhost.exe'*|*'\explorer.exe'*|*'\fnplicensingservice'*|\
@@ -139,7 +140,7 @@ swl_prefix_busy() {
 swl_check_screen_layout() {
     command -v xrandr >/dev/null || return 0
     local now saved="$SWL_DATA/screen-layout"
-    now=$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 {print $3, $4}')
+    now=$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 {print $3, $4}') || return 0
     [[ -n "$now" ]] || return 0
     if swl_wineserver_running && [[ -f "$saved" && "$(cat "$saved")" != "$now" ]]; then
         if swl_prefix_busy; then
@@ -155,10 +156,13 @@ swl_check_screen_layout() {
 
 swl_sync_dpi() {
     local dpi="${SWL_DPI:-}" cur
-    [[ -n "$dpi" ]] || dpi=$(xrdb -query 2>/dev/null | awk '/^Xft.dpi:/{printf "%d", $2}')
+    if [[ -z "$dpi" ]]; then
+        dpi=$(xrdb -query 2>/dev/null | awk '/^Xft.dpi:/{printf "%d", $2}') || return 0
+    fi
     [[ "$dpi" =~ ^[0-9]+$ ]] || return 0
-    cur=$(awk '/^\[Control Panel\\\\Desktop\]/{s=1;next} /^\[/{s=0} s && /^"LogPixels"=dword:/{sub(/.*dword:/,""); print strtonum("0x" $0)}' \
+    cur=$(awk '/^\[Control Panel\\\\Desktop\]/{s=1;next} /^\[/{s=0} s && /^"LogPixels"=dword:/{sub(/.*dword:/,""); print; exit}' \
           "$WINEPREFIX/user.reg" 2>/dev/null || true)
+    if [[ "$cur" =~ ^[0-9a-fA-F]{1,8}$ ]]; then cur=$((16#$cur)); fi
     [[ "$cur" == "$dpi" ]] && return 0
     if swl_wineserver_running; then
         swl_warn "desktop DPI is $dpi but Wine uses ${cur:-96}; close all Wine programs in this prefix to apply it"
@@ -180,7 +184,7 @@ swl_gl_identity() {
     [[ -n "${WINE_GL_RENDERER:-}" ]] && return 0
     command -v glxinfo >/dev/null || { swl_warn "glxinfo (mesa-utils) not found: GPU identity not set"; return 0; }
     local info r
-    info=$(glxinfo -B 2>/dev/null)
+    info=$(glxinfo -B 2>/dev/null) || return 0
     r=$(sed -n 's/^OpenGL renderer string: //p' <<<"$info")
     case "$r" in
         *radeonsi*|*Radeon*|AMD*)
