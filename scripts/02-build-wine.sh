@@ -21,6 +21,7 @@ have=$(git describe --tags --exact-match 2>/dev/null || true)
 # (Re)apply patches onto a clean tree, keeping mtimes of unchanged files so make stays incremental.
 stamp="$SWL_WINE_SRC/.swl-patches"
 want=$(cat "$SWL_REPO"/wine/patches/*.patch | sha256sum | cut -d' ' -f1)
+build_id=$(swl_wine_build_id "$want")
 if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
     swl_log "applying patches"
     git diff --name-only | xargs -r git checkout --
@@ -35,14 +36,22 @@ mkdir -p "$SWL_WINE_BUILD"
 cd "$SWL_WINE_BUILD"
 # With --enable-archs, configure picks the PE cross compilers from x86_64_CC / i386_CC (CROSSCC is
 # not read), so each one is wrapped in ccache here.
+use_ccache=0
 if command -v ccache >/dev/null; then
+    use_ccache=1
     export CC="ccache gcc" x86_64_CC="ccache x86_64-w64-mingw32-gcc" i386_CC="ccache i686-w64-mingw32-gcc"
 fi
 # Reconfigure when the build tree was configured with other compilers (e.g. before ccache was used
 # for the PE side, or ccache was installed/removed since).
-if [[ -f Makefile ]] && command -v ccache >/dev/null && ! grep -q '^x86_64_CC = ccache ' Makefile; then
-    swl_log "compilers changed, reconfiguring"
-    rm Makefile
+if [[ -f Makefile ]]; then
+    configured_with_ccache=0
+    if grep -q '^x86_64_CC = ccache ' Makefile; then
+        configured_with_ccache=1
+    fi
+    if [[ "$use_ccache" != "$configured_with_ccache" ]]; then
+        swl_log "compilers changed, reconfiguring"
+        rm Makefile
+    fi
 fi
 if [[ ! -f Makefile ]]; then
     swl_log "configuring"
@@ -106,6 +115,7 @@ if ! nice make -j"$(nproc)" 2>&1 | tee "$log" | build_progress "${total:-0}"; th
     swl_die "build failed, full log: $log"
 fi
 swl_log "installing (log: $SWL_LOGS/wine-install.log)"
+rm -f "$SWL_WINE_DIR/.swl-build"
 make install > "$SWL_LOGS/wine-install.log" 2>&1 || swl_die "install failed, see $SWL_LOGS/wine-install.log"
 # Give the installed wine.inf a stable mtime (that of its source). Wine updates a prefix whenever
 # wine.inf is newer than the prefix's .update-timestamp; with native .NET in the prefix that update
@@ -115,4 +125,5 @@ touch -r "$SWL_WINE_SRC/loader/wine.inf.in" "$SWL_WINE_DIR/share/wine/wine.inf"
 if [[ -f "$WINEPREFIX/.update-timestamp" && "$(cat "$WINEPREFIX/.update-timestamp")" != disable ]]; then
     stat -c %Y "$SWL_WINE_DIR/share/wine/wine.inf" > "$WINEPREFIX/.update-timestamp"
 fi
+printf '%s\n' "$build_id" > "$SWL_WINE_DIR/.swl-build"
 swl_log "installed: $("$SWL_WINE_DIR/bin/wine" --version) in $SWL_WINE_DIR"

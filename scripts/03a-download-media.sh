@@ -45,11 +45,35 @@ swl_webview2_args_default() { SWL_WEBVIEW2_DEBUG_PORT= swl_webview2_args; }
 IMDIR="$SWL_DATA/im-$(sha256sum "$SETUP" | cut -c1-12)"
 if [[ ! -f "$IMDIR/sldim/sldIM.exe" ]]; then
     swl_log "unpacking $(basename "$SETUP")"
-    rm -rf "$IMDIR"; mkdir -p "$IMDIR"
-    7z x -y -o"$IMDIR" "$SETUP" >/dev/null || true      # 7z warns about the PE stub; files are fine
-    # zip entries use backslashes: move "sldim\x" to "sldim/x"
-    (cd "$IMDIR" && for f in sldim\\*; do [[ -e "$f" ]] && mv -- "$f" "sldim/${f#sldim\\}"; done)
-    [[ -f "$IMDIR/sldim/sldIM.exe" ]] || swl_die "sldIM.exe not found after unpacking $SETUP"
+    (
+        mkdir -p -- "$SWL_DATA"
+        unpacked=$(mktemp -d "$IMDIR.unpack.XXXXXXXX")
+        trap 'rm -rf -- "$unpacked"' EXIT
+        7z x -y -o"$unpacked" "$SETUP" >/dev/null || true  # 7z can warn about the PE stub
+        # Some zip entries use literal backslashes as path separators.
+        (
+            cd "$unpacked"
+            root=$(pwd -P)
+            for f in sldim\\*; do
+                [[ -e "$f" || -L "$f" ]] || continue
+                target="${f//\\//}"
+                case "/$target/" in
+                    */../*|*/./*) swl_die "invalid Installation Manager archive entry: $f" ;;
+                esac
+                parent=$(readlink -m -- "$(dirname -- "$target")")
+                [[ "$parent" == "$root" || "$parent" == "$root/"* ]] ||
+                    swl_die "invalid Installation Manager archive entry: $f"
+                dest="$parent/$(basename -- "$target")"
+                [[ ! -L "$f" && ! -e "$dest" && ! -L "$dest" ]] ||
+                    swl_die "invalid or duplicate Installation Manager archive entry: $f"
+                mkdir -p -- "$parent"
+                mv -T -- "$f" "$dest"
+            done
+        )
+        [[ -f "$unpacked/sldim/sldIM.exe" ]] || swl_die "sldIM.exe not found after unpacking $SETUP"
+        rm -rf -- "$IMDIR"
+        mv -T -- "$unpacked" "$IMDIR"
+    )
 fi
 
 # 2. WebView2 runtime: sldIM's whole UI is WebView2 (SOLIDWORKS' welcome dialog and sign-in too)

@@ -31,6 +31,8 @@ command -v 7z >/dev/null || swl_die "7z (p7zip/7zip) is required"
 MEDIA="${1:?usage: $0 <media folder> [product...]}"
 shift
 [[ -d "$MEDIA/64bit" ]] && MEDIA="$MEDIA/64bit"
+[[ -d "$MEDIA" ]] || swl_die "media folder not found: $MEDIA"
+MEDIA="$(readlink -f -- "$MEDIA")"
 [[ -d "$WINEPREFIX/drive_c/windows" ]] || swl_die "no prefix at $WINEPREFIX (run scripts/03-setup-prefix.sh)"
 
 # product -> candidate MSI paths relative to the media folder (first one found is used)
@@ -57,9 +59,13 @@ find_msi() {  # find_msi <product> -> relative path of its MSI, or nothing
     local cands="${MSIS[$1]}"
     [[ "$1" == core ]] && cands="${cands// /|}"
     for c in $cands; do [[ -f "$MEDIA/$c" ]] && { echo "$c"; return; }; done
+    return 0
 }
 
 if (($#)); then PRODUCTS=("$@")
+    for p in "${PRODUCTS[@]}"; do
+        [[ -n "$p" && -n "${MSIS[$p]:-}" ]] || swl_die "unknown product: $p"
+    done
 else
     PRODUCTS=()
     for p in "${DEFAULT_PRODUCTS[@]}"; do [[ -n "$(find_msi "$p")" ]] && PRODUCTS+=("$p"); done
@@ -242,7 +248,7 @@ for p in "${PRODUCTS[@]}"; do
         vba)
             run_msi "$(stage "$rel")" VBA
             [[ -f "$MEDIA/PreReqs/VBA/vba71_1033.msi" ]] && run_msi "$(stage PreReqs/VBA/vba71_1033.msi)" VBA-1033 ;;
-        edrawings) m=$(stage "$rel"); run_msi "$m" "$p" ADDLOCAL="$(all_features "$WORK/media/$rel")" ;;
+        cef|loginmgr|edrawings) m=$(stage "$rel"); run_msi "$m" "$p" ADDLOCAL="$(all_features "$WORK/media/$rel")" ;;
         *) install_addin "$rel" "$p" ;;
     esac
 done

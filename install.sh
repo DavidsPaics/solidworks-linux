@@ -40,7 +40,7 @@ if [[ $DEPS == 1 ]]; then
 fi
 
 step "2/7 patched Wine"
-if [[ -x "$SWL_WINE_DIR/bin/wine" && "$(cat "$SWL_WINE_SRC/.swl-patches" 2>/dev/null)" == "$(cat "$REPO"/wine/patches/*.patch | sha256sum | cut -d' ' -f1)" ]]; then
+if [[ -x "$SWL_WINE_DIR/bin/wine" && "$(cat "$SWL_WINE_DIR/.swl-build" 2>/dev/null)" == "$(swl_wine_build_id)" ]]; then
     swl_log "already built: $("$SWL_WINE_DIR/bin/wine" --version)"
 else
     "$REPO/scripts/02-build-wine.sh"
@@ -66,20 +66,27 @@ find_media() {  # newest download folder that holds the SOLIDWORKS MSI
     done < <(ls -td "$WINEPREFIX/drive_c/users/$USER/Downloads/SOLIDWORKS Downloads/"*/ 2>/dev/null)
     return 0
 }
-if [[ ! -f "$SW_EXE" && -z "${SW_SERIAL_FILE:-}" ]]; then
-    tmp_serial=$(mktemp); chmod 600 "$tmp_serial"
-    read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " s; echo
-    printf '%s\n' "$s" > "$tmp_serial"; unset s
-    export SW_SERIAL_FILE="$tmp_serial"
+if [[ ! -f "$SW_EXE" ]]; then
+    command -v msiinfo >/dev/null || swl_die "msitools (msiinfo) is required to check the SOLIDWORKS installation media"
+    if [[ -z "${SW_SERIAL_FILE:-}" ]]; then
+        tmp_serial=$(mktemp); chmod 600 "$tmp_serial"
+        read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " s; echo
+        printf '%s\n' "$s" > "$tmp_serial"; unset s
+        export SW_SERIAL_FILE="$tmp_serial"
+    fi
 fi
 
-media_complete() {  # every cabinet the SOLIDWORKS MSI needs is present (case-insensitive)
-    local d="$1/swwi/data" cab missing=0
+media_complete() {  # every external cabinet listed in the SOLIDWORKS MSI is present
+    local d="$1/swwi/data" cabinets cab
+    cabinets=$(
+        msiinfo export "$d/solidworks.msi" Media 2>/dev/null |
+            awk -F'\t' 'NR > 3 { print $4 } END { if (NR <= 3) exit 1 }'
+    ) || return 1
     while IFS= read -r cab; do
-        cab="${cab#\#}"; [[ -n "$cab" ]] || continue
-        [[ -n "$(find "$d" -maxdepth 1 -iname "$cab" -print -quit)" ]] || { missing=1; break; }
-    done < <(msiinfo export "$d/solidworks.msi" Media 2>/dev/null | awk -F'\t' 'NR>3{print $4}')
-    [[ $missing == 0 ]]
+        [[ -n "$cab" && "$cab" != \#* ]] || continue
+        [[ -n "$(find "$d" -maxdepth 1 -xtype f -iname "$cab" -print -quit)" ]] || return 1
+    done <<< "$cabinets"
+    return 0
 }
 
 step "4/7 download with the SOLIDWORKS Installation Manager"
@@ -92,6 +99,7 @@ else
     "$REPO/scripts/03a-download-media.sh" "$SETUP" "${EULA[@]}"
     MEDIA="$(find_media)"
     [[ -n "$MEDIA" ]] || swl_die "the download folder was not found under $WINEPREFIX/drive_c/users/$USER/Downloads/SOLIDWORKS Downloads"
+    media_complete "$MEDIA" || swl_die "downloaded SOLIDWORKS media is incomplete or unreadable: $MEDIA"
 fi
 
 step "5/7 install"

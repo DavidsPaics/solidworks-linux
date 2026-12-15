@@ -49,7 +49,7 @@ fi
 
 args=()
 for a in "$@"; do
-    if [[ "$a" != /* && "$a" != ./* && "$a" != ../* ]] || [[ ! -e "$a" ]]; then args+=("$a"); continue; fi
+    if [[ "$a" == -* || ! -e "$a" ]]; then args+=("$a"); continue; fi
     args+=("$(winepath -w "$(readlink -f "$a")")")
 done
 

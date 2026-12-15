@@ -17,6 +17,15 @@ SWL_WINE_SRC="${SWL_WINE_SRC:-$SWL_DATA/wine-src}"
 SWL_WINE_BUILD="${SWL_WINE_BUILD:-$SWL_DATA/wine-build}"
 SWL_WINE_DIR="${SWL_WINE_DIR:-$SWL_DATA/wine-install}"
 
+# Identify the Wine tag and patch set used for an installed build.
+swl_wine_build_id() {
+    local patch_hash="${1:-}"
+    if [[ -z "$patch_hash" ]]; then
+        patch_hash=$(cat "$SWL_REPO"/wine/patches/*.patch | sha256sum | cut -d' ' -f1)
+    fi
+    printf '%s\n%s\n' "$SWL_WINE_TAG" "$patch_hash"
+}
+
 # Prefix and copied data
 export WINEPREFIX="${WINEPREFIX:-$SWL_DATA/prefix}"
 SWL_WINCOPY="${SWL_WINCOPY:-$SWL_DATA/wincopy}"
