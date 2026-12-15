@@ -9,9 +9,8 @@
 # "I accept" and press "Download Now" in the Installation Manager window; passing --accept-eula
 # means you accept the SOLIDWORKS licence agreement.
 #
-# Result: the installation set in the prefix under
-#   C:\users\<you>\Documents\SOLIDWORKS Downloads\SOLIDWORKS <version>
-# which scripts/03b-install-from-media.sh installs from.
+# Result: the installation set at the location shown by the Installation Manager.
+# Pass that directory to scripts/03b-install-from-media.sh.
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 swl_use_wine
@@ -42,7 +41,7 @@ trap 'if [[ -n "$tmp_serial" ]]; then rm -f "$tmp_serial"; fi; swl_webview2_args
 swl_webview2_args_default() { SWL_WEBVIEW2_DEBUG_PORT= swl_webview2_args; }
 
 # 1. unpack the Installation Manager (a self-extracting zip: sldim/ + setup.exe)
-IMDIR="$SWL_DATA/im-$(sha256sum "$SETUP" | cut -c1-12)"
+IMDIR="$SWL_DATA/im-$(sha256sum < "$SETUP" | cut -c1-12)"
 if [[ ! -f "$IMDIR/sldim/sldIM.exe" ]]; then
     swl_log "unpacking $(basename "$SETUP")"
     (
@@ -90,7 +89,8 @@ wine wineboot -r >/dev/null 2>&1 || true
 export SWL_WEBVIEW2_DEBUG_PORT="${SWL_WEBVIEW2_DEBUG_PORT:-9222}"
 swl_webview2_args
 mkdir -p "$SWL_LOGS"
-IMLOGS="$WINEPREFIX/drive_c/users/$USER/AppData/Roaming/SOLIDWORKS/Installation Logs"
+wine_user="$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"
+IMLOGS="$wine_user/AppData/Roaming/SOLIDWORKS/Installation Logs"
 # sldIM can crash part-way through a download under Wine; a new run resumes (finished files are
 # verified by checksum and kept), so try a few times.
 rc=3
@@ -106,9 +106,8 @@ done
 case "$rc" in
     0) # close sldIM; its downloads also went through Wine's IE cache, which nothing needs
        wineserver -k 2>/dev/null || true
-       rm -rf "$WINEPREFIX/drive_c/users/$USER/AppData/Local/Microsoft/Windows/INetCache/"*
-       dl=$(ls -td "$WINEPREFIX/drive_c/users/$USER/Downloads/SOLIDWORKS Downloads/"*/ 2>/dev/null | head -1)
-       swl_log "download finished: ${dl:-see the Installation Manager}"
-       swl_log "next: scripts/03b-install-from-media.sh \"${dl%/}\"" ;;
+       rm -rf "$wine_user/AppData/Local/Microsoft/Windows/INetCache/"*
+       swl_log "download finished; use the media directory shown by the Installation Manager"
+       swl_log "next: ./install.sh --media DIR" ;;
     *) swl_die "Installation Manager step failed (see $SWL_LOGS/sldim.log and $IMLOGS)" ;;
 esac

@@ -2,6 +2,7 @@
 # Install SOLIDWORKS on Linux from Dassault's installer, start to finish:
 #
 #   ./install.sh ~/Downloads/SolidWorksSetup2026.exe [--accept-eula] [--no-deps]
+#   ./install.sh --media "/path/to/SOLIDWORKS download" [--no-deps]
 #
 # 1. system packages (sudo)                     scripts/00-install-deps.sh   (skip: --no-deps)
 # 2. patched Wine, built from source            scripts/02-build-wine.sh     (~20 min)
@@ -19,17 +20,29 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 source "$REPO/lib/common.sh"
 
-SETUP="" EULA=() DEPS=1
-for a in "$@"; do
-    case "$a" in
+SETUP="" MEDIA="" EULA=() DEPS=1
+while (($#)); do
+    case "$1" in
         --accept-eula) EULA=(--accept-eula) ;;
         --no-deps) DEPS=0 ;;
-        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
-        *) SETUP="$a" ;;
+        --media)
+            [[ $# -ge 2 && -n "$2" ]] || swl_die "--media requires a directory"
+            MEDIA="$2"; shift ;;
+        -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+        -*) swl_die "unknown option: $1" ;;
+        *) [[ -z "$SETUP" ]] || swl_die "only one setup executable can be specified"; SETUP="$1" ;;
     esac
+    shift
 done
-[[ -n "$SETUP" && -f "$SETUP" ]] || swl_die "usage: $0 <SolidWorksSetupYYYY.exe> [--accept-eula] [--no-deps]  (the installer from solidworks.com / your reseller)"
-SETUP="$(readlink -f "$SETUP")"
+[[ -n "$SETUP" || -n "$MEDIA" ]] || swl_die "usage: $0 <SolidWorksSetupYYYY.exe> [--accept-eula] [--no-deps], or $0 --media DIR [--no-deps]"
+if [[ -n "$SETUP" ]]; then
+    [[ -f "$SETUP" ]] || swl_die "no such setup executable: $SETUP"
+    SETUP="$(readlink -f -- "$SETUP")"
+fi
+if [[ -n "$MEDIA" ]]; then
+    [[ -f "$MEDIA/swwi/data/solidworks.msi" ]] || swl_die "SOLIDWORKS MSI not found in media directory: $MEDIA"
+    MEDIA="$(readlink -f -- "$MEDIA")"
+fi
 [[ $EUID != 0 ]] || swl_die "run as your normal user, not root (sudo is used only for packages)"
 
 step() { printf '\n\033[1;32m==> %s\033[0m\n' "$*" >&2; }
@@ -59,13 +72,6 @@ tmp_serial=""
 cleanup() { if [[ -n "$tmp_serial" ]]; then rm -f "$tmp_serial"; fi; }
 trap cleanup EXIT
 SW_EXE="$WINEPREFIX/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe"
-find_media() {  # newest download folder that holds the SOLIDWORKS MSI
-    local d
-    while IFS= read -r d; do
-        [[ -f "$d/swwi/data/solidworks.msi" ]] && { echo "${d%/}"; return 0; }
-    done < <(ls -td "$WINEPREFIX/drive_c/users/$USER/Downloads/SOLIDWORKS Downloads/"*/ 2>/dev/null)
-    return 0
-}
 if [[ ! -f "$SW_EXE" ]]; then
     command -v msiinfo >/dev/null || swl_die "msitools (msiinfo) is required to check the SOLIDWORKS installation media"
     if [[ -z "${SW_SERIAL_FILE:-}" ]]; then
@@ -89,17 +95,72 @@ media_complete() {  # every external cabinet listed in the SOLIDWORKS MSI is pre
     return 0
 }
 
+# Bind selections to the setup, core MSI content, and metadata for the media tree.
+media_snapshot() {
+    local core_digest
+    core_digest=$(sha256sum < "$1/swwi/data/solidworks.msi") || return 1
+    {
+        printf '%s\n' "$core_digest"
+        find "$1" -printf '%P\t%s\t%T@\t%y\0' | LC_ALL=C sort -z
+    } | sha256sum | cut -d' ' -f1
+}
+media_cache="$SWL_DATA/media-selections-explicit"
+selection=""
+if [[ -n "$SETUP" ]]; then
+    selection="$media_cache/$(sha256sum < "$SETUP" | cut -d' ' -f1)"
+fi
+
 step "4/7 download with the SOLIDWORKS Installation Manager"
-MEDIA="$(find_media)"
 if [[ -f "$SW_EXE" ]]; then
     swl_log "SOLIDWORKS is already installed, no download needed"
-elif [[ -n "$MEDIA" ]] && media_complete "$MEDIA"; then
-    swl_log "already downloaded: $MEDIA"
 else
-    "$REPO/scripts/03a-download-media.sh" "$SETUP" "${EULA[@]}"
-    MEDIA="$(find_media)"
-    [[ -n "$MEDIA" ]] || swl_die "the download folder was not found under $WINEPREFIX/drive_c/users/$USER/Downloads/SOLIDWORKS Downloads"
-    media_complete "$MEDIA" || swl_die "downloaded SOLIDWORKS media is incomplete or unreadable: $MEDIA"
+    if [[ -z "$MEDIA" && -n "$selection" && -f "$selection" ]]; then
+        mapfile -d '' -t saved < "$selection"
+        if [[ ${#saved[@]} == 2 && -d "${saved[0]}" && -f "${saved[0]}/swwi/data/solidworks.msi" ]] &&
+           [[ "$(media_snapshot "${saved[0]}")" == "${saved[1]}" ]] && media_complete "${saved[0]}"; then
+            MEDIA="${saved[0]}"
+        fi
+    fi
+    if [[ -z "$MEDIA" ]]; then
+        if ! "$REPO/scripts/03a-download-media.sh" "$SETUP" "${EULA[@]}"; then
+            swl_die "Download did not finish. If complete media is already available, rerun with --media DIR."
+        fi
+        # The manager does not expose a verified destination; list possible folders but
+        # never infer which version it downloaded from timestamps or unrelated changes.
+        declare -A listed=()
+        wine_user="$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"
+        roots=("$wine_user/Downloads/SOLIDWORKS Downloads" "$wine_user/Documents/SOLIDWORKS Downloads")
+        if [[ -n "${HOME:-}" ]]; then
+            roots+=("$HOME/Downloads/SOLIDWORKS Downloads" "$HOME/Documents/SOLIDWORKS Downloads")
+        fi
+        for root in "${roots[@]}"; do
+            for d in "$root"/*/; do
+                [[ -f "$d/swwi/data/solidworks.msi" ]] || continue
+                d="$(readlink -f -- "$d")"
+                [[ -z "${listed[$d]:-}" ]] || continue
+                listed["$d"]=1
+                if media_complete "$d"; then
+                    swl_log "possible media directory (confirm version): $d"
+                fi
+            done
+        done
+        if [[ -t 0 ]]; then
+            read -r -p "Enter the downloaded SOLIDWORKS media directory: " MEDIA
+        else
+            swl_die "Choose the downloaded version and rerun with --media DIR (and the same setup executable to remember the selection)."
+        fi
+    fi
+    [[ -n "$MEDIA" && -f "$MEDIA/swwi/data/solidworks.msi" ]] || swl_die "SOLIDWORKS MSI not found. Rerun with --media DIR pointing to the downloaded media."
+    MEDIA="$(readlink -f -- "$MEDIA")"
+    media_complete "$MEDIA" || swl_die "SOLIDWORKS media is incomplete or unreadable: $MEDIA"
+    swl_log "using selected media: $MEDIA"
+    if [[ -n "$selection" ]]; then
+        fingerprint=$(media_snapshot "$MEDIA") || swl_die "Could not read the selected media: $MEDIA"
+        mkdir -p "$media_cache"
+        tmp_selection=$(mktemp "$selection.XXXXXXXX")
+        printf '%s\0%s\0' "$MEDIA" "$fingerprint" > "$tmp_selection"
+        mv -f -- "$tmp_selection" "$selection"
+    fi
 fi
 
 step "5/7 install"
@@ -112,8 +173,6 @@ fi
 step "6/7 finish the prefix"
 "$REPO/scripts/04-populate-prefix.sh" --no-copy
 
-if [[ -n "$MEDIA" ]]; then MEDIA="$(readlink -f "$MEDIA")"; fi
-
 step "7/7 menu entry"
 "$REPO/bin/solidworks" --install-desktop
 
@@ -124,7 +183,6 @@ SOLIDWORKS is installed. Start it from the application menu ("SOLIDWORKS") or wi
 On the first start SOLIDWORKS asks you to activate the licence (the Wine prefix counts as a new
 computer; deactivate it with Help > Licenses > Deactivate before deleting the prefix) and to
 choose the units and dimension standard for the default templates.
-The downloaded installation files (~10 GB) are in
-    ${MEDIA:-~/Downloads/SOLIDWORKS Downloads}
-and can be deleted once you no longer need to reinstall.
+The selected installation files can be deleted once you no longer need to reinstall.
+Media directory: ${MEDIA:-not selected in this run}
 EOF

@@ -109,6 +109,8 @@ def dismiss_reboot_warning(port):
 
 
 def do_download(a):
+    # Capture a baseline before connecting so earlier runs cannot prove this one finished.
+    a.log_baseline = log_baseline(a.im_log_dir)
     im = IM(a.port)
     im.connect()
     dismiss_reboot_warning(a.port)
@@ -153,7 +155,7 @@ def do_download(a):
             try:
                 if not im.heading().startswith("Summary"):
                     break
-            except Exception:
+            except (Exception, SystemExit):
                 if im_log_says_done(a):
                     return 0
                 log("Installation Manager closed before the download started")
@@ -167,19 +169,41 @@ def do_download(a):
     return watch(im, a)
 
 
+def log_baseline(directory):
+    """Record identities and lengths so prior runs' completion messages are ignored."""
+    result = {}
+    if not directory or not os.path.isdir(directory):
+        return result
+    for root, _, files in os.walk(directory):
+        for name in files:
+            if not name.startswith("sldIMLog_"):
+                continue
+            path = os.path.join(root, name)
+            try:
+                stat = os.stat(path)
+                result[path] = (stat.st_dev, stat.st_ino, stat.st_size)
+            except OSError:
+                pass
+    return result
+
+
 def im_log_says_done(a):
-    """sldIM's own log (UTF-16) records when every file is downloaded and verified."""
-    if not a.im_log_dir or not os.path.isdir(a.im_log_dir):
-        return False
-    logs = sorted((os.path.join(d, f) for d, _, fs in os.walk(a.im_log_dir) for f in fs if f.startswith("sldIMLog_")),
-                  key=os.path.getmtime)
-    if not logs:
-        return False
-    try:
-        t = open(logs[-1], "rb").read().decode("utf-16-le", "ignore")
-    except OSError:
-        return False
-    return "Successfully downloaded all files" in t[-200000:]
+    """Check only log bytes written after this driver started, bounded to a tail."""
+    current = log_baseline(a.im_log_dir)
+    for path, (dev, ino, size) in current.items():
+        old = a.log_baseline.get(path)
+        start = old[2] if old and old[:2] == (dev, ino) and size >= old[2] else 0
+        start = max(start, size - 200000)
+        start += start % 2  # UTF-16LE code-unit boundary; never include baseline bytes
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                text = f.read(200000).decode("utf-16-le", "ignore")
+        except OSError:
+            continue
+        if "Successfully downloaded all files" in text:
+            return True
+    return False
 
 
 def watch(im, a):
@@ -188,20 +212,20 @@ def watch(im, a):
         time.sleep(15)
         try:
             t = im.text()
-        except Exception:
+        except (Exception, SystemExit):
             if im_log_says_done(a):
                 log("Installation Manager closed after downloading all files")
                 return 0
             log("Installation Manager is gone (crashed?) before the download finished")
             return 3
-        h = im.heading()
+        h = next((line.strip() for line in t.splitlines() if line.strip()), "")
         pct = re.findall(r"(\d+)\s*%", t)
         line = f"{h} {pct[-1] + '%' if pct else ''}".strip()
         if line != last:
             log(line)
             last = line
         if re.search(r"internal error with the download", t):
-            # shown when a check runs while files are still arriving; the log is authoritative
+            # This page can be transient while the download is still finishing.
             if im_log_says_done(a):
                 log("all files downloaded (the 'internal error' page is stale)")
                 return 0
@@ -220,7 +244,7 @@ def main():
     ap.add_argument("--serial-file", required=True)
     ap.add_argument("--accept-eula", action="store_true")
     ap.add_argument("--port", type=int, default=9222)
-    ap.add_argument("--im-log-dir", help="folder searched for sldIMLog_*.txt (AppData/Roaming/SOLIDWORKS/Installation Logs)")
+    ap.add_argument("--im-log-dir", help="folder searched for current-run sldIMLog_*.txt completion messages")
     a = ap.parse_args()
     sys.exit(do_download(a) or 0)
 

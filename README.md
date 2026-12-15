@@ -70,12 +70,25 @@ What happens:
    its pages ("Download only", your serial). On the summary page, read the licence agreement in
    the Installation Manager window, tick "I accept" and press "Download Now". `--accept-eula`
    skips this stop if you accept the agreement. The download then runs by itself.
-5. SOLIDWORKS, eDrawings, VBA, Toolbox and the sign-in components are installed from the
-   downloaded files.
+5. Enter the folder for the downloaded SOLIDWORKS version. The installer lists complete media
+   folders it finds in the usual download locations. It installs SOLIDWORKS, eDrawings, VBA,
+   Toolbox and the sign-in components from the folder you select.
 6. A SOLIDWORKS entry is added to your application menu. It also opens `.sldprt`, `.sldasm` and
    `.slddrw` files.
 
 If a step fails, fix the cause and run the same command again. Finished steps are skipped.
+
+### Install from downloaded media
+
+If the Installation Manager has already downloaded the files, pass the folder that contains
+`swwi/data/solidworks.msi` directly. This also works when you run the installer without a terminal.
+Set `SW_SERIAL_FILE` to a private file containing your serial number for a noninteractive install.
+
+```bash
+./install.sh --media "$HOME/Downloads/SOLIDWORKS Downloads/SOLIDWORKS 2026 SP05.4"
+```
+
+Pass the setup executable as well to remember this media folder for retries with that executable.
 
 ### First start
 

@@ -87,27 +87,40 @@ fi
 WORK="$SWL_DATA/msiwork"
 mkdir -p "$WORK" "$SWL_LOGS"
 C="$WINEPREFIX/drive_c"
+# Keep each media set's staged MSI copies available for Windows Installer repair and later retries.
+# Include the core MSI content because a media directory may be replaced in place.
+core_key=$(sha256sum < "$MEDIA/$(find_msi core)" | cut -d' ' -f1)
+media_key=$(printf '%s\0%s' "$MEDIA" "$core_key" | sha256sum | cut -d' ' -f1)
+STAGED_MEDIA="$WORK/media/$media_key"
 
 # A media folder for msiexec: the product folder's files symlinked (read-only media is fine)
 # plus a writable copy of the MSI, so table changes never touch the media.
 stage() {  # stage <relative msi path> -> prints the staged MSI's Windows path
-    local rel="$1" src dst name f
+    local rel="$1" src dst name f target
     src="$MEDIA/$(dirname "$rel")"; name="$(basename "$rel")"
-    dst="$WORK/media/$(dirname "$rel")"
+    dst="$STAGED_MEDIA/$(dirname "$rel")"
     # a sibling symlink made while staging another product must not be written through (media is read-only input)
-    local top="$WORK/media/${rel%%/*}"
-    [[ -L "$top" ]] && rm -f "$top"
-    rm -rf "$dst"; mkdir -p "$dst"
+    local top="$STAGED_MEDIA/${rel%%/*}"
+    if [[ -L "$top" ]]; then rm -f "$top" || return 1; fi
+    mkdir -p "$dst" || return 1
     for f in "$src"/*; do
+        [[ -e "$f" || -L "$f" ]] || continue
         [[ "$(basename "$f")" == "$name" ]] && continue
-        ln -s "$f" "$dst/$(basename "$f")"
+        target="$dst/$(basename "$f")"
+        if [[ -L "$target" ]]; then ln -sfn "$f" "$target" || return 1
+        elif [[ ! -e "$target" ]]; then ln -s "$f" "$target" || return 1; fi
     done
-    cp "$src/$name" "$dst/$name"
-    chmod u+w "$dst/$name"
+    # Do not copy through a previous symlink, and keep other staged MSIs in this directory.
+    rm -f "$dst/$name" || return 1
+    cp "$src/$name" "$dst/$name" || return 1
+    chmod u+w "$dst/$name" || return 1
     # the rest of the media next to it (symlinks): custom actions look for sibling folders, e.g. the
     # Toolbox updater finds the standards' zips in Toolbox/ beside swwi/
     for f in "$MEDIA"/*; do
-        [[ -e "$WORK/media/$(basename "$f")" ]] || ln -s "$f" "$WORK/media/$(basename "$f")"
+        [[ -e "$f" || -L "$f" ]] || continue
+        target="$STAGED_MEDIA/$(basename "$f")"
+        if [[ -L "$target" ]]; then ln -sfn "$f" "$target" || return 1
+        elif [[ ! -e "$target" ]]; then ln -s "$f" "$target" || return 1; fi
     done
     winepath -w "$dst/$name"
 }
@@ -160,7 +173,7 @@ set_prop() {  # set_prop <msi> <property> <value>: insert or update a Property r
 install_addin() {  # install_addin <relative msi path> <name>
     local rel="$1" name="$2" m P parent dir
     [[ -f "$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe" ]] || swl_die "$name needs SOLIDWORKS installed first (product: core)"
-    m=$(stage "$rel"); P="$WORK/media/$rel"
+    m=$(stage "$rel"); P="$STAGED_MEDIA/$rel"
     set_prop "$P" SWFOUND 1
     # as for SOLIDWORKS itself: deferred actions from SOLIDWORKS' SwInst DLL and EXE registrations
     # (/RegServer) continue on error (+64), or one failing regsvr32/regasm under Wine rolls back all
@@ -182,7 +195,7 @@ install_core() {
     local rel m P a t
     rel=$(find_msi core)
     m=$(stage "$rel")
-    P="$WORK/media/$rel"
+    P="$STAGED_MEDIA/$rel"
     swl_log "patching $(basename "$rel")"
     msibuild "$P" -q "UPDATE InstallExecuteSequence SET Condition='0' WHERE Action='InstallSpatialIOP'"
     # the Toolbox updater never exits under Wine (its WPF progress window): run it ourselves below
@@ -229,13 +242,13 @@ toolbox_data() {
     local pid=$! last="" now i
     for ((i = 0; i < 360; i++)); do                   # at most 30 minutes
         sleep 5
-        kill -0 $pid 2>/dev/null || break
+        kill -0 "$pid" 2>/dev/null || break
         [[ -f "$tb/browser/ToolboxFiles.index" ]] || continue
         now=$(du -s "$tb" | cut -f1)
         [[ "$now" == "$last" ]] && break             # nothing written for 5 s after the index appeared
         last=$now; sleep 25                            # give it time to finish writing
     done
-    kill $pid 2>/dev/null; pkill -f 'sldtoolboxupdater[.]exe' 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
     [[ -f "$tb/browser/ToolboxFiles.index" ]] && swl_log "Toolbox standards: $(ls "$tb/browser" | grep -vc '\.index$') installed" \
         || swl_warn "Toolbox standards were not installed (rerun scripts/03b ... core to retry)"
 }
@@ -246,9 +259,13 @@ for p in "${PRODUCTS[@]}"; do
     case "$p" in
         core) install_core ;;
         vba)
-            run_msi "$(stage "$rel")" VBA
-            [[ -f "$MEDIA/PreReqs/VBA/vba71_1033.msi" ]] && run_msi "$(stage PreReqs/VBA/vba71_1033.msi)" VBA-1033 ;;
-        cef|loginmgr|edrawings) m=$(stage "$rel"); run_msi "$m" "$p" ADDLOCAL="$(all_features "$WORK/media/$rel")" ;;
+            m=$(stage "$rel")
+            run_msi "$m" VBA
+            if [[ -f "$MEDIA/PreReqs/VBA/vba71_1033.msi" ]]; then
+                m=$(stage PreReqs/VBA/vba71_1033.msi)
+                run_msi "$m" VBA-1033
+            fi ;;
+        cef|loginmgr|edrawings) m=$(stage "$rel"); run_msi "$m" "$p" ADDLOCAL="$(all_features "$STAGED_MEDIA/$rel")" ;;
         *) install_addin "$rel" "$p" ;;
     esac
 done
@@ -257,7 +274,9 @@ done
 # regsvr32/RegAsm list for every product installed from these media (registers the add-ins)
 msis=()
 for p in core flow plastics cam; do
-    rel=$(find_msi "$p"); [[ -n "$rel" && -f "$WORK/media/$rel" ]] && msis+=("$WORK/media/$rel")
+    rel=$(find_msi "$p")
+    [[ -n "$rel" && ! -L "$STAGED_MEDIA/${rel%%/*}" && -f "$STAGED_MEDIA/$rel" && ! -L "$STAGED_MEDIA/$rel" ]] || continue
+    msis+=("$STAGED_MEDIA/$rel")
 done
 if ((${#msis[@]})); then
     swl_log "registering components and add-ins (log: $SWL_LOGS/swregister.log)"
