@@ -126,22 +126,41 @@ stage() {  # stage <relative msi path> -> prints the staged MSI's Windows path
     winepath -w "$dst/$name"
 }
 
-run_msi() {  # run_msi <msi windows path> <name> [properties...]
+run_msi() (  # run_msi <msi windows path> <name> [properties...]
     local msi="$1" name="$2"; shift 2
-    local log="$SWL_LOGS/msi-$name.log"
+    local log="$SWL_LOGS/msi-$name.log" log_dir raw_log log_path
+    # Wine creates the log itself, so keep its parent private while it runs.
+    umask 077
+    log_dir=$(mktemp -d -- "$SWL_LOGS/.msi-$name.XXXXXXXX")
+    trap 'rm -rf -- "$log_dir"' EXIT
+    raw_log="$log_dir/$(basename "$log")"
+    log_path=$(winepath -w "$raw_log")
     swl_log "installing $name"
     local rc=0
-    wine msiexec /i "$msi" /qn /norestart /l*v "$(winepath -w "$log")" "$@" || rc=$?
+    wine msiexec /i "$msi" /qn /norestart /l*v "$log_path" "$@" || rc=$?
     # MSI logs record properties (including the serial number): keep only the outcome.
     # Wine writes ASCII logs, Windows' msiexec UTF-16 ones.
     local text=cat
-    [[ "$(head -c2 "$log" 2>/dev/null | od -An -tx1 | tr -d ' ')" == fffe ]] && text="iconv -f utf-16 -t utf-8"
-    $text "$log" 2>/dev/null | grep -aiE "Product: |Installation (success|failed)|return value 3|returned actual error|_FAILED" \
-        > "$log.summary" || true
-    if [[ "${SWL_KEEP_MSI_LOG:-0}" == 1 ]]; then chmod 600 "$log"; else rm -f "$log"; fi
+    [[ "$(head -c2 "$raw_log" 2>/dev/null | od -An -tx1 | tr -d ' ')" == fffe ]] && text="iconv -f utf-16 -t utf-8"
+    $text "$raw_log" 2>/dev/null | grep -aiE "Product: |Installation (success|failed)|return value 3|returned actual error|_FAILED|^Action ended .*: INSTALL\. Return value " \
+        > "$log_dir/summary" || true
+    mv -f -- "$log_dir/summary" "$log.summary"
+    if [[ "${SWL_KEEP_MSI_LOG:-0}" == 1 && -f "$raw_log" ]]; then
+        chmod 600 "$raw_log"
+        mv -f -- "$raw_log" "$log"
+    else
+        rm -f -- "$log"
+    fi
     swl_log "$name: msiexec exit $rc (summary: $log.summary)"
+    if [[ "$name" == SOLIDWORKS ]]; then
+        case $rc in
+            # POSIX exposes the low byte. Windows 1641 and 3010 also mean success.
+            0|105|194) ;;
+            *) swl_die "SOLIDWORKS MSI failed with exit $rc (see $log.summary)" ;;
+        esac
+    fi
     return 0
-}
+)
 
 # Runtimes the Installation Manager would install
 if [[ -f "$MEDIA/Microsoft_C++_2022_Redistributable_(x64)/vc_redist.x64.exe" ]]; then

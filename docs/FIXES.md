@@ -111,8 +111,11 @@ Changes applied to a copy of the SOLIDWORKS MSI with `msibuild`, and how it is r
   `C:\SOLIDWORKS Data`, the Installation Manager's defaults; the MSI's own are `C:\Program Files\SOLIDWORKS`
   and a relative `SOLIDWORKS Data`). On the command line they would fail: Wine passes an argument with
   spaces to msiexec quoted as a whole (`"INSTALLDIR=C:\…"`), which msiexec rejects (error 1639).
-- MSI logs contain the serial number (also a derived 16-digit form): only a summary is kept
-  (`SWL_KEEP_MSI_LOG=1` keeps the full log, mode 600, for debugging).
+- MSI logs can contain the serial number and a derived 16-digit form. Each run writes the full
+  log to a private directory and keeps the outcome summary. Set `SWL_KEEP_MSI_LOG=1` to also keep
+  the full log with mode `0600`.
+- A failed core MSI stops installation even when the prefix already has `SLDWORKS.exe`. MSI
+  outcomes that indicate a successful install with a pending restart still allow setup to continue.
 - Toolbox: `SldToolboxUpdater` is disabled in the MSI and `sldtoolboxupdater.exe` is run afterwards to
   unpack the Toolbox standards into `C:\SOLIDWORKS Data`. Under Wine it never exits (after unpacking it
   waits in a WPF window that is never shown), so the script stops it once its index file exists and

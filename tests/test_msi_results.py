@@ -1,0 +1,93 @@
+"""Exercise the media installer with a disposable prefix and mocked Wine."""
+
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+class MsiResultTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        prefix = root / "prefix"
+        (prefix / "drive_c/windows").mkdir(parents=True)
+        self.exe = prefix / "drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe"
+        self.exe.parent.mkdir(parents=True)
+        self.exe.write_text("existing executable")
+        self.media = root / "media"
+        msi = self.media / "SOLIDWORKS/SolidWorks.Msi"
+        msi.parent.mkdir(parents=True)
+        msi.touch()
+        self.logs = root / "logs"
+        wine = root / "wine"
+        tools = wine / "bin"
+        tools.mkdir(parents=True)
+        self.env = os.environ | {
+            "PATH": f"{tools}:/usr/bin:/bin",
+            "SWL_DATA": str(root / "data"),
+            "SWL_LOGS": str(self.logs),
+            "SWL_WINE_DIR": str(wine),
+            "SWL_GPU": "all",
+            "SWL_KEEP_MSI_LOG": "0",
+            "SW_SERIAL": "0" * 24,
+            "WINEPREFIX": str(prefix),
+        }
+        self.env.pop("SW_SERIAL_FILE", None)
+        scripts = {
+            "msiinfo": 'if [[ $3 == Feature ]]; then printf "\\n\\n\\nCore\\n"; fi',
+            "msibuild": ":",
+            "winepath": 'printf "%s\\n" "$2"',
+            "7z": "exit 1",
+            "wine": r'''
+[[ $1 == msiexec && $5 == /norestart && $6 == '/l*v' ]]
+[[ $(stat -c '%a' "$(dirname "$7")") == 700 ]]
+result=1
+if [[ ${MSI_EXIT:-0} == 67 ]]; then result=0; fi
+printf 'Action ended 01:02:03: INSTALL. Return value %s.\n' "$result" > "$7"
+printf 'SOLIDWORKSSERIALNUMBER=test-only\n' >> "$7"
+exit "${MSI_EXIT:-0}"
+''',
+        }
+        for name, body in scripts.items():
+            script = tools / name
+            script.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body + "\n")
+            script.chmod(0o755)
+
+    def run_installer(self, *products, msi_exit=0, status=0):
+        result = subprocess.run(
+            [REPO / "scripts/03b-install-from-media.sh", self.media, *products],
+            env=self.env | {"MSI_EXIT": str(msi_exit)}, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, status, result.stderr)
+        return result.stderr
+
+    def test_existing_executable_does_not_hide_core_msi_failure(self):
+        output = self.run_installer("core", msi_exit=67, status=1)
+        self.assertIn("SOLIDWORKS MSI failed with exit 67", output)
+        self.assertNotIn("installed. Next", output)
+        self.assertEqual(self.exe.read_text(), "existing executable")
+        summary = self.logs / "msi-SOLIDWORKS.log.summary"
+        self.assertEqual(list(self.logs.iterdir()), [summary])
+        self.assertEqual(summary.read_text(), "Action ended 01:02:03: INSTALL. Return value 0.\n")
+
+    def test_success_and_reboot_success_keep_private_logs_on_request(self):
+        self.env["SWL_KEEP_MSI_LOG"] = "1"
+        for code in (0, 105, 194):
+            with self.subTest(code=code):
+                self.assertIn("installed. Next", self.run_installer("core", msi_exit=code))
+                log = self.logs / "msi-SOLIDWORKS.log"
+                self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+                self.assertFalse(list(self.logs.glob(".msi-*")))
+
+    def test_missing_explicit_product_does_not_run_core(self):
+        output = self.run_installer("core", "flow", status=1)
+        self.assertIn("flow: MSI not found in media:", output)
+        self.assertFalse(self.logs.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
