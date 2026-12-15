@@ -30,14 +30,15 @@ command -v 7z >/dev/null || swl_die "7z (p7zip/7zip) is required"
 
 MEDIA="${1:?usage: $0 <media folder> [product...]}"
 shift
-[[ -d "$MEDIA/64bit" ]] && MEDIA="$MEDIA/64bit"
 [[ -d "$MEDIA" ]] || swl_die "media folder not found: $MEDIA"
-MEDIA="$(readlink -f -- "$MEDIA")"
+MEDIA="$(swl_media_root "$MEDIA")"
+CORE_MSI=$(swl_core_msi "$MEDIA") ||
+    swl_die "no SOLIDWORKS MSI under $MEDIA (swwi/data/solidworks.msi or SOLIDWORKS/SolidWorks.Msi)"
 [[ -d "$WINEPREFIX/drive_c/windows" ]] || swl_die "no prefix at $WINEPREFIX (run scripts/03-setup-prefix.sh)"
 
 # product -> candidate MSI paths relative to the media folder (first one found is used)
 declare -A MSIS=(
-    [core]="swwi/data/solidworks.msi SOLIDWORKS/SolidWorks.Msi"
+    [core]="$CORE_MSI"
     [cef]="swcef/CEF for SOLIDWORKS Applications.msi|SWCef/CEF for SOLIDWORKS Applications.msi"
     [loginmgr]="swloginmgr/SOLIDWORKS Login Manager.msi|SWLoginMgr/SOLIDWORKS Login Manager.msi"
     [vba]="PreReqs/VBA/vba71.msi"
@@ -56,9 +57,7 @@ DEFAULT_PRODUCTS=(cef loginmgr vba core edrawings)
 
 find_msi() {  # find_msi <product> -> relative path of its MSI, or nothing
     local c IFS='|'
-    local cands="${MSIS[$1]}"
-    [[ "$1" == core ]] && cands="${cands// /|}"
-    for c in $cands; do [[ -f "$MEDIA/$c" ]] && { echo "$c"; return; }; done
+    for c in ${MSIS[$1]}; do [[ -f "$MEDIA/$c" ]] && { echo "$c"; return; }; done
     return 0
 }
 
@@ -70,7 +69,6 @@ else
     PRODUCTS=()
     for p in "${DEFAULT_PRODUCTS[@]}"; do [[ -n "$(find_msi "$p")" ]] && PRODUCTS+=("$p"); done
 fi
-[[ -n "$(find_msi core)" ]] || swl_die "no SOLIDWORKS MSI under $MEDIA (swwi/data/solidworks.msi or SOLIDWORKS/SolidWorks.Msi)"
 swl_log "products: ${PRODUCTS[*]}"
 
 want_serial=0

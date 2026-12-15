@@ -1,0 +1,119 @@
+"""Exercise install.sh with disposable fixtures and no Wine or SOLIDWORKS."""
+
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+@unittest.skipIf(os.geteuid() == 0, "install.sh requires a non-root user")
+class InstallMediaTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        checkout = self.root / "repo"
+        self.install = checkout / "install.sh"
+        self.trace = self.root / "trace"
+        self.setup = self.root / "Setup fixture.exe"
+        self.setup.write_text("test installer")
+        for name in ("install.sh", "lib/common.sh"):
+            target = checkout / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / name, target)
+        patches = checkout / "wine/patches"
+        patches.mkdir(parents=True)
+        (patches / "fixture.patch").write_text("test patch")
+        patch_digest = hashlib.sha256(b"test patch").hexdigest()
+
+        prefix = self.root / "prefix"
+        clr = prefix / "drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll"
+        clr.parent.mkdir(parents=True)
+        clr.touch()
+        (prefix / ".swl-prefix-ready").touch()
+        wine = self.root / "wine"
+        self.script(wine / "bin/wine", "echo wine-fixture")
+        (wine / ".swl-build").write_text(f"wine-fixture\n{patch_digest}\n")
+        serial = self.root / "serial"
+        serial.write_text("0" * 24)
+        self.home = self.root / "home"
+        self.bin = self.root / "bin"
+        self.script(self.bin / "msiinfo", r"""
+cab=$(cat "$2")
+printf 'DiskId\tLastSequence\tDiskPrompt\tCabinet\n'
+printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
+""")
+        self.script(checkout / "scripts/03a-download-media.sh", 'echo download >> "$TRACE"')
+        self.script(checkout / "scripts/03b-install-from-media.sh", 'printf "%s\n" "$1" >> "$TRACE"')
+        for name in ("scripts/04-populate-prefix.sh", "bin/solidworks"):
+            self.script(checkout / name, "exit 0")
+        self.env = os.environ | {
+            "HOME": str(self.home),
+            "PATH": f"{self.bin}:/usr/bin:/bin",
+            "SWL_DATA": str(self.root / "data"),
+            "SWL_GPU": "all",
+            "SWL_WINE_DIR": str(wine),
+            "SWL_WINE_TAG": "wine-fixture",
+            "SW_SERIAL_FILE": str(serial),
+            "TRACE": str(self.trace),
+            "USER": "swl-test",
+            "WINEPREFIX": str(prefix),
+        }
+
+    def script(self, path, body):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body + "\n")
+        path.chmod(0o755)
+
+    def media(self, folder, msi_path, cabinet=True):
+        msi = folder / msi_path
+        msi.parent.mkdir(parents=True)
+        msi.write_text("core.cab")
+        if cabinet:
+            msi.with_name("CORE.CAB").touch()
+        return msi
+
+    def run_install(self, *args, status=0):
+        self.trace.write_text("")
+        result = subprocess.run(
+            [self.install, "--no-deps", *args], cwd=self.root, env=self.env,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, status, result.stderr)
+        return self.trace.read_text().splitlines(), result.stderr
+
+    def test_unconfirmed_media_does_not_install_without_a_terminal(self):
+        old = self.home / "Downloads/SOLIDWORKS Downloads/Older Version"
+        self.media(old, "swwi/data/solidworks.msi")
+        steps, error = self.run_install(self.setup, status=1)
+        self.assertEqual(steps, ["download"])
+        self.assertIn("rerun with --media DIR", error)
+
+    def test_dvd_root_with_spaces_can_be_selected_and_reused_on_retry(self):
+        dvd = self.root / "DVD image"
+        self.media(dvd, "64bit/SOLIDWORKS/SolidWorks.Msi")
+        steps, _ = self.run_install(self.setup, "--media", dvd.relative_to(self.root))
+        self.assertEqual(steps, [str(dvd)])
+        self.assertEqual(self.run_install(self.setup)[0], [str(dvd)])
+
+    def test_missing_dvd_cabinet_blocks_msi_installation(self):
+        dvd = self.root / "DVD image"
+        self.media(dvd, "64bit/SOLIDWORKS/SolidWorks.Msi", cabinet=False)
+        steps, error = self.run_install("--media", dvd, status=1)
+        self.assertEqual(steps, [])
+        self.assertIn("media is incomplete or unreadable", error)
+
+    def test_replaced_core_msi_invalidates_cached_selection(self):
+        folder = self.root / "Downloaded media"
+        msi = self.media(folder, "swwi/data/solidworks.msi")
+        self.assertEqual(self.run_install(self.setup, "--media", folder)[0], [str(folder)])
+        msi.write_text("CORE.CAB")
+        self.assertEqual(self.run_install(self.setup, status=1)[0], ["download"])
+
+
+if __name__ == "__main__":
+    unittest.main()

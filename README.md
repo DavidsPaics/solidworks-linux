@@ -80,8 +80,9 @@ If a step fails, fix the cause and run the same command again. Finished steps ar
 
 ### Install from downloaded media
 
-If the Installation Manager has already downloaded the files, pass the folder that contains
-`swwi/data/solidworks.msi` directly. This also works when you run the installer without a terminal.
+If you already have the installation files, pass the media folder directly. This works with
+Installation Manager downloads (`swwi/data/solidworks.msi`) and offline media
+(`SOLIDWORKS/SolidWorks.Msi`, including under `64bit/`). You can also run this without a terminal.
 Set `SW_SERIAL_FILE` to a private file containing your serial number for a noninteractive install.
 
 ```bash

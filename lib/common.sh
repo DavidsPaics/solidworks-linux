@@ -77,6 +77,25 @@ swl_log()  { printf '\033[1;34m[swl]\033[0m %s\n' "$*" >&2; }
 swl_warn() { printf '\033[1;33m[swl] warning:\033[0m %s\n' "$*" >&2; }
 swl_die()  { printf '\033[1;31m[swl] error:\033[0m %s\n' "$*" >&2; exit 1; }
 
+# An offline/DVD image can put the installation media in a 64bit subfolder.
+swl_media_root() {
+    local dir="$1"
+    [[ -d "$dir/64bit" ]] && dir="$dir/64bit"
+    readlink -f -- "$dir"
+}
+
+# The downloaded and offline layouts use different paths for the core MSI.
+swl_core_msi() {
+    local dir="$1" rel
+    for rel in swwi/data/solidworks.msi SOLIDWORKS/SolidWorks.Msi; do
+        if [[ -f "$dir/$rel" ]]; then
+            printf '%s\n' "$rel"
+            return 0
+        fi
+    done
+    return 1
+}
+
 # Use the patched Wine if it has been built, else fail loudly (system Wine lacks the fixes).
 swl_use_wine() {
     if [[ -x "$SWL_WINE_DIR/bin/wine" ]]; then

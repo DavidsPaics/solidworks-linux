@@ -40,8 +40,9 @@ if [[ -n "$SETUP" ]]; then
     SETUP="$(readlink -f -- "$SETUP")"
 fi
 if [[ -n "$MEDIA" ]]; then
-    [[ -f "$MEDIA/swwi/data/solidworks.msi" ]] || swl_die "SOLIDWORKS MSI not found in media directory: $MEDIA"
-    MEDIA="$(readlink -f -- "$MEDIA")"
+    dir=$(swl_media_root "$MEDIA") && swl_core_msi "$dir" >/dev/null ||
+        swl_die "SOLIDWORKS MSI not found in media directory: $MEDIA"
+    MEDIA=$(readlink -f -- "$MEDIA")
 fi
 [[ $EUID != 0 ]] || swl_die "run as your normal user, not root (sudo is used only for packages)"
 
@@ -83,9 +84,12 @@ if [[ ! -f "$SW_EXE" ]]; then
 fi
 
 media_complete() {  # every external cabinet listed in the SOLIDWORKS MSI is present
-    local d="$1/swwi/data" cabinets cab
+    local dir msi d cabinets cab
+    dir=$(swl_media_root "$1") || return 1
+    msi=$(swl_core_msi "$dir") || return 1
+    d="$dir/${msi%/*}"
     cabinets=$(
-        msiinfo export "$d/solidworks.msi" Media 2>/dev/null |
+        msiinfo export "$dir/$msi" Media 2>/dev/null |
             awk -F'\t' 'NR > 3 { print $4 } END { if (NR <= 3) exit 1 }'
     ) || return 1
     while IFS= read -r cab; do
@@ -97,11 +101,13 @@ media_complete() {  # every external cabinet listed in the SOLIDWORKS MSI is pre
 
 # Bind selections to the setup, core MSI content, and metadata for the media tree.
 media_snapshot() {
-    local core_digest
-    core_digest=$(sha256sum < "$1/swwi/data/solidworks.msi") || return 1
+    local dir msi core_digest
+    dir=$(swl_media_root "$1") || return 1
+    msi=$(swl_core_msi "$dir") || return 1
+    core_digest=$(sha256sum < "$dir/$msi") || return 1
     {
-        printf '%s\n' "$core_digest"
-        find "$1" -printf '%P\t%s\t%T@\t%y\0' | LC_ALL=C sort -z
+        printf '%s\0%s\0' "$dir" "$core_digest"
+        find "$dir" -printf '%P\t%s\t%T@\t%y\0' | LC_ALL=C sort -z
     } | sha256sum | cut -d' ' -f1
 }
 media_cache="$SWL_DATA/media-selections-explicit"
@@ -116,7 +122,7 @@ if [[ -f "$SW_EXE" ]]; then
 else
     if [[ -z "$MEDIA" && -n "$selection" && -f "$selection" ]]; then
         mapfile -d '' -t saved < "$selection"
-        if [[ ${#saved[@]} == 2 && -d "${saved[0]}" && -f "${saved[0]}/swwi/data/solidworks.msi" ]] &&
+        if [[ ${#saved[@]} == 2 && -d "${saved[0]}" ]] &&
            [[ "$(media_snapshot "${saved[0]}")" == "${saved[1]}" ]] && media_complete "${saved[0]}"; then
             MEDIA="${saved[0]}"
         fi
@@ -135,8 +141,8 @@ else
         fi
         for root in "${roots[@]}"; do
             for d in "$root"/*/; do
-                [[ -f "$d/swwi/data/solidworks.msi" ]] || continue
-                d="$(readlink -f -- "$d")"
+                [[ -d "$d" ]] || continue
+                d="$(readlink -f -- "$d")" || continue
                 [[ -z "${listed[$d]:-}" ]] || continue
                 listed["$d"]=1
                 if media_complete "$d"; then
@@ -150,8 +156,9 @@ else
             swl_die "Choose the downloaded version and rerun with --media DIR (and the same setup executable to remember the selection)."
         fi
     fi
-    [[ -n "$MEDIA" && -f "$MEDIA/swwi/data/solidworks.msi" ]] || swl_die "SOLIDWORKS MSI not found. Rerun with --media DIR pointing to the downloaded media."
-    MEDIA="$(readlink -f -- "$MEDIA")"
+    [[ -n "$MEDIA" ]] && dir=$(swl_media_root "$MEDIA") && swl_core_msi "$dir" >/dev/null ||
+        swl_die "SOLIDWORKS MSI not found. Rerun with --media DIR pointing to the downloaded media."
+    MEDIA=$(readlink -f -- "$MEDIA")
     media_complete "$MEDIA" || swl_die "SOLIDWORKS media is incomplete or unreadable: $MEDIA"
     swl_log "using selected media: $MEDIA"
     if [[ -n "$selection" ]]; then
