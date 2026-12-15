@@ -130,6 +130,24 @@ printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
         msi.write_text("CORE.CAB")
         self.assertEqual(self.run_install(self.setup, status=1)[0], ["download"])
 
+    def test_interrupted_install_retries_even_after_exe_is_written(self):
+        folder = self.root / "Downloaded media"
+        self.media(folder, "swwi/data/solidworks.msi")
+        self.script(self.install.parent / "scripts/03b-install-from-media.sh", r'''
+printf '%s\n' "$1" >> "$TRACE"
+app="$WINEPREFIX/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe"
+if [[ ! -f "$app" ]]; then
+    mkdir -p "$(dirname "$app")"
+    touch "$app"
+    exit 1
+fi
+''')
+        self.assertEqual(self.run_install(self.setup, "--media", folder, status=1)[0], [str(folder)])
+        steps, output = self.run_install(self.setup)
+        self.assertEqual(steps, [str(folder)])
+        self.assertIn("retrying unfinished installation", output)
+        self.assertEqual(self.run_install(self.setup)[0], [])
+
 
 if __name__ == "__main__":
     unittest.main()

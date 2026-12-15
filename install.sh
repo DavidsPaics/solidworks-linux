@@ -80,7 +80,10 @@ if [[ $DEPS == 1 ]]; then
 fi
 
 SW_EXE="$WINEPREFIX/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe"
-if [[ ! -f "$SW_EXE" ]]; then
+install_pending="$WINEPREFIX/.swl-media-install-pending"
+needs_install=0
+if [[ ! -f "$SW_EXE" || -f "$install_pending" ]]; then
+    needs_install=1
     command -v msiinfo >/dev/null || swl_die "msitools (msiinfo) is required to check the SOLIDWORKS installation media"
     if [[ -n "$MEDIA" ]]; then
         media_complete "$MEDIA" || swl_die "SOLIDWORKS media is incomplete or unreadable: $MEDIA"
@@ -106,7 +109,7 @@ fi
 tmp_serial=""
 cleanup() { if [[ -n "$tmp_serial" ]]; then rm -f "$tmp_serial"; fi; }
 trap cleanup EXIT
-if [[ ! -f "$SW_EXE" && -z "${SW_SERIAL_FILE:-}" ]]; then
+if [[ $needs_install == 1 && -z "${SW_SERIAL_FILE:-}" ]]; then
     tmp_serial=$(mktemp); chmod 600 "$tmp_serial"
     read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " s; echo
     printf '%s\n' "$s" > "$tmp_serial"; unset s
@@ -131,7 +134,7 @@ if [[ -n "$SETUP" ]]; then
 fi
 
 step "4/7 download with the SOLIDWORKS Installation Manager"
-if [[ -f "$SW_EXE" ]]; then
+if [[ $needs_install == 0 ]]; then
     swl_log "SOLIDWORKS is already installed, no download needed"
 else
     if [[ -z "$MEDIA" && -n "$selection" && -f "$selection" ]]; then
@@ -185,10 +188,13 @@ else
 fi
 
 step "5/7 install"
-if [[ -f "$SW_EXE" ]]; then
+if [[ $needs_install == 0 ]]; then
     swl_log "already installed"
 else
+    [[ ! -f "$install_pending" ]] || swl_log "retrying unfinished installation"
+    touch -- "$install_pending"
     "$REPO/scripts/03b-install-from-media.sh" "$MEDIA"
+    rm -f -- "$install_pending"
 fi
 
 step "6/7 finish the prefix"

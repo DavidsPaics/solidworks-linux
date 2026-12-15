@@ -219,10 +219,13 @@ install_core() {
     local swdir="$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS" zip
     [[ -f "$swdir/SLDWORKS.exe" ]] || swl_die "SOLIDWORKS was not installed (see $SWL_LOGS/msi-SOLIDWORKS.log.summary)"
     zip="$MEDIA/$(dirname "$rel")/spatialiop.zip"
-    if [[ -f "$zip" && ! -d "$swdir/spiop/files/code" ]]; then
+    local spatial_dir="$swdir/spiop/files" spatial_pending="$swdir/spiop/files/.swl-extract-incomplete"
+    if [[ -f "$zip" && ( ! -d "$spatial_dir/code" || -e "$spatial_pending" ) ]]; then
         swl_log "unpacking Spatial interoperability libraries"
-        mkdir -p "$swdir/spiop/files"
-        7z x -y -o"$swdir/spiop/files" "$zip" >/dev/null
+        mkdir -p "$spatial_dir"
+        touch "$spatial_pending"
+        7z x -y -o"$spatial_dir" "$zip" >/dev/null
+        rm -f "$spatial_pending"
     fi
     toolbox_data
 }
