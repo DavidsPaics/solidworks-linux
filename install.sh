@@ -48,9 +48,43 @@ fi
 
 step() { printf '\n\033[1;32m==> %s\033[0m\n' "$*" >&2; }
 
+media_complete() {  # every external cabinet listed in the SOLIDWORKS MSI is readable
+    local dir msi d cabinets cab file
+    local -A available=()
+    dir=$(swl_media_root "$1") || return 1
+    msi=$(swl_core_msi "$dir") || return 1
+    d="$dir/${msi%/*}"
+    if ! cabinets=$(
+        msiinfo export "$dir/$msi" Media |
+            awk -F'\t' 'NR > 3 { print $4 } END { if (NR <= 3) exit 1 }'
+    ); then
+        swl_warn "Could not read the MSI Media table: $dir/$msi"
+        return 1
+    fi
+    while IFS= read -r -d '' file; do
+        available["${file,,}"]=1
+    done < <(find "$d" -maxdepth 1 -xtype f -readable -printf '%f\0')
+    while IFS= read -r cab; do
+        [[ -n "$cab" && "$cab" != \#* ]] || continue
+        if [[ -z "${available[${cab,,}]:-}" ]]; then
+            swl_warn "Missing or unreadable cabinet: $d/$cab"
+            return 1
+        fi
+    done <<< "$cabinets"
+    return 0
+}
+
 if [[ $DEPS == 1 ]]; then
     step "1/7 system packages"
     "$REPO/scripts/00-install-deps.sh"
+fi
+
+SW_EXE="$WINEPREFIX/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe"
+if [[ ! -f "$SW_EXE" ]]; then
+    command -v msiinfo >/dev/null || swl_die "msitools (msiinfo) is required to check the SOLIDWORKS installation media"
+    if [[ -n "$MEDIA" ]]; then
+        media_complete "$MEDIA" || swl_die "SOLIDWORKS media is incomplete or unreadable: $MEDIA"
+    fi
 fi
 
 step "2/7 patched Wine"
@@ -72,32 +106,12 @@ fi
 tmp_serial=""
 cleanup() { if [[ -n "$tmp_serial" ]]; then rm -f "$tmp_serial"; fi; }
 trap cleanup EXIT
-SW_EXE="$WINEPREFIX/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe"
-if [[ ! -f "$SW_EXE" ]]; then
-    command -v msiinfo >/dev/null || swl_die "msitools (msiinfo) is required to check the SOLIDWORKS installation media"
-    if [[ -z "${SW_SERIAL_FILE:-}" ]]; then
-        tmp_serial=$(mktemp); chmod 600 "$tmp_serial"
-        read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " s; echo
-        printf '%s\n' "$s" > "$tmp_serial"; unset s
-        export SW_SERIAL_FILE="$tmp_serial"
-    fi
+if [[ ! -f "$SW_EXE" && -z "${SW_SERIAL_FILE:-}" ]]; then
+    tmp_serial=$(mktemp); chmod 600 "$tmp_serial"
+    read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " s; echo
+    printf '%s\n' "$s" > "$tmp_serial"; unset s
+    export SW_SERIAL_FILE="$tmp_serial"
 fi
-
-media_complete() {  # every external cabinet listed in the SOLIDWORKS MSI is present
-    local dir msi d cabinets cab
-    dir=$(swl_media_root "$1") || return 1
-    msi=$(swl_core_msi "$dir") || return 1
-    d="$dir/${msi%/*}"
-    cabinets=$(
-        msiinfo export "$dir/$msi" Media 2>/dev/null |
-            awk -F'\t' 'NR > 3 { print $4 } END { if (NR <= 3) exit 1 }'
-    ) || return 1
-    while IFS= read -r cab; do
-        [[ -n "$cab" && "$cab" != \#* ]] || continue
-        [[ -n "$(find "$d" -maxdepth 1 -xtype f -iname "$cab" -print -quit)" ]] || return 1
-    done <<< "$cabinets"
-    return 0
-}
 
 # Bind selections to the setup, core MSI content, and metadata for the media tree.
 media_snapshot() {
@@ -123,7 +137,7 @@ else
     if [[ -z "$MEDIA" && -n "$selection" && -f "$selection" ]]; then
         mapfile -d '' -t saved < "$selection"
         if [[ ${#saved[@]} == 2 && -d "${saved[0]}" ]] &&
-           [[ "$(media_snapshot "${saved[0]}")" == "${saved[1]}" ]] && media_complete "${saved[0]}"; then
+           [[ "$(media_snapshot "${saved[0]}")" == "${saved[1]}" ]] && media_complete "${saved[0]}" 2>/dev/null; then
             MEDIA="${saved[0]}"
         fi
     fi
@@ -145,7 +159,7 @@ else
                 d="$(readlink -f -- "$d")" || continue
                 [[ -z "${listed[$d]:-}" ]] || continue
                 listed["$d"]=1
-                if media_complete "$d"; then
+                if media_complete "$d" 2>/dev/null; then
                     swl_log "possible media directory (confirm version): $d"
                 fi
             done

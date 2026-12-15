@@ -100,12 +100,28 @@ printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
         self.assertEqual(steps, [str(dvd)])
         self.assertEqual(self.run_install(self.setup)[0], [str(dvd)])
 
-    def test_missing_dvd_cabinet_blocks_msi_installation(self):
+    def test_missing_dvd_cabinet_blocks_wine_build_and_installation(self):
         dvd = self.root / "DVD image"
         self.media(dvd, "64bit/SOLIDWORKS/SolidWorks.Msi", cabinet=False)
+        (Path(self.env["SWL_WINE_DIR"]) / ".swl-build").unlink()
+        self.script(self.install.parent / "scripts/02-build-wine.sh", 'echo build >> "$TRACE"')
+        self.env.pop("SW_SERIAL_FILE")
         steps, error = self.run_install("--media", dvd, status=1)
         self.assertEqual(steps, [])
+        self.assertIn("Missing or unreadable cabinet", error)
+        self.assertIn("core.cab", error)
         self.assertIn("media is incomplete or unreadable", error)
+
+    def test_cabinet_matching_ignores_case_and_treats_brackets_literally(self):
+        folder = self.root / "Downloaded media"
+        msi = self.media(folder, "swwi/data/solidworks.msi", cabinet=False)
+        msi.write_text("core[1].cab")
+        msi.with_name("CORE1.CAB").touch()
+        steps, error = self.run_install("--media", folder, status=1)
+        self.assertEqual(steps, [])
+        self.assertIn("core[1].cab", error)
+        msi.with_name("CORE[1].CAB").touch()
+        self.assertEqual(self.run_install("--media", folder)[0], [str(folder)])
 
     def test_replaced_core_msi_invalidates_cached_selection(self):
         folder = self.root / "Downloaded media"
