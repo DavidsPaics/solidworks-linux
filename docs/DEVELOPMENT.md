@@ -47,6 +47,12 @@ appear when the pointer moves onto a button in small steps, as a hand does; a si
 the real cursor, so nobody may use the mouse while a test runs. Helpers: `tests/xwin.sh` (list,
 screenshot, click windows) and `tests/swui.sh` (SOLIDWORKS-specific waits and clicks).
 
+Run `tests/xwin.sh list` to see the X11 window IDs, dimensions, and origins. `source tests/swui.sh`
+selects the largest window titled `SOLIDWORKS Design` by default. Set `SWUI_WINDOW` to an ID from
+the list when testing one of several instances. Click coordinates are in X11 pixels relative to the
+window. Existing scripts with fixed ribbon coordinates still need the display and DPI settings used
+to record those coordinates. A pointer command fails after three seconds if the FIFO has no reader.
+
 ## Roadmap
 
 1. Installer route: done on Fedora. Still to do: a full run on a real Arch machine (only the packages

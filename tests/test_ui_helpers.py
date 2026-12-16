@@ -1,0 +1,92 @@
+"""Exercise the GUI helpers without moving the real pointer."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+class UIHelpersTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        directory = Path(tmp.name)
+        fixture = subprocess.Popen(["ui-probe.exe", "30"], executable=shutil.which("sleep"))
+        self.addCleanup(fixture.wait)
+        self.addCleanup(fixture.terminate)
+        xdotool = directory / "xdotool"
+        xdotool.write_text(
+            """#!/bin/bash
+case "$1" in
+    search) printf '%s\\n' 10 20 30 40 45 50 ;;
+    getwindowpid) printf '%s\\n' "$FIXTURE_PID" ;;
+    getwindowgeometry)
+        case "${@: -1}" in
+            10|20) printf 'X=-10\\nY=20\\nWIDTH=640\\nHEIGHT=480\\n' ;;
+            30) exit 1 ;; # The window closed after search.
+            40) printf 'X=5\\nY=12\\nWIDTH=1280\\nHEIGHT=800\\n' ;;
+            45|50) printf 'X=100\\nY=200\\nWIDTH=320\\nHEIGHT=220\\n' ;;
+            *) exit 1 ;;
+        esac ;;
+    getwindowname)
+        case "$2" in
+            10) exit 1 ;; # The title disappeared after geometry was read.
+            20) echo 'SOLIDWORKS Design secondary window' ;;
+            30) echo 'SOLIDWORKS Design stale window' ;;
+            40) echo 'SOLIDWORKS Design' ;;
+            45) echo 'SOLIDWORKS Open partxsldprt' ;;
+            50) echo 'SOLIDWORKS Open part.sldprt' ;;
+            *) exit 1 ;;
+        esac ;;
+esac
+"""
+        )
+        xdotool.chmod(0o755)
+        self.fifo = directory / "pointer"
+        os.mkfifo(self.fifo)
+        self.env = os.environ | {
+            "FIXTURE_PID": str(fixture.pid),
+            "PATH": f"{directory}:{os.environ['PATH']}",
+            "SWL_VP_FIFO": str(self.fifo),
+            "SWUI_SHOTS": str(directory / "shots"),
+            "SWUI_WINDOW": "",
+        }
+
+    def run_helper(self, command, *args, **env):
+        return subprocess.run(
+            ["bash", "-c", "source tests/swui.sh; " + command, "bash", *args],
+            cwd=REPO, env=self.env | env, text=True, capture_output=True, timeout=6,
+        )
+
+    def test_selects_largest_live_window_at_normal_resolution(self):
+        result = self.run_helper("tests/xwin.sh list; sw_main; sw_title; wait_win '^SOLIDWORKS Open part\\.sldprt$' 1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        *listing, main, title, dialog = result.stdout.splitlines()
+        self.assertEqual([line.split()[0] for line in listing], ["20", "40", "45", "50"])
+        self.assertEqual((main, title, dialog), ("40", "SOLIDWORKS Design", "50"))
+
+    def test_wait_win_excludes_selected_window(self):
+        result = self.run_helper("wait_win '^SOLIDWORKS' 1", SWUI_WINDOW="20")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "40")
+
+    def test_double_click_uses_the_selected_window_origin(self):
+        reader = os.open(self.fifo, os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, reader)
+        result = self.run_helper("sw_dclick 5 15", SWUI_WINDOW="20")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.read(reader, 100), b"dclick -5 35\n")
+
+    def test_pointer_without_a_reader_fails_within_timeout(self):
+        result = self.run_helper("sw_move 5 15")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("check that vpointer is running", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
