@@ -108,6 +108,18 @@ swl_ignore_root_drive_for_rg() {
     printf '\n/z:\n' >> "$ignore" || swl_warn "could not add ripgrep protection to $ignore"
 }
 
+# .NET 4.0 through 4.8 share the same CLR path. Check Microsoft's minimum
+# Release DWORD for 4.8 without starting Wine just to read the registry.
+swl_has_dotnet48() {
+    local release
+    [[ -f "$WINEPREFIX/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll" ]] || return 1
+    release=$(awk '
+        /^\[/ { full = index(tolower($0), "[software\\\\microsoft\\\\net framework setup\\\\ndp\\\\v4\\\\full]") == 1 }
+        full && /^"Release"=dword:/ { sub(/^"Release"=dword:/, ""); print; exit }
+    ' "$WINEPREFIX/system.reg" 2>/dev/null) || return 1
+    [[ "$release" =~ ^[0-9a-fA-F]{1,8}$ ]] && (( 16#$release >= 528040 ))
+}
+
 # Use the patched Wine if it has been built, else fail loudly (system Wine lacks the fixes).
 swl_use_wine() {
     if [[ -x "$SWL_WINE_DIR/bin/wine" ]]; then

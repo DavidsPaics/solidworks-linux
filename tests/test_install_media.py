@@ -35,6 +35,11 @@ class InstallMediaTests(unittest.TestCase):
         clr.parent.mkdir(parents=True)
         clr.touch()
         (prefix / ".swl-prefix-ready").touch()
+        self.registry = prefix / "system.reg"
+        self.registry.write_text(
+            r"[Software\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full]"
+            '\n"Release"=dword:00080ea8\n'
+        )
         wine = self.root / "wine"
         self.script(wine / "bin/wine", "echo wine-fixture")
         (wine / ".swl-build").write_text(f"wine-fixture\n{patch_digest}\n")
@@ -92,6 +97,16 @@ printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
         steps, error = self.run_install(self.setup, status=1)
         self.assertEqual(steps, ["download"])
         self.assertIn("rerun with --media DIR", error)
+
+    def test_setup_retries_when_only_dotnet40_is_installed(self):
+        self.registry.write_text(
+            r"[Software\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full]"
+            '\n"Version"="4.0.30319"\n'
+        )
+        self.script(self.install.parent / "scripts/03-setup-prefix.sh", 'echo prefix-setup >> "$TRACE"')
+        media = self.root / "DVD image"
+        self.media(media, "64bit/SOLIDWORKS/SolidWorks.Msi")
+        self.assertEqual(self.run_install("--media", media)[0], ["prefix-setup", str(media)])
 
     def test_help_shows_combined_media_and_setup_usage(self):
         result = subprocess.run(

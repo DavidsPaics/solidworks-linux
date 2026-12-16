@@ -10,13 +10,19 @@ command -v winetricks >/dev/null || swl_die "winetricks is required"
 # A forced rerun must not leave a success marker if setup stops midway.
 rm -f "$WINEPREFIX/.swl-prefix-ready"
 swl_log "prefix: $WINEPREFIX"
-wine wineboot -i
+# Bootstrap must not wait on Wine's optional Mono or Gecko dialogs.
+# Winetricks installs the native .NET runtime after wineboot finishes.
+WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}mscoree,mshtml=d" wine wineboot -i
 swl_ignore_root_drive_for_rg
 wineserver -w || true
 
-if [[ ! -f "$WINEPREFIX/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll" ]]; then
+if ! swl_has_dotnet48; then
     swl_log ".NET Framework 4.8"
+    # Winetricks uses this marker to skip a previous installation.
+    rm -f -- "$WINEPREFIX/drive_c/windows/dotnet48.installed.workaround"
     winetricks -q dotnet48
+    wineserver -w
+    swl_has_dotnet48 || swl_die ".NET Framework 4.8 was not detected after installation"
 fi
 # PresentationFramework.Aero2, the Windows 8+ WPF theme assembly, is not part of the .NET 4.8 that
 # winetricks installs (it comes with Windows), and eDrawings needs it ("Could not load file or

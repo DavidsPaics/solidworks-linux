@@ -122,7 +122,7 @@ else
 fi
 
 step "3/7 Wine prefix"
-if [[ -f "$WINEPREFIX/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll" && -f "$WINEPREFIX/.swl-prefix-ready" ]]; then
+if [[ -f "$WINEPREFIX/.swl-prefix-ready" ]] && swl_has_dotnet48; then
     swl_log "already set up: $WINEPREFIX"
 else
     "$REPO/scripts/03-setup-prefix.sh"
