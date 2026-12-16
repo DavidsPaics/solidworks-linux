@@ -90,6 +90,25 @@ if [[ ! -f "$SW_EXE" || -f "$install_pending" ]]; then
     fi
 fi
 
+# Collect the serial before the Wine build, and share it with steps 4 and 5.
+tmp_serial=""
+cleanup() { if [[ -n "$tmp_serial" ]]; then rm -f "$tmp_serial"; fi; }
+trap cleanup EXIT
+if [[ $needs_install == 1 ]]; then
+    if [[ -n "${SW_SERIAL_FILE:-}" ]]; then
+        [[ -f "$SW_SERIAL_FILE" && -r "$SW_SERIAL_FILE" ]] || swl_die "SW_SERIAL_FILE must point to a readable file"
+    else
+        read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " serial ||
+            swl_die "Could not read the serial number. Set SW_SERIAL_FILE for a noninteractive install."
+        echo
+        tmp_serial=$(mktemp)
+        chmod 600 "$tmp_serial"
+        printf '%s\n' "$serial" > "$tmp_serial"
+        unset serial
+        export SW_SERIAL_FILE="$tmp_serial"
+    fi
+fi
+
 step "2/7 patched Wine"
 if [[ -x "$SWL_WINE_DIR/bin/wine" && "$(cat "$SWL_WINE_DIR/.swl-build" 2>/dev/null)" == "$(swl_wine_build_id)" ]]; then
     swl_log "already built: $("$SWL_WINE_DIR/bin/wine" --version)"
@@ -103,17 +122,6 @@ if [[ -f "$WINEPREFIX/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.d
 else
     "$REPO/scripts/03-setup-prefix.sh"
     touch "$WINEPREFIX/.swl-prefix-ready"
-fi
-
-# serial number: once, into a private temporary file shared by steps 4 and 5
-tmp_serial=""
-cleanup() { if [[ -n "$tmp_serial" ]]; then rm -f "$tmp_serial"; fi; }
-trap cleanup EXIT
-if [[ $needs_install == 1 && -z "${SW_SERIAL_FILE:-}" ]]; then
-    tmp_serial=$(mktemp); chmod 600 "$tmp_serial"
-    read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " s; echo
-    printf '%s\n' "$s" > "$tmp_serial"; unset s
-    export SW_SERIAL_FILE="$tmp_serial"
 fi
 
 # Bind selections to the setup, core MSI content, and metadata for the media tree.

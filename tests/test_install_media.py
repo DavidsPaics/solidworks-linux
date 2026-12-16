@@ -123,6 +123,21 @@ printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
         msi.with_name("CORE[1].CAB").touch()
         self.assertEqual(self.run_install("--media", folder)[0], [str(folder)])
 
+    def test_missing_serial_input_stops_before_wine_build(self):
+        folder = self.root / "Downloaded media"
+        self.media(folder, "swwi/data/solidworks.msi")
+        (Path(self.env["SWL_WINE_DIR"]) / ".swl-build").unlink()
+        self.script(self.install.parent / "scripts/02-build-wine.sh", 'echo build >> "$TRACE"')
+        self.env["SW_SERIAL_FILE"] = str(folder)
+        steps, error = self.run_install("--media", folder, status=1)
+        self.assertEqual(steps, [])
+        self.assertIn("SW_SERIAL_FILE must point to a readable file", error)
+
+        self.env.pop("SW_SERIAL_FILE")
+        steps, error = self.run_install("--media", folder, status=1)
+        self.assertEqual(steps, [])
+        self.assertIn("Set SW_SERIAL_FILE for a noninteractive install", error)
+
     def test_replaced_core_msi_invalidates_cached_selection(self):
         folder = self.root / "Downloaded media"
         msi = self.media(folder, "swwi/data/solidworks.msi")
