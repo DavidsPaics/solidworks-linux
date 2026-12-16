@@ -111,5 +111,48 @@ esac
         self.assertIn("window manager did not activate window 40", result.stderr)
 
 
+class ScreenLayoutTests(unittest.TestCase):
+    def test_idle_prefix_uses_its_own_previous_layout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                ["bash", "-ec", """
+source lib/common.sh
+mkdir -p "$SWL_DATA/prefix-a" "$SWL_DATA/prefix-b"
+xrandr() {
+    printf 'Monitors: 1\n 0: +*screen %s/300x800/200+0+0  screen\n' "$width"
+}
+swl_wineserver_running() { [[ -f "$WINEPREFIX/running" ]]; }
+swl_prefix_busy() { [[ -f "$WINEPREFIX/busy" ]]; }
+wineserver() { echo "$WINEPREFIX"; rm "$WINEPREFIX/running"; }
+sleep() { :; }
+
+width=1280
+WINEPREFIX="$SWL_DATA/prefix-a"
+swl_check_screen_layout
+touch "$WINEPREFIX/running"
+
+width=1024
+WINEPREFIX="$SWL_DATA/prefix-b"
+swl_check_screen_layout
+touch "$WINEPREFIX/running"
+
+WINEPREFIX="$SWL_DATA/prefix-a"
+touch "$WINEPREFIX/busy"
+swl_check_screen_layout
+test -f "$WINEPREFIX/running"
+rm "$WINEPREFIX/busy"
+swl_check_screen_layout
+test ! -e "$WINEPREFIX/running"
+
+WINEPREFIX="$SWL_DATA/prefix-b"
+swl_check_screen_layout
+test -f "$WINEPREFIX/running"
+"""], cwd=REPO, env=os.environ | {"SWL_DATA": directory}, text=True,
+                capture_output=True, timeout=5,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), f"{directory}/prefix-a")
+
+
 if __name__ == "__main__":
     unittest.main()

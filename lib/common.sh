@@ -125,12 +125,12 @@ swl_prefix_busy() {
 # The wineserver keeps the screen layout it saw when it started, and the background services keep it
 # running after SOLIDWORKS closes. After a monitor change, or a suspend that changed XWayland's screen
 # size, SOLIDWORKS would start with the old layout: half off screen, partly black, clicks landing in
-# the wrong place. So the layout is recorded whenever a wineserver starts, and a running one is
-# restarted first when the layout has changed, unless a program is running in the prefix.
+# the wrong place. Record the layout separately for each prefix, and restart its wineserver
+# when the layout has changed, unless a program is running in the prefix.
 swl_check_screen_layout() {
     command -v xrandr >/dev/null || return 0
-    local now saved="$SWL_DATA/screen-layout"
-    now=$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 {print $3, $4}')
+    local now saved="$WINEPREFIX/.swl-screen-layout"
+    now=$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 {print $3, $4}') || return 0
     [[ -n "$now" ]] || return 0
     if swl_wineserver_running && [[ -f "$saved" && "$(cat "$saved")" != "$now" ]]; then
         if swl_prefix_busy; then
