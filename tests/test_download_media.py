@@ -1,5 +1,6 @@
 """Exercise Installation Manager archive caching without Wine or a download."""
 
+import fcntl
 import hashlib
 import os
 from pathlib import Path
@@ -93,6 +94,18 @@ exit "$EXTRACT_RC"
         self.env["PORT_RC"] = "1"
         self.assertEqual(self.run_downloader(0, status=1)[0], [])
         self.assertFalse(self.cache.exists())
+
+    def test_prefix_lock_stops_download_using_a_prefix_alias(self):
+        prefix = Path(self.env["WINEPREFIX"])
+        alias = prefix.with_name("prefix alias")
+        alias.symlink_to(prefix)
+        self.env["WINEPREFIX"] = str(alias)
+        lock = os.open(prefix, os.O_RDONLY)
+        self.addCleanup(os.close, lock)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        calls, error = self.run_downloader(0, status=1)
+        self.assertIn("another media download is using", error)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

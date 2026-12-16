@@ -168,15 +168,19 @@ swl_wineserver_running() {
 # Flow Simulation dispatcher, Edge updater), which keep the wineserver alive after SOLIDWORKS closes.
 swl_prefix_busy() {
     local pid prefix exe
-    for pid in $(pgrep -u "$(id -u)" -f '\.exe' 2>/dev/null); do
+    for pid in $(pgrep -u "$(id -u)" -if '\.exe' 2>/dev/null); do
+        # Wine sets argv[0] to the Windows program. Shell commands may pass .exe arguments.
+        IFS= read -r -d '' exe 2>/dev/null < "/proc/$pid/cmdline" || continue
+        [[ "${exe,,}" == *.exe ]] || continue
         IFS= read -r -d '' prefix < <(grep -zm1 '^WINEPREFIX=' "/proc/$pid/environ" 2>/dev/null) || continue
         # Wine keys the server by the prefix directory's device and inode.
         [[ "${prefix#WINEPREFIX=}" -ef "$WINEPREFIX" ]] || continue
-        exe=$(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline") || continue
+        exe=${exe##*/}
+        exe=${exe##*\\}
         case "${exe,,}" in
-            *'\services.exe'*|*'\winedevice.exe'*|*'\svchost.exe'*|*'\plugplay.exe'*|*'\rpcss.exe'*|\
-            *'\lsass.exe'*|*'\conhost.exe'*|*'\explorer.exe'*|*'\fnplicensingservice'*|\
-            *'\remotesolverdispatcherservice.exe'*|*'\dispatcher.exe'*|*'\microsoftedgeupdate.exe'*) ;;
+            services.exe|winedevice.exe|svchost.exe|plugplay.exe|rpcss.exe|\
+            lsass.exe|conhost.exe|explorer.exe|fnplicensingservice*.exe|\
+            remotesolverdispatcherservice.exe|dispatcher.exe|microsoftedgeupdate.exe) ;;
             *) return 0 ;;
         esac
     done

@@ -21,6 +21,9 @@ shift
 [[ -f "$SETUP" ]] || swl_die "no such file: $SETUP"
 [[ -d "$WINEPREFIX/drive_c/windows" ]] || swl_die "no prefix at $WINEPREFIX (run scripts/03-setup-prefix.sh)"
 command -v 7z >/dev/null || swl_die "7z is required"
+exec {prefix_lock}<"$WINEPREFIX"
+flock -n "$prefix_lock" || swl_die "another media download is using $WINEPREFIX"
+swl_prefix_busy && swl_die "close Windows programs in $WINEPREFIX before starting the download"
 
 export SWL_WEBVIEW2_DEBUG_PORT="${SWL_WEBVIEW2_DEBUG_PORT:-9222}"
 check_debug_port() {
@@ -53,13 +56,40 @@ fi
 # The serial number: from a file, or prompted for into a private temporary file
 tmp_serial=""
 debug_policy_touched=0
+manager_pid=""
+driver_pid=""
+stop_manager() {
+    local tick
+    [[ -n "$manager_pid" ]] || return 0
+    if kill -0 "$manager_pid" 2>/dev/null; then
+        # A manager can exit between the process check and taskkill (status 128).
+        timeout --kill-after=1s 10s wine taskkill /f /t /im sldIM.exe >>"$SWL_LOGS/sldim.log" 2>&1 ||
+            [[ $? == 128 ]] || return 1
+        for ((tick=0; tick<20; tick++)); do
+            kill -0 "$manager_pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        kill -0 "$manager_pid" 2>/dev/null && return 1
+    fi
+    wait "$manager_pid" 2>/dev/null || true
+    manager_pid=""
+}
 cleanup() {
+    if [[ -n "$driver_pid" ]]; then
+        kill -TERM "$driver_pid" 2>/dev/null || true
+        wait "$driver_pid" 2>/dev/null || true
+    fi
+    stop_manager || swl_warn "the Installation Manager could not be closed (see $SWL_LOGS/sldim.log)"
     if [[ -n "$tmp_serial" ]]; then rm -f -- "$tmp_serial"; fi
     if [[ $debug_policy_touched == 1 ]]; then
         SWL_WEBVIEW2_DEBUG_PORT= swl_webview2_args || swl_warn "could not restore the default WebView2 policy"
     fi
+    flock -u "$prefix_lock"
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if [[ -z "${SW_SERIAL_FILE:-}" ]]; then
     tmp_serial=$(mktemp); chmod 600 "$tmp_serial"
     read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " s; echo
@@ -130,6 +160,7 @@ if [[ $wv2_required == 1 ]]; then
     compgen -G "$WV2/*/msedgewebview2.exe" >/dev/null || swl_die "WebView2 runtime installation failed"
 fi
 # installers leave "reboot pending" behind; sldIM warns about it. Wine's simulated reboot clears it.
+swl_prefix_busy && swl_die "close Windows programs in $WINEPREFIX before the simulated reboot"
 wine wineboot -r >/dev/null 2>&1 || true
 
 # 3. sldIM with a DevTools port on its WebView2
@@ -144,17 +175,23 @@ rc=3
 for attempt in 1 2 3 4; do
     check_debug_port
     swl_log "starting the Installation Manager, attempt $attempt (log: $SWL_LOGS/sldim.log)"
-    (cd "$IMDIR/sldim" && WINEDEBUG=err+all,fixme-all wine sldIM.exe >>"$SWL_LOGS/sldim.log" 2>&1) &
+    (
+        cd "$IMDIR/sldim"
+        WINEDEBUG=err+all,fixme-all exec wine sldIM.exe >>"$SWL_LOGS/sldim.log" 2>&1
+    ) &
+    manager_pid=$!
     rc=0
     "$PY" -I "$SWL_REPO/scripts/sldim_driver.py" download --serial-file "$SW_SERIAL_FILE" \
-        --port "$SWL_WEBVIEW2_DEBUG_PORT" --im-log-dir "$IMLOGS" "$@" || rc=$?
+        --port "$SWL_WEBVIEW2_DEBUG_PORT" --im-log-dir "$IMLOGS" "$@" &
+    driver_pid=$!
+    wait "$driver_pid" || rc=$?
+    driver_pid=""
+    stop_manager || swl_die "could not close the Installation Manager (see $SWL_LOGS/sldim.log)"
     [[ $rc == 3 ]] || break
-    wineserver -k 2>/dev/null || true; sleep 2
 done
 case "$rc" in
-    0) # close sldIM; its downloads also went through Wine's IE cache, which nothing needs
-       wineserver -k 2>/dev/null || true
-       rm -rf "$wine_user/AppData/Local/Microsoft/Windows/INetCache/"*
+    0) # The download also went through Wine's IE cache. Leave the cache alone if an app is using it.
+       if ! swl_prefix_busy; then rm -rf -- "$wine_user/AppData/Local/Microsoft/Windows/INetCache/"*; fi
        swl_log "download finished; use the media directory shown by the Installation Manager"
        swl_log "next: ./install.sh --media DIR" ;;
     *) swl_die "Installation Manager step failed (see $SWL_LOGS/sldim.log and $IMLOGS)" ;;

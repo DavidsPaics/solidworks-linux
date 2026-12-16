@@ -82,15 +82,17 @@ WebView2 runtime installer. sldIM draws every page in WebView2 and takes input t
 The downloader checks that port 9222 is free on `127.0.0.1` before unpacking or starting sldIM.
 Set `SWL_WEBVIEW2_DEBUG_PORT` to another free port if needed. The driver connects directly to that
 endpoint for discovery and page control.
+One download can use a prefix at a time. Close running Windows programs before the download
+so the simulated reboot can finish safely.
 
 | Step | Why |
 |---|---|
 | install the bundled WebView2 runtime, then `wineboot -r` | sldIM needs WebView2; the runtime installer (and .NET) leave a "reboot pending" marker that makes sldIM warn before starting. Wine's simulated reboot clears it (the driver also continues past the warning) |
 | "Install on this computer" → serial → Download Options: "Download only", no background downloader | The files are installed by `scripts/03b` with the table changes below, not by sldIM's own msiexec run |
 | licence agreement | Never ticked by the script unless `--accept-eula` is given: the person running it ticks it in the window. sldIM remembers the acceptance for later runs |
-| up to 4 attempts | sldIM crashed once at ~65 % (NULL read in 32-bit code, not reproduced with tracing). A new run verifies finished files by checksum and continues |
+| up to 4 attempts | sldIM crashed once at ~65 % (NULL read in 32-bit code, not reproduced with tracing). A new run verifies finished files by checksum and continues. The script closes the Installation Manager process tree after each attempt and on cancellation. |
 | "internal error with the download process" page ignored when sldIM's log says all files were downloaded | That page appears when a completeness check runs while files are still arriving |
-| Wine's IE cache (`INetCache`) emptied afterwards | sldIM downloads through urlmon/WinINet, which keeps a second copy of every file in the cache (~9 GB) |
+| Wine's IE cache (`INetCache`) emptied after success, while the prefix is idle | sldIM downloads through urlmon/WinINet, which keeps a second copy of every file in the cache (~9 GB) |
 
 ## Media install (`scripts/03b-install-from-media.sh`)
 

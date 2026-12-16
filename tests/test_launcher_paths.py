@@ -57,7 +57,10 @@ wine() { printf '%s\n' "${*: -2:1}" >> "$TRACE"; }
 wineserver() { printf '%s\n' "$*" >> "$TRACE"; }
 swl_sync_dpi
 ''']
-            app = subprocess.Popen(["sleep", "30"], env=os.environ | {"WINEPREFIX": str(prefix)})
+            app = subprocess.Popen(
+                [r"C:\Program Files\fixture.exe", "30"], executable=shutil.which("sleep"),
+                env=os.environ | {"WINEPREFIX": str(prefix)},
+            )
             try:
                 running = subprocess.run(cmd, cwd=REPO, env=env | {"TEST_APP_PID": str(app.pid)},
                                          capture_output=True, text=True, check=True)
