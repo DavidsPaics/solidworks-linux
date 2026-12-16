@@ -40,15 +40,27 @@ if [[ ! -f "$SWL_REGOUT/40-hklm-services.reg" || "${SWL_REEXTRACT:-0}" == 1 ]]; 
 fi
 
 # 2. files
-link_tree() {  # hard-link program folders (read-only in use); falls back to copy across filesystems
-    local rel="$1"
+link_tree() (  # hard-link program folders (read-only in use); falls back to copy across filesystems
+    local rel="$1" parent dst tmp
     [[ -e "$W/$rel" ]] || return 0
-    mkdir -p "$C/$(dirname "$rel")"
-    if [[ ! -e "$C/$rel" ]]; then
-        swl_log "link: $rel"
-        cp -al "$W/$rel" "$C/$rel" 2>/dev/null || cp -a "$W/$rel" "$C/$rel"
+    parent="$C/$(dirname "$rel")"; dst="$C/$rel"
+    mkdir -p "$parent"
+    [[ ! -e "$dst" && ! -L "$dst" ]] || return 0
+    tmp=$(mktemp -d "$parent/.swl-copy.XXXXXXXX") || return 1
+    trap 'rm -rf -- "$tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    swl_log "link: $rel"
+    if ! cp -al -- "$W/$rel" "$tmp/tree" 2>/dev/null; then
+        rm -rf -- "$tmp/tree" || return 1
+        cp -a -- "$W/$rel" "$tmp/tree" || return 1
     fi
-}
+    # Never replace a destination created by another process during the copy.
+    mv -T -n -- "$tmp/tree" "$dst" || return 1
+    [[ ! -e "$tmp/tree" && ! -L "$tmp/tree" ]] || {
+        swl_warn "destination appeared while copying: $dst"
+        return 1
+    }
+)
 copy_tree() {  # real copies for data SOLIDWORKS writes to
     local src="$1" dst="$2"
     [[ -e "$W/$src" ]] || return 0
