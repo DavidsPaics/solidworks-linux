@@ -37,7 +37,7 @@ class RegistrationTests(unittest.TestCase):
     def test_valid_package_without_registration_tables_has_no_jobs(self):
         result = subprocess.CompletedProcess([], 0, stdout="File\nFeature\n")
         with patch("subprocess.run", return_value=result) as run:
-            self.assertEqual(self.register["registration_jobs"]("viewer.msi", {}), [])
+            self.assertEqual(self.register["registration_jobs"]("viewer.msi", None, None), [])
         run.assert_called_once_with(["msiinfo", "tables", "viewer.msi"],
                                     check=True, capture_output=True, text=True)
 
@@ -55,7 +55,7 @@ class RegistrationTests(unittest.TestCase):
               contextlib.redirect_stderr(stderr)):
             self.assertEqual(self.register["main"](), 1)
         self.assertIn("broken.msi: msiinfo tables failed (1)", stderr.getvalue())
-        self.assertIn("unreadable packages 1", stdout.getvalue())
+        self.assertIn("failed packages 1", stdout.getvalue())
         self.assertEqual([call.args[0][2] for call in run.call_args_list], ["broken.msi", "viewer.msi"])
 
     def test_present_registration_table_requires_component_column(self):
@@ -63,7 +63,42 @@ class RegistrationTests(unittest.TestCase):
         export = subprocess.CompletedProcess([], 0, stdout="Order\ni2\nSWRegSvr\tOrder\n1\n")
         with patch("subprocess.run", side_effect=[listing, export]):
             with self.assertRaisesRegex(RuntimeError, "SWRegSvr table missing columns Component_"):
-                self.register["registration_jobs"]("invalid.msi", {})
+                self.register["registration_jobs"]("invalid.msi", None, None)
+
+    def test_prefers_registered_component_path_and_skips_uninstalled_component(self):
+        product = "{C0FEE111-BD92-4C5B-B953-B032ABD74822}"
+        required = "{BEA00000-FEE1-4EA1-AF15-60DF84647112}"
+        optional = "{BEA00000-FEE1-4EA1-AF15-60DF84647113}"
+        installed = r"C:\Custom Path\Installed.dll"
+        tables = {
+            "SWRegSvr": [{"Component_": "Core", "Order": "1"},
+                         {"Component_": "Extra", "Order": "2"}],
+            "Component": [{"Component": "Core", "ComponentId": required.lower(),
+                           "KeyPath": "Installed", "Directory_": "INSTALLDIR"},
+                          {"Component": "Extra", "ComponentId": optional,
+                           "KeyPath": "Unselected", "Directory_": "INSTALLDIR"}],
+            "File": [{"File": "Installed", "FileName": "Installed.dll"},
+                     {"File": "Unselected", "FileName": "Unselected.dll"}],
+            "Directory": [{"Directory": "INSTALLDIR", "DefaultDir": "SOLIDWORKS"}],
+            "Property": [{"Property": "ProductCode", "Value": product}],
+        }
+        get_jobs = self.register["registration_jobs"]
+        tool = r"C:\swregister-helper.exe"
+
+        def unexpected_scan():
+            self.fail("components with MSI identifiers should never use filename search")
+
+        with (patch.dict(get_jobs.__globals__, {
+                "read_msi": lambda *_: "\n".join(tables),
+                "table": lambda _, name, *columns: tables[name],
+        }), patch("subprocess.run", return_value=subprocess.CompletedProcess(
+                [], 0, stdout=f"{required}\t{installed}\n")) as run):
+            jobs = get_jobs("fixture.msi", unexpected_scan, lambda: tool)
+
+        self.assertEqual(jobs, [(1, "regsvr32", "Installed.dll", installed, ""),
+                                (2, "regsvr32", "Unselected.dll", None, "")])
+        run.assert_called_once_with([self.register["WINE"], tool, "--components", product, required, optional],
+                                    capture_output=True, check=True, encoding="utf-8", timeout=60)
 
     def test_motion_uses_the_live_64_bit_class_at_its_installed_path(self):
         root = r"HKEY_LOCAL_MACHINE\Software\Classes\CLSID"
@@ -115,16 +150,16 @@ class RegistrationTests(unittest.TestCase):
                              for call in run.call_args_list))
 
     def test_missing_type_library_helper_does_not_skip_dll_registration(self):
-        root = "/unused/wine-prefix/drive_c/Program Files"
+        root = r"C:\Program Files"
         jobs = [
-            (1, "regtlb", "probe.tlb", f"{root}/probe.tlb", ""),
-            (2, "regsvr32", "probe.dll", f"{root}/probe.dll", ""),
+            (1, "regtlb", "probe.tlb", root + r"\probe.tlb", ""),
+            (2, "regsvr32", "probe.dll", root + r"\probe.dll", ""),
         ]
         main = self.register["main"]
         stdout = io.StringIO()
         with (patch.dict(main.__globals__, {"index_files": lambda: {},
                                            "registration_jobs": lambda *_: jobs,
-                                           "build_tlb_tool": lambda _: None}),
+                                           "build_registration_tool": lambda _: None}),
               patch.object(sys, "argv", ["swregister.py", "registration.msi"]),
               patch.dict(os.environ, {}),
               patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run,
