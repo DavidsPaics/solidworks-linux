@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Logs: every start of `bin/solidworks` writes `$SWL_DATA/logs/solidworks-<date>-<time>.log`
+Logs: every launch of `bin/solidworks` writes its own `$SWL_DATA/logs/solidworks-<date>-<time>-<id>.log`
 (`solidworks-latest.log` links to the newest). `SWL_DEBUG=1 bin/solidworks` adds `+seh,+loaddll`.
 Build and setup logs are in the same folder. `$SWL_DATA` defaults to `~/.local/share/solidworks-linux`.
 

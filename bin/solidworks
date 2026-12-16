@@ -57,6 +57,7 @@ if [[ -z "${WINEDEBUG:-}" ]]; then
 fi
 
 # winepath can start the wineserver with its current display settings.
+mkdir -p -- "$SWL_DATA" "$SWL_LOGS"
 swl_check_screen_layout
 swl_sync_dpi
 
@@ -72,9 +73,10 @@ done
 swl_gl_identity
 swl_realview
 swl_sw_settings
-mkdir -p "$SWL_LOGS"
-log="$SWL_LOGS/solidworks-$(date +%Y%m%d-%H%M%S).log"
-ln -sfn "$(basename "$log")" "$SWL_LOGS/solidworks-latest.log"
+log=$(mktemp -- "$SWL_LOGS/solidworks-$(date +%Y%m%d-%H%M%S)-XXXXXXXX.log") ||
+    swl_die "could not create a launch log in $SWL_LOGS"
+ln -sfnT -- "${log##*/}" "$SWL_LOGS/solidworks-latest.log" ||
+    swl_warn "could not update $SWL_LOGS/solidworks-latest.log"
 swl_log "log: $log"
 cd "$SW_DIR"
 exec wine "C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\SLDWORKS.exe" "${args[@]}" >>"$log" 2>&1
