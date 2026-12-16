@@ -1,18 +1,17 @@
 Subject: winex11: Reconstruct the screen from X windows under XWayland
 
 diff --git a/dlls/winex11.drv/bitblt.c b/dlls/winex11.drv/bitblt.c
-index 1f91040..9f04625 100644
 --- a/dlls/winex11.drv/bitblt.c
 +++ b/dlls/winex11.drv/bitblt.c
-@@ -1312,6 +1312,107 @@ update_format:
+@@ -1312,6 +1312,154 @@
  /***********************************************************************
   *           X11DRV_GetImage
   */
 +/* Under XWayland the root window holds no picture of the screen: reading it gives black, so
 + * programs that take a screenshot of what lies behind a popup they are about to show (SOLIDWORKS'
 + * mouse-gesture wheel) draw it over black. The X windows themselves can be read, so copy each
-+ * viewable top-level window in the area from bottom to top, blending ARGB windows over the
-+ * pixels already read. Areas occupied by Wayland-native windows cannot be read. */
++ * viewable top-level window in the area from bottom to top, respecting window shapes and
++ * blending ARGB windows. Areas occupied by Wayland-native windows cannot be read. */
 +static BOOL root_is_unreadable(void)
 +{
 +    static int is_xwayland = -1;
@@ -30,13 +29,13 @@ index 1f91040..9f04625 100644
 +    return image->red_mask == 0xff0000 && image->green_mask == 0x00ff00 && image->blue_mask == 0x0000ff;
 +}
 +
-+static void blend_argb_window( XImage *dst, XImage *src, int left, int top )
++static void blend_argb_window( XImage *dst, XImage *src, int left, int top, const RECT *rect )
 +{
 +    int x, y;
 +
-+    for (y = 0; y < src->height; y++)
++    for (y = rect->top; y < rect->bottom; y++)
 +    {
-+        for (x = 0; x < src->width; x++)
++        for (x = rect->left; x < rect->right; x++)
 +        {
 +            unsigned long pixel = XGetPixel( src, x, y );
 +            unsigned int alpha = pixel >> 24, inv_alpha = 255 - alpha;
@@ -60,51 +59,98 @@ index 1f91040..9f04625 100644
 +    }
 +}
 +
++static int window_image_error_handler( Display *dpy, XErrorEvent *event, void *arg )
++{
++    return event->error_code == BadWindow || event->error_code == BadDrawable ||
++           XGetImage_handler( dpy, event, arg );
++}
++
 +static void copy_toplevels_into_root_image( XImage *image, int root_x, int root_y )
 +{
 +    Window root, parent, *children = NULL;
 +    unsigned int count, i;
-+    int bpp = image->bits_per_pixel / 8;
++    int event_base, error_base, bpp = image->bits_per_pixel / 8;
++    BOOL shape_supported;
 +
 +    if (image->format != ZPixmap || bpp < 2) return;
 +    if (!XQueryTree( gdi_display, root_window, &root, &parent, &children, &count )) return;
 +
++    shape_supported = XShapeQueryExtension( gdi_display, &event_base, &error_base );
 +    for (i = 0; i < count; i++)  /* bottom to top */
 +    {
 +        XWindowAttributes attr;
++        XRectangle *shape = NULL, full_window;
++        const XRectangle *rects;
 +        XImage *win_image;
-+        int left, top, right, bottom, y;
++        int x, y, left, top, right, bottom, rect_count, ordering, j;
++        BOOL argb;
 +
-+        X11DRV_expect_error( gdi_display, XGetImage_handler, NULL );
++        X11DRV_expect_error( gdi_display, window_image_error_handler, NULL );
 +        if (!XGetWindowAttributes( gdi_display, children[i], &attr ) || attr.map_state != IsViewable ||
 +            attr.class != InputOutput || (attr.depth != image->depth && !(image->depth == 24 && attr.depth == 32)))
 +        {
 +            X11DRV_check_error();
 +            continue;
 +        }
-+        X11DRV_check_error();
-+        left = max( attr.x + attr.border_width, root_x );
-+        top = max( attr.y + attr.border_width, root_y );
-+        right = min( attr.x + attr.border_width + attr.width, root_x + image->width );
-+        bottom = min( attr.y + attr.border_width + attr.height, root_y + image->height );
-+        if (left >= right || top >= bottom) continue;
-+
-+        X11DRV_expect_error( gdi_display, XGetImage_handler, NULL );
-+        win_image = XGetImage( gdi_display, children[i], left - attr.x - attr.border_width,
-+                               top - attr.y - attr.border_width, right - left, bottom - top, AllPlanes, ZPixmap );
-+        if (X11DRV_check_error() || !win_image) continue;
-+        if (attr.depth == 32 && image->depth == 24)
++        x = attr.x + attr.border_width;
++        y = attr.y + attr.border_width;
++        left = max( x, root_x );
++        top = max( y, root_y );
++        right = min( x + attr.width, root_x + image->width );
++        bottom = min( y + attr.height, root_y + image->height );
++        if (left >= right || top >= bottom)
 +        {
-+            if (is_888_rgb_image( win_image ) && is_888_rgb_image( image ))
-+                blend_argb_window( image, win_image, left - root_x, top - root_y );
++            X11DRV_check_error();
++            continue;
 +        }
-+        else if (win_image->bits_per_pixel == image->bits_per_pixel && win_image->byte_order == image->byte_order)
++
++        /* Get the default rectangle for ordinary windows and the visible region for shaped ones. */
++        if (shape_supported)
 +        {
-+            for (y = 0; y < bottom - top; y++)
-+                memcpy( image->data + (top - root_y + y) * image->bytes_per_line + (left - root_x) * bpp,
-+                        win_image->data + y * win_image->bytes_per_line, (right - left) * bpp );
++            shape = XShapeGetRectangles( gdi_display, children[i], ShapeBounding, &rect_count, &ordering );
++            rects = shape;
++        }
++        else
++        {
++            full_window = (XRectangle){0, 0, attr.width, attr.height};
++            rects = &full_window;
++            rect_count = 1;
++        }
++        win_image = rects && rect_count ? XGetImage( gdi_display, children[i], left - x, top - y,
++                                                     right - left, bottom - top, AllPlanes, ZPixmap ) : NULL;
++        X11DRV_check_error();
++        if (!win_image)
++        {
++            XFree( shape );
++            continue;
++        }
++
++        argb = attr.depth == 32 && image->depth == 24;
++        if (argb ? (is_888_rgb_image( win_image ) && is_888_rgb_image( image )) :
++                   (win_image->bits_per_pixel == image->bits_per_pixel && win_image->byte_order == image->byte_order))
++        {
++            for (j = 0; j < rect_count; j++)
++            {
++                const XRectangle *part = rects + j;
++                RECT rect = {max( x + part->x, left ) - left, max( y + part->y, top ) - top,
++                             min( x + part->x + part->width, right ) - left,
++                             min( y + part->y + part->height, bottom ) - top};
++                int row;
++
++                if (rect.left >= rect.right || rect.top >= rect.bottom) continue;
++                if (argb) blend_argb_window( image, win_image, left - root_x, top - root_y, &rect );
++                else
++                {
++                    for (row = rect.top; row < rect.bottom; row++)
++                        memcpy( image->data + (top - root_y + row) * image->bytes_per_line +
++                                (left - root_x + rect.left) * bpp,
++                                win_image->data + row * win_image->bytes_per_line + rect.left * bpp,
++                                (rect.right - rect.left) * bpp );
++                }
++            }
 +        }
 +        XDestroyImage( win_image );
++        XFree( shape );
 +    }
 +    XFree( children );
 +}
@@ -112,10 +158,10 @@ index 1f91040..9f04625 100644
  DWORD X11DRV_GetImage( PHYSDEV dev, BITMAPINFO *info,
                         struct gdi_image_bits *bits, struct bitblt_coords *src )
  {
-@@ -1367,6 +1468,20 @@ DWORD X11DRV_GetImage( PHYSDEV dev, BITMAPINFO *info,
+@@ -1367,6 +1515,20 @@
      src->y -= y;
      OffsetRect( &src->visrect, -x, -y );
- 
+
 +    if (physdev->drawable == root_window && root_is_unreadable())
 +    {
 +        /* nothing to read from the root: start from black and add the windows */
@@ -133,11 +179,11 @@ index 1f91040..9f04625 100644
      X11DRV_expect_error( gdi_display, XGetImage_handler, NULL );
      image = XGetImage( gdi_display, physdev->drawable,
                         physdev->dc_rect.left + x, physdev->dc_rect.top + y,
-@@ -1384,6 +1499,7 @@ DWORD X11DRV_GetImage( PHYSDEV dev, BITMAPINFO *info,
+@@ -1383,6 +1545,7 @@
+         image = XGetImage( gdi_display, pixmap, 0, 0, width, height, AllPlanes, ZPixmap );
          XFreePixmap( gdi_display, pixmap );
          XFreeGC( gdi_display, gc );
-     }
 +    }
- 
+     }
+
      if (!image) return ERROR_OUTOFMEMORY;
- 

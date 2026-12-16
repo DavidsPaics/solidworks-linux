@@ -44,24 +44,55 @@ static BOOL show_layer(HINSTANCE instance, HDC screen, int x, int y, DWORD argb)
     return updated;
 }
 
+static BOOL show_shaped_popup(HINSTANCE instance)
+{
+    WNDCLASSW cls = {
+        .lpfnWndProc = DefWindowProcW, .hInstance = instance,
+        .lpszClassName = L"ScreenShapeFixture", .hbrBackground = GetStockObject(WHITE_BRUSH),
+    };
+    if (!RegisterClassW(&cls)) return FALSE;
+    HWND window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, cls.lpszClassName,
+                                  L"Shaped popup", WS_POPUP, 240, 310, 40, 40, NULL, NULL, instance, NULL);
+    if (!window) return FALSE;
+
+    HRGN shape = CreateRectRgn(0, 0, 40, 15);
+    HRGN stem = CreateRectRgn(0, 15, 15, 40);
+    BOOL applied = shape && stem && CombineRgn(shape, shape, stem, RGN_OR) != ERROR &&
+                   SetWindowRgn(window, shape, TRUE);
+    if (stem) DeleteObject(stem);
+    if (!applied)
+    {
+        if (shape) DeleteObject(shape);
+        DestroyWindow(window);
+        return FALSE;
+    }
+
+    ShowWindow(window, SW_SHOWNOACTIVATE);
+    UpdateWindow(window);
+    return TRUE;
+}
+
 static BOOL check_colors(HDC dc, int origin)
 {
-    const struct { int pos; COLORREF expected; } samples[] = {
-        {230, RGB(0, 0, 255)},   /* backdrop */
-        {250, RGB(255, 0, 0)},   /* opaque red */
-        {270, RGB(127, 128, 0)}, /* translucent green over red */
-        {290, RGB(0, 128, 127)}, /* translucent green over blue */
-        {340, RGB(0, 0, 255)},   /* transparent black over blue */
+    const struct { int x, y; COLORREF expected; } samples[] = {
+        {230, 230, RGB(0, 0, 255)},     /* backdrop */
+        {250, 250, RGB(255, 0, 0)},     /* opaque red */
+        {270, 270, RGB(127, 128, 0)},   /* translucent green over red */
+        {290, 290, RGB(0, 128, 127)},   /* translucent green over blue */
+        {250, 320, RGB(255, 255, 255)}, /* inside the shaped popup */
+        {250, 340, RGB(255, 255, 255)}, /* inside its vertical stem */
+        {260, 330, RGB(0, 0, 255)},     /* outside the shape, under the popup's rectangle */
+        {340, 340, RGB(0, 0, 255)},     /* transparent black over blue */
     };
     BOOL ok = TRUE;
 
     for (unsigned int i = 0; i < ARRAYSIZE(samples); ++i)
     {
         COLORREF expected = samples[i].expected;
-        COLORREF actual = GetPixel(dc, samples[i].pos - origin, samples[i].pos - origin);
+        COLORREF actual = GetPixel(dc, samples[i].x - origin, samples[i].y - origin);
         if (actual == expected) continue;
         fprintf(stderr, "Pixel at (%d,%d) was %#08lx, expected %#08lx\n",
-                samples[i].pos, samples[i].pos, actual, expected);
+                samples[i].x, samples[i].y, actual, expected);
         ok = FALSE;
     }
     return ok;
@@ -80,7 +111,8 @@ int main(void)
     UpdateWindow(base);
     if (!show_layer(instance, screen, 240, 240, 0xffff0000) ||
         !show_layer(instance, screen, 260, 260, 0x80008000) ||
-        !show_layer(instance, screen, 330, 330, 0x00000000))
+        !show_layer(instance, screen, 330, 330, 0x00000000) ||
+        !show_shaped_popup(instance))
     {
         fprintf(stderr, "Could not create fixture windows (%lu)\n", GetLastError());
         return 2;
