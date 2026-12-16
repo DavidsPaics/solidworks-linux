@@ -9,6 +9,7 @@ command -v winetricks >/dev/null || swl_die "winetricks is required"
 
 swl_log "prefix: $WINEPREFIX"
 wine wineboot -i
+swl_ignore_root_drive_for_rg
 wineserver -w || true
 
 if [[ ! -f "$WINEPREFIX/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll" ]]; then

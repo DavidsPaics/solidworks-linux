@@ -16,6 +16,12 @@ means the patched file was not rebuilt; check that the installed DLL changed.
 
 Never commit anything from `$SWL_DATA/reg/` or MSI logs: they contain the serial number.
 
+Run repository searches from the checkout. For searches in a Wine prefix, pass `rg --no-follow`
+and scope the search to the directory you need. `dosdevices/z:` usually points to `/`, so avoid
+passing it as a search path. Prefix setup and the project launchers add a `dosdevices/.ignore`
+rule for `z:` so recursive ripgrep searches that honor ignore rules skip that link. Wine keeps
+the mapping for opening Linux files.
+
 ## Working without the mouse
 
 SOLIDWORKS is best driven through its COM API:

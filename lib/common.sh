@@ -96,6 +96,18 @@ swl_core_msi() {
     return 1
 }
 
+swl_ignore_root_drive_for_rg() {
+    local devices="$WINEPREFIX/dosdevices" ignore="$WINEPREFIX/dosdevices/.ignore"
+    [[ -d "$devices" && ! -L "$devices" && ! -L "$ignore" ]] || return 0
+    if [[ -e "$ignore" ]]; then
+        [[ -f "$ignore" ]] || return 0
+        grep -Fxq '/z:' "$ignore" && return 0
+    fi
+    # Keep Wine's Z: drive for external files while preventing recursive rg searches
+    # from following it into the host filesystem. Preserve existing ignore rules.
+    printf '\n/z:\n' >> "$ignore" || swl_warn "could not add ripgrep protection to $ignore"
+}
+
 # Use the patched Wine if it has been built, else fail loudly (system Wine lacks the fixes).
 swl_use_wine() {
     if [[ -x "$SWL_WINE_DIR/bin/wine" ]]; then
@@ -107,6 +119,7 @@ swl_use_wine() {
     else
         swl_die "patched Wine not found in $SWL_WINE_DIR (run scripts/02-build-wine.sh)"
     fi
+    swl_ignore_root_drive_for_rg
 }
 
 # Find the Windows partition mount containing SOLIDWORKS.
