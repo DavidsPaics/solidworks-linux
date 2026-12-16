@@ -4,13 +4,14 @@ set -euo pipefail
 ulimit -c 0
 
 usage() {
-    echo "Usage: $0 [--x11|--xwayland|--caption]"
+    echo "Usage: $0 [--x11|--xwayland|--caption|--gl]"
     echo "Set SWL_WINE_DIR to the patched Wine installation and TMPDIR for scratch space."
 }
 
-case "${1:---x11}" in
+mode=${1:---x11}
+case "$mode" in
     --x11) tools=(xvfb-run Xvfb xauth) ;;
-    --xwayland) tools=(weston Xwayland) ;;
+    --xwayland|--gl) tools=(weston Xwayland) ;;
     --caption) tools=(xvfb-run Xvfb xauth openbox xprop) ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
@@ -53,11 +54,12 @@ mkdir -m 700 -- "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$
     "$XDG_RUNTIME_DIR" "$TMPDIR"
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XAUTHORITY DBUS_SESSION_BUS_ADDRESS
 unset WINE WINESERVER WINELOADER WINEDLLPATH WINEFSYNC WINEESYNC
+unset WINE_GL_VENDOR WINE_GL_RENDERER WINE_GL_VERSION
 export WINEARCH=win64 WINEDEBUG=${WINEDEBUG:--all}
 export WINEDLLOVERRIDES='mscoree,mshtml=d;winemenubuilder.exe=d'
 
 cd -- "$work"
-if [[ "${1:---x11}" == --caption ]]; then
+if [[ "$mode" == --caption ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o test_caption_drag.exe \
         "$repo/tests/native/test_caption_drag.c" -luser32
     timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
@@ -84,7 +86,7 @@ if [[ "${1:---x11}" == --caption ]]; then
             timeout --kill-after=3s 15s "$1" ./test_caption_drag.exe "$scenario"
         done
     ' bash "$wine"
-elif [[ "${1:---x11}" == --x11 ]]; then
+elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -o winrecover.exe "$repo/tests/native/winrecover.c" -luser32
     x86_64-w64-mingw32-gcc -O2 -o test_winrecover.exe "$repo/tests/native/test_winrecover.c" -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o cliphold.exe "$repo/tests/native/cliphold.c" -luser32
@@ -94,33 +96,43 @@ elif [[ "${1:---x11}" == --x11 ]]; then
         "$1" ./cliphold.exe
     ' bash "$wine"
 else
-    x86_64-w64-mingw32-gcc -O2 -o test_xwayland_screen.exe \
-        "$repo/tests/native/test_xwayland_screen.c" -luser32 -lgdi32
     # Initialize without a display so Wine's first-run windows never reach the kiosk shell.
-    timeout --kill-after=5s 120s "$wine" reg add \
-        'HKCU\Software\Wine\AppDefaults\test_xwayland_screen.exe\X11 Driver' /v Managed /t REG_SZ /d N /f
+    if [[ "$mode" == --gl ]]; then
+        renderer=gl
+        fixture=(./glinfo.exe --render)
+        x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o glinfo.exe \
+            "$repo/tests/native/glinfo.c" -lopengl32 -lgdi32 -luser32
+        timeout --kill-after=5s 120s "$wine" reg add \
+            'HKCU\Software\Wine\X11 Driver' /v UseEGL /t REG_SZ /d N /f
+    else
+        renderer=pixman
+        fixture=(./test_xwayland_screen.exe)
+        x86_64-w64-mingw32-gcc -O2 -o test_xwayland_screen.exe \
+            "$repo/tests/native/test_xwayland_screen.c" -luser32 -lgdi32
+        timeout --kill-after=5s 120s "$wine" reg add \
+            'HKCU\Software\Wine\AppDefaults\test_xwayland_screen.exe\X11 Driver' /v Managed /t REG_SZ /d N /f
+    fi
     timeout --kill-after=2s 5s "$wine_dir/bin/wineserver" -k
     timeout --kill-after=2s 5s "$wine_dir/bin/wineserver" -w
-    timeout --kill-after=5s 180s weston --no-config --backend=headless --renderer=pixman \
+    timeout --kill-after=5s 180s weston --no-config --backend=headless --renderer="$renderer" \
         --shell=kiosk --socket=swl-gui --width=1280 --height=800 --xwayland --log="$work/weston.log" -- \
         bash -c '
-            cd -- "$2" || exit 1
             status=0
             if [[ -z "${DISPLAY:-}" ]]; then
                 echo "Weston did not provide an XWayland display." >&2
                 status=1
             else
-                "$1" ./test_xwayland_screen.exe || status=$?
+                "$@" || status=$?
             fi
             printf "%s\n" "$status" > status.tmp
             mv status.tmp status
-        ' bash "$wine" "$work" > "$work/fixture.log" 2>&1 &
+        ' bash "$wine" "${fixture[@]}" > "$work/fixture.log" 2>&1 &
     weston_pid=$!
     while [[ ! -f status ]] && kill -0 "$weston_pid" 2>/dev/null; do sleep 0.1; done
     cat fixture.log
     if [[ ! -f status || $(cat status) != 0 ]]; then
         [[ ! -f weston.log ]] || tail -30 weston.log >&2
-        echo "XWayland capture regression failed." >&2
+        echo "XWayland GUI smoke test ($mode) failed." >&2
         exit 1
     fi
 fi

@@ -30,15 +30,17 @@ DPI and restarts the server once only background services are running. Set an ex
 
 - "Use Performance Pipeline 2020" must be off (the launcher forces this unless `SWL_PERF_PIPELINE=1`).
 - `UseEGL` must be `N` (`config/wine-tweaks.reg`).
-- Check what SOLIDWORKS sees with `tests/native/glinfo.c`: with the launcher's GPU identity, AMD shows
-  `ATI Technologies Inc.` and a `4.6.<build> Compatibility Profile Context …` version.
+- Build `tests/native/glinfo.c` using the command in its first line and run
+  `bin/sw-wine wine ./glinfo.exe` to print the GPU strings Wine exposes in that process.
+  The SOLIDWORKS launcher prints its own identity when it overrides these strings.
+  Add `--render` to check a legacy draw and a core OpenGL 4 framebuffer blit, or run
+  `tests/run-gui-smoke.sh --gl` to make the same checks in a disposable prefix on a private display.
 
 ## RealView greyed out / "graphics card not supported"
 
 SOLIDWORKS caches its graphics validation in `HKCU\Software\SolidWorks\AllowList\Current`. The launcher
-clears it when the detected GPU identity changes, including when switching back to a native driver identity
-after using an override. If you changed GL strings by hand, delete that key
-(`bin/sw-wine wine reg delete 'HKCU\Software\SolidWorks\AllowList\Current' /f`) and restart.
+clears it when the reported GPU identity changes, including after a manual GL string override or
+when returning to the native driver with `SWL_GL_IDENTITY=0`.
 
 ## Licensing: "Failed to obtain a computer identifier"
 

@@ -71,6 +71,7 @@ at least 2 GB free if `/tmp` is small.
 tests/run-gui-smoke.sh --x11
 tests/run-gui-smoke.sh --xwayland
 tests/run-gui-smoke.sh --caption
+tests/run-gui-smoke.sh --gl
 ```
 
 The X11 mode needs Xvfb, `xvfb-run`, and `xauth`. It checks that `winrecover.exe` brings an
@@ -86,6 +87,11 @@ shaped Win32 popups.
 The caption mode needs the X11 tools plus Openbox and `xprop`. It drives a Win32 fixture with a
 client-drawn maximized caption. It checks click, double-click, the drag threshold, cursor position
 after restoring the window, Escape, and capture release before and during a drag.
+
+The GL mode uses Weston's headless GL renderer with XWayland and Wine's GLX backend. It prints
+the renderer the Win32 program sees and checks a legacy triangle, an OpenGL 4 core framebuffer
+blit, pixel readback, and buffer swaps. Check the reported renderer to tell which GPU or software
+renderer the test exercised.
 
 ## Roadmap
 

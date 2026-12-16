@@ -38,6 +38,33 @@ swl_gl_identity
             self.assertEqual((prefix / "wine-calls").read_text().splitlines(),
                              ["add", "delete", "add", "delete"])
 
+    def test_graphics_cache_follows_manual_identity_and_disabling_auto(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            stamp = prefix / ".swl-gl-identity"
+            stamp.write_text("ATI Technologies Inc.|AMD Radeon RX 9060 XT|4.6\n")
+            env = {key: value for key, value in os.environ.items() if not key.startswith("WINE_GL_")}
+            env |= {"WINEPREFIX": str(prefix), "SWL_GL_IDENTITY": "0", "SWL_GPU": "all"}
+            cmd = ["bash", "-ec", r'''
+source lib/common.sh
+glxinfo() {
+    printf '%s\n' 'OpenGL vendor string: AMD' \
+        'OpenGL renderer string: AMD Radeon RX 9060 XT (radeonsi)' \
+        'OpenGL version string: 4.6 Mesa'
+}
+wine() { printf '%s\n' "$2" >> "$WINEPREFIX/wine-calls"; }
+swl_gl_identity
+''']
+            manual = env | {"SWL_GL_IDENTITY": "1", "WINE_GL_RENDERER": "Radeon Pro"}
+            for _ in range(2):
+                subprocess.run(cmd, cwd=REPO, env=manual, capture_output=True, check=True)
+            self.assertEqual(stamp.read_text(), "AMD|Radeon Pro|4.6 Mesa\n")
+            for _ in range(2):
+                subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, check=True)
+            self.assertEqual(stamp.read_text(), "AMD|AMD Radeon RX 9060 XT (radeonsi)|4.6 Mesa\n")
+            self.assertEqual((prefix / "wine-calls").read_text().splitlines(),
+                             ["add", "delete", "add", "delete"])
+
     def test_idle_wine_restarts_for_dpi_but_active_prefix_alias_is_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

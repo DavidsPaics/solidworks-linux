@@ -234,35 +234,46 @@ swl_sync_dpi() {
 # Present the GPU to SOLIDWORKS with the vendor/renderer strings the vendor's Windows driver uses
 # (Mesa: "AMD" / "AMD Radeon RX 9060 XT (radeonsi, gfx1200, ...)"; Windows: "ATI Technologies Inc." /
 # "AMD Radeon RX 9060 XT"). SOLIDWORKS keys its graphics allow-list and RealView on these strings.
-# Needs patch 0010 (WINE_GL_VENDOR/WINE_GL_RENDERER). SWL_GL_IDENTITY=0 disables it.
+# Needs patch 0010 (WINE_GL_VENDOR/WINE_GL_RENDERER). SWL_GL_IDENTITY=0 disables automatic overrides.
 swl_gl_identity() {
-    [[ "${SWL_GL_IDENTITY:-1}" == 1 ]] || return 0
-    [[ -n "${WINE_GL_RENDERER:-}" ]] && return 0
-    command -v glxinfo >/dev/null || { swl_warn "glxinfo (mesa-utils) not found: GPU identity not set"; return 0; }
-    local info r ident stamp="$WINEPREFIX/.swl-gl-identity"
-    info=$(glxinfo -B 2>/dev/null) || return 0
-    r=$(sed -n 's/^OpenGL renderer string: //p' <<<"$info")
-    case "$r" in
-        *radeonsi*|*Radeon*|AMD*)
-            # AMD's Windows driver reports e.g. "4.6.261008 Compatibility Profile Context 26.10.1.261008"
-            # (Adrenalin 26.10.1). SOLIDWORKS matches the "4.6.<build>" part against its allow-list
-            # ("4.6.0" from older drivers does not qualify). SWL_AMD_GL_VERSION to change it.
-            export WINE_GL_VENDOR="ATI Technologies Inc." WINE_GL_RENDERER="${r%% (*}" SWL_RV_FAMILY=R420
-            export WINE_GL_VERSION="${SWL_AMD_GL_VERSION:-4.6.261008 Compatibility Profile Context 26.10.1.261008}" ;;
-        *Intel*)
-            r="${r#Mesa }"; export WINE_GL_VENDOR="Intel" WINE_GL_RENDERER="${r%% (*}" SWL_RV_FAMILY=Other ;;
-        *)
-            # Native drivers need no override, but a prefix may have cached an earlier GPU.
-            [[ -f "$stamp" && -n "$r" ]] || return 0
-            local vendor version
+    local auto=${SWL_GL_IDENTITY:-1} stamp="$WINEPREFIX/.swl-gl-identity"
+    local info renderer='' vendor='' version='' ident
+    local overrides="${WINE_GL_RENDERER:-}${WINE_GL_VENDOR:-}${WINE_GL_VERSION:-}"
+    [[ "$auto" == 1 || -f "$stamp" || -n "$overrides" ]] || return 0
+
+    if [[ -z "${WINE_GL_RENDERER:-}" || -z "${WINE_GL_VENDOR:-}" || -z "${WINE_GL_VERSION:-}" ]]; then
+        if command -v glxinfo >/dev/null && info=$(glxinfo -B 2>/dev/null); then
+            renderer=$(sed -n 's/^OpenGL renderer string: //p' <<<"$info")
             vendor=$(sed -n 's/^OpenGL vendor string: //p' <<<"$info")
             version=$(sed -n 's/^OpenGL version string: //p' <<<"$info")
-            ident="${WINE_GL_VENDOR:-$vendor}|$r|${WINE_GL_VERSION:-$version}" ;;
-    esac
-    if [[ -n "${WINE_GL_RENDERER:-}" ]]; then
-        swl_log "GPU identity for SOLIDWORKS: $WINE_GL_VENDOR / $WINE_GL_RENDERER${WINE_GL_VERSION:+ / $WINE_GL_VERSION}"
-        ident="$WINE_GL_VENDOR|$WINE_GL_RENDERER|${WINE_GL_VERSION:-}"
+        elif [[ "$auto" == 1 && -z "${WINE_GL_RENDERER:-}" ]] && ! command -v glxinfo >/dev/null; then
+            swl_warn "glxinfo (mesa-utils) not found: GPU identity not set"
+        fi
     fi
+    if [[ "$auto" == 1 && -z "${WINE_GL_RENDERER:-}" ]]; then
+        case "$renderer" in
+            *radeonsi*|*Radeon*|AMD*)
+                # SOLIDWORKS matches the "4.6.<build>" part of AMD's Windows version against
+                # its allow-list. The default matches Adrenalin 26.10.1.
+                export WINE_GL_VENDOR="ATI Technologies Inc." WINE_GL_RENDERER="${renderer%% (*}" SWL_RV_FAMILY=R420
+                export WINE_GL_VERSION="${SWL_AMD_GL_VERSION:-4.6.261008 Compatibility Profile Context 26.10.1.261008}" ;;
+            *Intel*)
+                local intel_renderer=${renderer#Mesa }
+                export WINE_GL_VENDOR="Intel" WINE_GL_RENDERER="${intel_renderer%% (*}" SWL_RV_FAMILY=Other ;;
+        esac
+    fi
+    overrides="${WINE_GL_RENDERER:-}${WINE_GL_VENDOR:-}${WINE_GL_VERSION:-}"
+    # A prefix using the native GPU for the first time has no override to invalidate.
+    [[ -f "$stamp" || -n "$overrides" ]] || return 0
+    renderer=${WINE_GL_RENDERER:-$renderer}
+    [[ -n "$renderer" ]] || return 0
+    vendor=${WINE_GL_VENDOR:-$vendor}
+    version=${WINE_GL_VERSION:-$version}
+    if [[ -n "$overrides" ]]; then
+        swl_log "GPU identity for SOLIDWORKS: $vendor / $renderer${version:+ / $version}"
+    fi
+    ident="$vendor|$renderer|$version"
+
     # SOLIDWORKS caches its graphics validation in AllowList\Current and only redoes it when the
     # vendor or renderer change: clear it whenever the identity we present changes.
     if [[ "$(cat "$stamp" 2>/dev/null)" != "$ident" ]]; then
