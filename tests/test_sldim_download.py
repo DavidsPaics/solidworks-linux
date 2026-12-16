@@ -12,7 +12,12 @@ from unittest.mock import Mock, patch
 driver_path = Path(__file__).resolve().parents[1] / "scripts" / "sldim_driver.py"
 spec = importlib.util.spec_from_file_location("sldim_driver", driver_path)
 driver = importlib.util.module_from_spec(spec)
-with patch.dict(sys.modules, {"cdp": ModuleType("cdp")}):
+transport = ModuleType("websocket")
+transport.WebSocketException = type("WebSocketException", (Exception,), {})
+cdp_spec = importlib.util.spec_from_file_location("cdp", driver_path.parents[1] / "tests/cdp.py")
+cdp = importlib.util.module_from_spec(cdp_spec)
+with patch.dict(sys.modules, {"cdp": cdp, "websocket": transport}):
+    cdp_spec.loader.exec_module(cdp)
     spec.loader.exec_module(driver)
 
 COMPLETION = "Successfully downloaded all files\r\n"
@@ -29,7 +34,7 @@ class DownloadCompletionTests(unittest.TestCase):
         with self.log.open("a", encoding="utf-16-le") as file:
             file.write("Retry started\r\n")
         manager = Mock()
-        manager.text.side_effect = SystemExit("sldIM page not reachable")
+        manager.text.side_effect = TimeoutError("sldIM page not reachable")
         with patch.object(driver.time, "sleep"), patch.object(driver, "log"):
             self.assertEqual(driver.watch(manager, self.args), 3)
 
@@ -37,7 +42,7 @@ class DownloadCompletionTests(unittest.TestCase):
         with self.log.open("a", encoding="utf-16-le") as file:
             file.write(COMPLETION)
         manager = Mock()
-        manager.text.side_effect = SystemExit("sldIM page not reachable")
+        manager.text.side_effect = TimeoutError("sldIM page not reachable")
         with patch.object(driver.time, "sleep"), patch.object(driver, "log"):
             self.assertEqual(driver.watch(manager, self.args), 0)
 
@@ -52,6 +57,49 @@ class DownloadCompletionTests(unittest.TestCase):
         with patch.object(driver.time, "sleep"), patch.object(driver, "log"):
             self.assertEqual(driver.watch(manager, self.args), 0)
         self.assertEqual(manager.text.call_count, 2)
+
+    def test_summary_that_never_starts_download_fails(self):
+        manager = Mock()
+        manager.text.return_value = "Summary\nDownload only"
+        with patch.object(driver.time, "sleep"), patch.object(driver, "log"):
+            self.assertEqual(driver.watch(manager, self.args, start_deadline=0), 1)
+
+
+class DownloadSetupTests(unittest.TestCase):
+    def setUp(self):
+        self.args = SimpleNamespace(im_log_dir=None, port=9222, accept_eula=True)
+        self.manager = Mock()
+        self.manager.wait_heading.return_value = "Summary"
+
+    def test_download_only_must_be_confirmed_before_pressing_download(self):
+        self.manager.text.return_value = "Summary\nInstall on this computer"
+        with patch.object(driver, "dismiss_reboot_warning"), patch.object(driver, "log"):
+            self.assertEqual(driver.do_download(self.args, self.manager), 1)
+        self.manager.button.assert_called_once_with(driver.BTN_BACK_TO_SUMMARY)
+
+    def test_licence_must_be_checked_before_pressing_download(self):
+        self.manager.text.return_value = "Summary\nDownload only"
+        self.manager.read.return_value = False
+        with patch.object(driver, "dismiss_reboot_warning"), patch.object(driver, "log"):
+            self.assertEqual(driver.do_download(self.args, self.manager), 1)
+        self.manager.checkbox.assert_called_once_with(driver.CHK_LICENSE, True)
+        self.manager.button.assert_not_called()
+
+
+class PageReplacementTests(unittest.TestCase):
+    def test_navigation_is_not_replayed_when_webview_closes(self):
+        previous, following = Mock(), Mock()
+        previous.eval.side_effect = ConnectionError("page closed")
+        following.eval.return_value = "Summary\nDownload only"
+        manager = driver.IM(9222)
+        manager.page = previous
+        with patch.object(driver.time, "sleep"), patch.object(cdp, "pick"), \
+                patch.object(cdp, "Page", return_value=following):
+            manager.button(driver.BTN_NEXT)
+            self.assertEqual(manager.wait_heading(r"Summary"), "Summary")
+        previous.eval.assert_called_once()
+        previous.close.assert_called_once()
+        self.assertEqual(following.eval.call_args.args, (driver.TEXT,))
 
 
 if __name__ == "__main__":
