@@ -46,10 +46,12 @@ class MsiResultTests(unittest.TestCase):
 [[ $1 == msiexec && $5 == /norestart && $6 == '/l*v' ]]
 [[ $(stat -c '%a' "$(dirname "$7")") == 700 ]]
 result=1
-if [[ ${MSI_EXIT:-0} == 67 ]]; then result=0; fi
+rc=${MSI_EXIT:-0}
+if [[ $3 == */eDrawings/eDrawings.msi ]]; then rc=${EDRAWINGS_EXIT:-$rc}; fi
+if [[ $rc == 67 ]]; then result=0; fi
 printf 'Action ended 01:02:03: INSTALL. Return value %s.\n' "$result" > "$7"
 printf 'SOLIDWORKSSERIALNUMBER=test-only\n' >> "$7"
-exit "${MSI_EXIT:-0}"
+exit "$rc"
 ''',
         }
         for name, body in scripts.items():
@@ -87,6 +89,19 @@ exit "${MSI_EXIT:-0}"
         output = self.run_installer("core", "flow", status=1)
         self.assertIn("flow: MSI not found in media:", output)
         self.assertFalse(self.logs.exists())
+
+    def test_explicit_product_failure_fails_but_default_optional_product_warns(self):
+        drawing_msi = self.media / "eDrawings/eDrawings.msi"
+        drawing_msi.parent.mkdir()
+        drawing_msi.touch()
+        self.env["EDRAWINGS_EXIT"] = "67"
+        output = self.run_installer("edrawings", status=1)
+        self.assertIn("edrawings MSI failed with exit 67", output)
+        self.assertNotIn("installed. Next", output)
+
+        output = self.run_installer()
+        self.assertIn("edrawings MSI failed with exit 67", output)
+        self.assertIn("installed. Next", output)
 
 
 if __name__ == "__main__":

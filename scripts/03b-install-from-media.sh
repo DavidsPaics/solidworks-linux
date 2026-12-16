@@ -61,7 +61,10 @@ find_msi() {  # find_msi <product> -> relative path of its MSI, or nothing
     return 0
 }
 
-if (($#)); then PRODUCTS=("$@")
+explicit_products=0
+if (($#)); then
+    explicit_products=1
+    PRODUCTS=("$@")
     for p in "${PRODUCTS[@]}"; do
         [[ -n "$p" && -n "${MSIS[$p]:-}" ]] || swl_die "unknown product: $p"
     done
@@ -152,14 +155,16 @@ run_msi() (  # run_msi <msi windows path> <name> [properties...]
         rm -f -- "$log"
     fi
     swl_log "$name: msiexec exit $rc (summary: $log.summary)"
-    if [[ "$name" == SOLIDWORKS ]]; then
-        case $rc in
-            # POSIX exposes the low byte. Windows 1641 and 3010 also mean success.
-            0|105|194) ;;
-            *) swl_die "SOLIDWORKS MSI failed with exit $rc (see $log.summary)" ;;
-        esac
-    fi
-    return 0
+    case $rc in
+        # POSIX exposes the low byte. Windows 1641 and 3010 also mean success.
+        0|105|194) ;;
+        *)
+            if [[ "$name" == SOLIDWORKS || $explicit_products == 1 ]]; then
+                swl_die "$name MSI failed with exit $rc (see $log.summary)"
+            fi
+            swl_warn "$name MSI failed with exit $rc (see $log.summary)"
+            ;;
+    esac
 )
 
 # Runtimes the Installation Manager would install
