@@ -54,49 +54,23 @@ window. Existing scripts with fixed ribbon coordinates still need the display an
 to record those coordinates. A pointer command fails after three seconds if the FIFO has no reader.
 Keyboard commands also time out after three seconds if the target window cannot be activated.
 
-Run the window recovery regression with Xvfb and a disposable Wine prefix. It creates a disabled
-owner window and an off-screen modal dialog, then checks that `winrecover.exe` moves both onto the
-primary display and leaves unrelated windows in place. It checks that minimized windows are shown
-again, maximized windows can be restored to an on-screen position, and an unresponsive window
-doesn't block the rest of the recovery.
+Run the GUI regressions with a MinGW-w64 compiler and the Wine build from `scripts/02-build-wine.sh`.
+Set `SWL_WINE_DIR` if Wine is installed outside `$SWL_DATA/wine-install`. The runner creates and
+removes a disposable prefix and uses a private virtual display. Set `TMPDIR` to a directory with
+at least 2 GB free if `/tmp` is small.
 
 ```bash
-repo=$PWD
-work=$(mktemp -d)
-(
-    set -e
-    cd "$work"
-    x86_64-w64-mingw32-gcc -O2 -o winrecover.exe "$repo/tests/native/winrecover.c" -luser32
-    x86_64-w64-mingw32-gcc -O2 -o test_winrecover.exe "$repo/tests/native/test_winrecover.c" -luser32
-    WINEPREFIX="$work/prefix" WINEDLLOVERRIDES='mscoree,mshtml=' \
-        xvfb-run -a "$repo/bin/sw-wine" wine test_winrecover.exe
-)
+tests/run-gui-smoke.sh --x11
+tests/run-gui-smoke.sh --xwayland
 ```
 
-Run the screen capture regression on an isolated XWayland display of at least 640×480. It checks
-`GetPixel` and `BitBlt` with overlapping opaque, translucent, transparent, and shaped Win32 popups.
-Point `SWL_WINE_DIR` at the patched Wine build if it is outside `$SWL_DATA/wine-install`.
+The X11 mode needs Xvfb, `xvfb-run`, and `xauth`. It checks that `winrecover.exe` brings an
+off-screen modal dialog and its disabled owner back onto the display. It also checks minimized,
+maximized, and unresponsive windows.
 
-```bash
-repo=$PWD
-work=$(mktemp -d)
-(
-    set -e
-    cd "$work"
-    x86_64-w64-mingw32-gcc -O2 -o test_xwayland_screen.exe \
-        "$repo/tests/native/test_xwayland_screen.c" -luser32 -lgdi32
-    export WINEPREFIX="$work/prefix" WINEDLLOVERRIDES='mscoree,mshtml='
-    "$repo/bin/sw-wine" wine test_xwayland_screen.exe
-)
-```
-
-For Weston's kiosk shell, set `Managed=N` for the fixture before running it. Run this command
-inside the same subshell, after exporting `WINEPREFIX`.
-
-```bash
-"$repo/bin/sw-wine" wine reg add \
-    'HKCU\Software\Wine\AppDefaults\test_xwayland_screen.exe\X11 Driver' /v Managed /t REG_SZ /d N /f
-```
+The XWayland mode needs Xwayland and Weston with its headless backend, Pixman renderer, and kiosk
+shell. It checks `GetPixel` and `BitBlt` with overlapping opaque, translucent, transparent, and
+shaped Win32 popups.
 
 ## Roadmap
 
