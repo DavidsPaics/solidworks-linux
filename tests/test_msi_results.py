@@ -23,12 +23,13 @@ class MsiResultTests(unittest.TestCase):
         msi.parent.mkdir(parents=True)
         msi.touch()
         self.logs = root / "logs"
+        self.data = root / "data"
         wine = root / "wine"
         tools = wine / "bin"
         tools.mkdir(parents=True)
         self.env = os.environ | {
             "PATH": f"{tools}:/usr/bin:/bin",
-            "SWL_DATA": str(root / "data"),
+            "SWL_DATA": str(self.data),
             "SWL_LOGS": str(self.logs),
             "SWL_WINE_DIR": str(wine),
             "SWL_GPU": "all",
@@ -38,6 +39,13 @@ class MsiResultTests(unittest.TestCase):
         }
         self.env.pop("SW_SERIAL_FILE", None)
         scripts = {
+            "cp": r'''
+if [[ ${MSI_COPY_FAIL:-0} == 1 && ${@: -2:1} == */eDrawings.msi ]]; then
+    printf 'unfinished copy' > "${@: -1}"
+    exit 1
+fi
+exec /usr/bin/cp "$@"
+''',
             "msiinfo": r'''
 if [[ $3 == Feature ]]; then
     if [[ $2 == */eDrawings/eDrawings.msi ]]; then
@@ -52,6 +60,7 @@ fi
             "msibuild": ":",
             "winepath": r'''
 if [[ $2 == */.msi-*/* && "${LOG_PATH_EMPTY:-0}" == 1 ]]; then exit 0; fi
+if [[ $2 == */eDrawings.msi && "${MSI_PATH_EMPTY:-0}" == 1 ]]; then exit 0; fi
 printf '%s\n' "$2"
 ''',
             "7z": "exit 1",
@@ -139,6 +148,28 @@ exit "$rc"
         self.assertIn("could not convert the MSI log path for Wine", output)
         self.assertNotIn("installing SOLIDWORKS", output)
         self.assertEqual(list(self.logs.iterdir()), [])
+
+    def test_failed_staging_preserves_previous_msi_for_repair(self):
+        drawing_msi = self.media / "eDrawings/eDrawings.msi"
+        drawing_msi.parent.mkdir()
+        drawing_msi.write_text("previous complete MSI")
+        self.run_installer("edrawings")
+        staged, = self.data.glob("msiwork/media/*/eDrawings/eDrawings.msi")
+        drawing_msi.write_text("updated MSI")
+
+        for failure, message in (("MSI_COPY_FAIL", "could not copy the MSI"),
+                                 ("MSI_PATH_EMPTY", "could not convert the MSI path")):
+            with self.subTest(failure=failure):
+                self.env[failure] = "1"
+                output = self.run_installer("edrawings", status=1)
+                del self.env[failure]
+                self.assertEqual(staged.read_text(), "previous complete MSI")
+                self.assertEqual(list(staged.parent.iterdir()), [staged])
+                self.assertIn(message, output)
+                self.assertNotIn("installing edrawings", output)
+
+        self.run_installer("edrawings")
+        self.assertEqual(staged.read_text(), "updated MSI")
 
 
 if __name__ == "__main__":

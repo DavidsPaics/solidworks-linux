@@ -99,8 +99,8 @@ STAGED_MEDIA="$WORK/media/$media_key"
 
 # A media folder for msiexec: the product folder's files symlinked (read-only media is fine)
 # plus a writable copy of the MSI, so table changes never touch the media.
-stage() {  # stage <relative msi path> -> prints the staged MSI's Windows path
-    local rel="$1" src dst name f target
+stage() (  # stage <relative msi path> -> prints the staged MSI's Windows path
+    local rel="$1" src dst name f target copy windows_path
     src="$MEDIA/$(dirname "$rel")"; name="$(basename "$rel")"
     dst="$STAGED_MEDIA/$(dirname "$rel")"
     # a sibling symlink made while staging another product must not be written through (media is read-only input)
@@ -114,10 +114,6 @@ stage() {  # stage <relative msi path> -> prints the staged MSI's Windows path
         if [[ -L "$target" ]]; then ln -sfn "$f" "$target" || return 1
         elif [[ ! -e "$target" ]]; then ln -s "$f" "$target" || return 1; fi
     done
-    # Do not copy through a previous symlink, and keep other staged MSIs in this directory.
-    rm -f "$dst/$name" || return 1
-    cp "$src/$name" "$dst/$name" || return 1
-    chmod u+w "$dst/$name" || return 1
     # the rest of the media next to it (symlinks): custom actions look for sibling folders, e.g. the
     # Toolbox updater finds the standards' zips in Toolbox/ beside swwi/
     for f in "$MEDIA"/*; do
@@ -126,8 +122,16 @@ stage() {  # stage <relative msi path> -> prints the staged MSI's Windows path
         if [[ -L "$target" ]]; then ln -sfn "$f" "$target" || return 1
         elif [[ ! -e "$target" ]]; then ln -s "$f" "$target" || return 1; fi
     done
-    winepath -w "$dst/$name"
-}
+    if ! windows_path=$(winepath -w "$dst/$name") || [[ -z "$windows_path" ]]; then
+        swl_die "$rel: could not convert the MSI path for Wine"
+    fi
+    # Keep the previous repair source available until the new copy is complete.
+    copy=$(mktemp -- "$dst/.swl-stage.XXXXXXXX") || swl_die "$rel: could not create an MSI staging file"
+    trap 'rm -f -- "$copy"' EXIT
+    cp -- "$src/$name" "$copy" || swl_die "$rel: could not copy the MSI into $dst"
+    mv -fT -- "$copy" "$dst/$name" || swl_die "$rel: could not replace the staged MSI"
+    printf '%s\n' "$windows_path"
+)
 
 run_msi() (  # run_msi <msi windows path> <name> [properties...]
     local msi="$1" name="$2"; shift 2
