@@ -33,8 +33,9 @@ Linux container.
 
 `tests/api/feature_sweep.vbs` drives the running SOLIDWORKS through COM. Run it with
 `tests/run-api-sweep.sh [output parent]`. Each run prints the path to its own directory with
-`sweep-results.txt` and the saved and exported files. The runner exits with status 1 when checks
-fail and 2 when the sweep cannot complete. On the installer-route install (2026-12-09, Intel),
+`sweep-results.txt` and the saved and exported files. Only one sweep can run per Wine prefix
+because it temporarily changes application preferences. The runner exits with status 1 when
+checks fail and 2 when the sweep cannot complete. On the installer-route install (2026-12-09, Intel),
 all 59 checks passed.
 
 Passing:
