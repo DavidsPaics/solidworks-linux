@@ -79,7 +79,7 @@ win_click() { "$_here/xwin.sh" wclick "$@" && sleep 0.25; }
 sw_key() {
     local w
     w=$(sw_main) || return 1
-    xdotool windowactivate --sync "$w" >/dev/null && xdotool key "$@" && sleep 0.2
+    "$_here/xwin.sh" activate "$w" && xdotool key "$@" && sleep 0.2
 }
 sw_type()   { xdotool type --delay "${SWUI_TYPE_DELAY:-80}" "$1"; }
 

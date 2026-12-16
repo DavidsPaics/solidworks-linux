@@ -43,6 +43,13 @@ case "$1" in
             50) echo 'SOLIDWORKS Open part.sldprt' ;;
             *) exit 1 ;;
         esac ;;
+    windowactivate)
+        case "$ACTIVATION" in
+            hang) exec sleep 30 ;;
+            denied) echo 20 ;;
+            *) echo "$3" ;;
+        esac ;;
+    key) printf 'keys: %s\\n' "$*" ;;
 esac
 """
         )
@@ -86,6 +93,22 @@ esac
         result = self.run_helper("sw_move 5 15")
         self.assertEqual(result.returncode, 1)
         self.assertIn("check that vpointer is running", result.stderr)
+
+    def test_sends_keys_only_after_activation_is_confirmed(self):
+        result = self.run_helper("sw_key Return")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "keys: key Return")
+
+        result = self.run_helper("tests/xwin.sh key '^SOLIDWORKS Design$' Return", ACTIVATION="denied")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("window manager did not activate window 40", result.stderr)
+
+    def test_activation_wait_is_bounded(self):
+        result = self.run_helper("sw_key Return", ACTIVATION="hang")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("window manager did not activate window 40", result.stderr)
 
 
 if __name__ == "__main__":

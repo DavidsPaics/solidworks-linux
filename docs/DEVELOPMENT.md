@@ -52,6 +52,7 @@ selects the largest window titled `SOLIDWORKS Design` by default. Set `SWUI_WIND
 the list when testing one of several instances. Click coordinates are in X11 pixels relative to the
 window. Existing scripts with fixed ribbon coordinates still need the display and DPI settings used
 to record those coordinates. A pointer command fails after three seconds if the FIFO has no reader.
+Keyboard commands also time out after three seconds if the target window cannot be activated.
 
 Run the window recovery regression with Xvfb and a disposable Wine prefix. It creates a disabled
 owner window and an off-screen modal dialog, then checks that `winrecover.exe` moves both onto the

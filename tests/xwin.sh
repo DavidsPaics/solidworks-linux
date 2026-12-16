@@ -5,6 +5,7 @@
 #   tests/xwin.sh shotid <window-id> <out.png>
 #   tests/xwin.sh click <title-regex> <x> <y>   click at window-relative coordinates
 #   tests/xwin.sh key <title-regex> <keys...>   send keys (xdotool syntax) to the window
+#   tests/xwin.sh activate <window-id>         wait for the window manager to activate the window
 #   tests/xwin.sh wclick <window-id> <x> <y> [btn]  click via the virtual pointer (tests/vpointer.py)
 #   tests/xwin.sh wdclick <window-id> <x> <y>       double-click via the virtual pointer
 #   tests/xwin.sh wmove <window-id> <x> <y>         move the virtual pointer
@@ -28,6 +29,14 @@ find_win() {
         if xdotool getwindowname "$w" 2>/dev/null | grep -qE "$re"; then echo "$w"; return; fi
     done
     return 1
+}
+
+activate_window() {
+    local active
+    if ! active=$(timeout 3s xdotool windowactivate --sync "$1" getactivewindow) || [[ "$active" != "$1" ]]; then
+        echo "window manager did not activate window $1" >&2
+        return 1
+    fi
 }
 
 window_geometry() {
@@ -56,7 +65,8 @@ case "$cmd" in
     shot)   w=$(find_win "$1") || { echo "no window matching $1" >&2; exit 1; }; timeout 15 import -window "$w" "$2" ;;
     shotid) timeout 15 import -window "$1" "$2" ;;
     click)  w=$(find_win "$1"); xdotool mousemove --window "$w" "$2" "$3" click 1 ;;
-    key)    w=$(find_win "$1"); shift; xdotool windowactivate --sync "$w" key --window "$w" "$@" ;;
+    key)    w=$(find_win "$1"); shift; activate_window "$w"; xdotool key --window "$w" "$@" ;;
+    activate) activate_window "$1" ;;
     wclick|wdclick|wmove|wdrag)
         [[ -p "${SWL_VP_FIFO:-}" ]] || { echo "SWL_VP_FIFO not set / vpointer not running" >&2; exit 1; }
         w="${1:-}"; shift || true
