@@ -218,9 +218,18 @@ swl_sw_settings() {
 # variable). With SWL_WEBVIEW2_DEBUG_PORT set, WebView2 pages also get a Chrome DevTools port on
 # 127.0.0.1 so scripts can drive them without the mouse (tests/cdp.py). Without it the default
 # arguments from config/wine-tweaks.reg are restored.
+#
+# It also sets the Windows version of msedgewebview2.exe to 7 (as config/wine-tweaks.reg does), so
+# the Installation Manager, which runs before 04-populate-prefix.sh imports that file, gets it too.
+# Reporting Windows 10, Chromium composites into "Intermediate D3D Window" child windows
+# (layered, WS_EX_NOREDIRECTIONBITMAP) that Wine never shows: the page renders (a DevTools
+# screenshot shows it) but the window stays white, or black once something repaints. Reporting
+# Windows 7, it draws into its own window with GDI, which works.
 swl_webview2_args() {
     local args="--no-sandbox --disable-gpu --disable-gpu-compositing"
     [[ -n "${SWL_WEBVIEW2_DEBUG_PORT:-}" ]] && args+=" --remote-debugging-port=$SWL_WEBVIEW2_DEBUG_PORT --remote-allow-origins=*"
     WINEDEBUG=-all wine reg add 'HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' \
         /v '*' /t REG_SZ /d "$args" /f >/dev/null 2>&1 || true
+    WINEDEBUG=-all wine reg add 'HKCU\Software\Wine\AppDefaults\msedgewebview2.exe' \
+        /v Version /t REG_SZ /d win7 /f >/dev/null 2>&1 || true
 }
