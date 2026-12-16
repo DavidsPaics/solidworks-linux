@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
-# Install SOLIDWORKS on Linux from Dassault's installer, start to finish:
-#
-#   ./install.sh ~/Downloads/SolidWorksSetup2026.exe [--accept-eula] [--no-deps]
-#   ./install.sh --media "/path/to/SOLIDWORKS download" [--no-deps]
-#
-# 1. system packages (sudo)                     scripts/00-install-deps.sh   (skip: --no-deps)
-# 2. patched Wine, built from source            scripts/02-build-wine.sh     (~20 min)
-# 3. Wine prefix with .NET 4.8 and runtimes     scripts/03-setup-prefix.sh   (~20 min)
-# 4. download with the Installation Manager     scripts/03a-download-media.sh (~10 GB)
-# 5. install from the downloaded files          scripts/03b-install-from-media.sh
-# 6. licensing folder, Wine settings, fonts     scripts/04-populate-prefix.sh --no-copy
-# 7. menu entry and file associations           bin/solidworks --install-desktop
-#
-# Every step is skipped when its result already exists, so after a failure just run it again.
-# The serial number is asked for once (or read from the file in $SW_SERIAL_FILE). The licence
-# agreement: without --accept-eula the Installation Manager window waits for you to tick it and
-# press "Download Now"; --accept-eula means you accept the SOLIDWORKS licence agreement.
+# Install SOLIDWORKS from the Installation Manager or existing installation media.
 set -euo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 source "$REPO/lib/common.sh"
+
+usage() {
+    cat <<'EOF'
+Usage
+  ./install.sh SETUP.exe [--accept-eula] [--no-deps]
+  ./install.sh --media DIR [SETUP.exe] [--no-deps]
+
+  --media DIR    Install from existing media. Pass SETUP.exe as well to
+                 remember the media folder for retries with that executable.
+  --accept-eula  Accept the SOLIDWORKS licence agreement for the download.
+  --no-deps      Skip installing the required system packages with sudo.
+
+Set SW_SERIAL_FILE to a private file with your serial number for a
+noninteractive install from existing media.
+EOF
+}
 
 SETUP="" MEDIA="" EULA=() DEPS=1
 while (($#)); do
@@ -28,13 +28,16 @@ while (($#)); do
         --media)
             [[ $# -ge 2 && -n "$2" ]] || swl_die "--media requires a directory"
             MEDIA="$2"; shift ;;
-        -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+        -h|--help) usage; exit 0 ;;
         -*) swl_die "unknown option: $1" ;;
         *) [[ -z "$SETUP" ]] || swl_die "only one setup executable can be specified"; SETUP="$1" ;;
     esac
     shift
 done
-[[ -n "$SETUP" || -n "$MEDIA" ]] || swl_die "usage: $0 <SolidWorksSetupYYYY.exe> [--accept-eula] [--no-deps], or $0 --media DIR [--no-deps]"
+if [[ -z "$SETUP" && -z "$MEDIA" ]]; then
+    usage >&2
+    exit 1
+fi
 if [[ -n "$SETUP" ]]; then
     [[ -f "$SETUP" ]] || swl_die "no such setup executable: $SETUP"
     SETUP="$(readlink -f -- "$SETUP")"
@@ -107,6 +110,8 @@ if [[ $needs_install == 1 ]]; then
         unset serial
         export SW_SERIAL_FILE="$tmp_serial"
     fi
+    serial_length=$(LC_ALL=C tr -cd 'A-Za-z0-9' < "$SW_SERIAL_FILE" | wc -c)
+    [[ $serial_length -eq 24 ]] || swl_die "serial number must contain 24 letters or digits"
 fi
 
 step "2/7 patched Wine"
@@ -121,7 +126,6 @@ if [[ -f "$WINEPREFIX/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.d
     swl_log "already set up: $WINEPREFIX"
 else
     "$REPO/scripts/03-setup-prefix.sh"
-    touch "$WINEPREFIX/.swl-prefix-ready"
 fi
 
 # Bind selections to the setup, core MSI content, and metadata for the media tree.

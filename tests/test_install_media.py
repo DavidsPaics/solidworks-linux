@@ -93,6 +93,17 @@ printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
         self.assertEqual(steps, ["download"])
         self.assertIn("rerun with --media DIR", error)
 
+    def test_help_shows_combined_media_and_setup_usage(self):
+        result = subprocess.run(
+            [self.install, "--help"], cwd=self.root, env=self.env,
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--media DIR [SETUP.exe]", result.stdout)
+        self.assertNotIn("set -euo pipefail", result.stdout)
+        self.assertEqual(result.stderr, "")
+        self.assertFalse(self.trace.exists())
+
     def test_dvd_root_with_spaces_can_be_selected_and_reused_on_retry(self):
         dvd = self.root / "DVD image"
         self.media(dvd, "64bit/SOLIDWORKS/SolidWorks.Msi")
@@ -137,6 +148,18 @@ printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
         steps, error = self.run_install("--media", folder, status=1)
         self.assertEqual(steps, [])
         self.assertIn("Set SW_SERIAL_FILE for a noninteractive install", error)
+
+    def test_bad_serial_length_stops_before_wine_build(self):
+        folder = self.root / "Downloaded media"
+        self.media(folder, "swwi/data/solidworks.msi")
+        (Path(self.env["SWL_WINE_DIR"]) / ".swl-build").unlink()
+        self.script(self.install.parent / "scripts/02-build-wine.sh", 'echo build >> "$TRACE"')
+        serial_file = Path(self.env["SW_SERIAL_FILE"])
+        serial_file.write_text("short fixture")
+        steps, error = self.run_install("--media", folder, status=1)
+        self.assertEqual(steps, [])
+        self.assertIn("serial number must contain 24 letters or digits", error)
+        self.assertNotIn("short fixture", error)
 
     def test_replaced_core_msi_invalidates_cached_selection(self):
         folder = self.root / "Downloaded media"

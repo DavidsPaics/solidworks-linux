@@ -61,6 +61,10 @@ Check *Tools > Add-ins*: add-ins that are off at startup can be turned on there.
 made during installation are logged in `$SWL_DATA/logs/swregister.log`; [STATUS.md](STATUS.md) lists
 which add-ins work.
 
+If eDrawings reports that it cannot load `PresentationFramework.Aero2`, close the apps using the
+prefix and run `scripts/03-setup-prefix.sh` again. It restores the theme assembly from the .NET
+Framework 4.8 installer in the winetricks cache when that file and `7z` are available.
+
 ## Debug channels
 
 | `WINEDEBUG` | Shows |
