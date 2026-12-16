@@ -36,7 +36,9 @@ Linux container.
 `tests/run-api-sweep.sh [output parent]` in the same Wine prefix. Each run prints the path to its own directory with
 `sweep-results.txt` and the saved and exported files. Only one sweep can run per Wine prefix
 because it temporarily changes application preferences. The runner exits with status 1 when
-checks fail and 2 when the sweep cannot complete. On the installer-route install (2026-12-09, Intel),
+checks fail and 2 when the sweep cannot complete. On error the sweep attempts to close its test
+documents and restore the original preferences. Use a fresh output directory when invoking the
+script directly. Existing reports and export files are preserved. On the installer-route install (2026-12-09, Intel),
 all 59 checks passed.
 
 Passing:
