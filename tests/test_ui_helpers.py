@@ -99,6 +99,9 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "keys: key Return")
 
+        result = self.run_helper("tests/xwin.sh activate 0x28")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
         result = self.run_helper("tests/xwin.sh key '^SOLIDWORKS Design$' Return", ACTIVATION="denied")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")

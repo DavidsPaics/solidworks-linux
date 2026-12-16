@@ -32,8 +32,12 @@ find_win() {
 }
 
 activate_window() {
-    local active
-    if ! active=$(timeout 3s xdotool windowactivate --sync "$1" getactivewindow) || [[ "$active" != "$1" ]]; then
+    local target active
+    if [[ ! "$1" =~ ^([0-9]+|0[xX][[:xdigit:]]+)$ ]] || ! printf -v target '%u' "$1" 2>/dev/null; then
+        echo "activate requires a numeric window ID" >&2
+        return 2
+    fi
+    if ! active=$(timeout 3s xdotool windowactivate --sync "$target" getactivewindow) || [[ "$active" != "$target" ]]; then
         echo "window manager did not activate window $1" >&2
         return 1
     fi
@@ -66,7 +70,7 @@ case "$cmd" in
     shotid) timeout 15 import -window "$1" "$2" ;;
     click)  w=$(find_win "$1"); xdotool mousemove --window "$w" "$2" "$3" click 1 ;;
     key)    w=$(find_win "$1"); shift; activate_window "$w"; xdotool key --window "$w" "$@" ;;
-    activate) activate_window "$1" ;;
+    activate) activate_window "${1:-}" ;;
     wclick|wdclick|wmove|wdrag)
         [[ -p "${SWL_VP_FIFO:-}" ]] || { echo "SWL_VP_FIFO not set / vpointer not running" >&2; exit 1; }
         w="${1:-}"; shift || true
