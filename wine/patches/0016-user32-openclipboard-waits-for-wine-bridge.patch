@@ -1,10 +1,9 @@
 Subject: user32: Wait in OpenClipboard while Wine's clipboard bridge holds the clipboard
 
 diff --git a/dlls/user32/clipboard.c b/dlls/user32/clipboard.c
-index 4a05d40..33d51da 100644
 --- a/dlls/user32/clipboard.c
 +++ b/dlls/user32/clipboard.c
-@@ -587,8 +587,32 @@ INT WINAPI GetClipboardFormatNameA( UINT format, LPSTR buffer, INT maxlen )
+@@ -587,8 +587,41 @@
  /**************************************************************************
   *		OpenClipboard (USER32.@)
   */
@@ -19,21 +18,31 @@ index 4a05d40..33d51da 100644
 +
  BOOL WINAPI OpenClipboard( HWND hwnd )
  {
-+    unsigned int i;
+-    return NtUserOpenClipboard( hwnd, 0 );
++    ULONGLONG deadline, now;
++    DWORD error;
 +    MSG msg;
++
++    if (NtUserOpenClipboard( hwnd, 0 )) return TRUE;
++    error = GetLastError();
 +
 +    /* Wine's clipboard bridge (the __wine_clipboard_manager window in explorer.exe, which Windows
 +     * doesn't have) opens the clipboard for a moment whenever it syncs with the host desktop.
 +     * Programs that write the clipboard twice in a row, such as callers of OleSetClipboard, then
 +     * fail with CLIPBRD_E_CANT_OPEN. Wait for the bridge (up to 2 s) instead, letting sent messages
-+     * through, since it may be waiting for this thread to render a format. */
-+    for (i = 0; i < 200; i++)
++     * through, since it may be waiting for this thread to render a format. A sent message can wake
++     * the wait immediately, so check elapsed time instead of counting retries. */
++    deadline = GetTickCount64() + 2000;
++    while (held_by_wine_clipboard_manager())
 +    {
-+        if (NtUserOpenClipboard( hwnd, 0 )) return TRUE;
-+        if (!held_by_wine_clipboard_manager()) return FALSE;
-+        MsgWaitForMultipleObjects( 0, NULL, FALSE, 10, QS_SENDMESSAGE );
++        now = GetTickCount64();
++        if (now >= deadline) break;
++        MsgWaitForMultipleObjects( 0, NULL, FALSE, min( 10, deadline - now ), QS_SENDMESSAGE );
 +        PeekMessageW( &msg, 0, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE );
++        if (NtUserOpenClipboard( hwnd, 0 )) return TRUE;
++        error = GetLastError();
 +    }
-     return NtUserOpenClipboard( hwnd, 0 );
++    SetLastError( error );
++    return FALSE;
  }
  

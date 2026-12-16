@@ -10,8 +10,10 @@ Patch 0013 keeps Wine's display layout while no monitor is attached, which preve
 still happens:
 
 ```bash
-bin/sw-recover            # restore and re-show every SOLIDWORKS window on the primary monitor
+bin/sw-recover            # bring SOLIDWORKS windows and their dialogs onto the primary monitor
 ```
+
+If a window is unresponsive, the helper reports it and continues recovering the other windows.
 
 If Wine's monitor layout itself is wrong (check with `tests/native/monitors.c`, built with mingw), save
 your work if you can and restart SOLIDWORKS. `sw-recover` deliberately does not reset display settings:
