@@ -19,9 +19,10 @@ doing so can persist a wrong layout.
 
 ## A second title bar under the window manager's title bar
 
-Wine's DPI changed while a wineserver was running (monitor DPI and system DPI disagree). Close everything
-running in the prefix (`bin/sw-wine wineserver -k`) and start again: the launcher applies the DPI before
-the wineserver starts. Force a value with `SWL_DPI=144 bin/solidworks`.
+Monitor and system DPI can disagree if Wine's DPI changed while the server was running. Save your
+work, close the apps in the Wine prefix, and start SOLIDWORKS again. The launcher applies the new
+DPI and restarts the server once only background services are running. Set an explicit value with
+`SWL_DPI=144 bin/solidworks`.
 
 ## Black viewport
 
