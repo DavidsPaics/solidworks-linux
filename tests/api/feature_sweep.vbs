@@ -18,10 +18,11 @@ Const swInputDimValOnCreate = 10, swAutoNormalToSketchMode = 477
 Const PI2 = 6.283185307179586
 
 Dim sw, tmplPart, tmplAsm, tmplDrw, outDir, fso, logf, nPass, nFail, oldInputDim, oldNormalToSketch
-Dim restoreInputDim, restoreNormalToSketch
+Dim restoreInputDim, restoreNormalToSketch, connected
 
 Sub RunSweep()
-    Set sw = CreateObject("SldWorks.Application")
+    Set sw = GetObject(, "SldWorks.Application")
+    connected = True
     Set fso = CreateObject("Scripting.FileSystemObject")
     outDir = WScript.Arguments(0)
     If Not fso.FolderExists(outDir) Then fso.CreateFolder outDir
@@ -497,6 +498,7 @@ If restoreNormalToSketch Then
     If Not RestoreToggle(swAutoNormalToSketchMode, oldNormalToSketch, "automatic sketch view rotation") Then restored = False
 End If
 If sweepError <> "" Or Not restored Then
+    If Not connected Then WScript.Echo "Start SOLIDWORKS in this Wine prefix and wait for its main window. The sweep requires Wine patch 0019."
     If sweepError <> "" Then WScript.Echo "API sweep stopped " & sweepError
     If IsObj(logf) Then logf.Close
     WScript.Quit 2

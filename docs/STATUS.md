@@ -31,8 +31,9 @@ Linux container.
 
 ## API feature sweep
 
-`tests/api/feature_sweep.vbs` drives the running SOLIDWORKS through COM. Run it with
-`tests/run-api-sweep.sh [output parent]`. Each run prints the path to its own directory with
+`tests/api/feature_sweep.vbs` drives the running SOLIDWORKS through COM. Build Wine with patch
+0019, start SOLIDWORKS with `bin/solidworks`, and wait for its main window before running
+`tests/run-api-sweep.sh [output parent]` in the same Wine prefix. Each run prints the path to its own directory with
 `sweep-results.txt` and the saved and exported files. Only one sweep can run per Wine prefix
 because it temporarily changes application preferences. The runner exits with status 1 when
 checks fail and 2 when the sweep cannot complete. On the installer-route install (2026-12-09, Intel),

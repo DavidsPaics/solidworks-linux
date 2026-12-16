@@ -33,8 +33,8 @@ SOLIDWORKS is best driven through its COM API:
   (late binding with `InvokeMember`). Compile with the prefix's
   `C:\windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`.
 - `tests/dotnet/apisig.cs` prints method signatures and enum values from the interop assemblies.
-- `CreateObject("SldWorks.Application")` starts a new SOLIDWORKS when none is registered yet: never
-  poll with it while SOLIDWORKS is starting.
+- `GetObject(, "SldWorks.Application")` attaches to the running session once SOLIDWORKS registers
+  its COM object. The VBScript tools use this form, supported by Wine patch 0019.
 - SOLIDWORKS 2026 turns the view normal to each new sketch, which breaks `SelectByID2` picks by
   coordinates; scripts turn `swAutoNormalToSketchMode` (477) off.
 - Write angles to full precision (2π = `6.283185307179586`). A truncated 2π leaves "full" revolves
