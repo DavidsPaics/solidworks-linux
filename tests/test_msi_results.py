@@ -38,9 +38,22 @@ class MsiResultTests(unittest.TestCase):
         }
         self.env.pop("SW_SERIAL_FILE", None)
         scripts = {
-            "msiinfo": 'if [[ $3 == Feature ]]; then printf "\\n\\n\\nCore\\n"; fi',
+            "msiinfo": r'''
+if [[ $3 == Feature ]]; then
+    if [[ $2 == */eDrawings/eDrawings.msi ]]; then
+        case ${DRAWING_FEATURES:-valid} in
+            missing) exit 1 ;;
+            empty) printf '\n\n\n'; exit 0 ;;
+        esac
+    fi
+    printf '\n\n\nCore\n'
+fi
+''',
             "msibuild": ":",
-            "winepath": 'printf "%s\\n" "$2"',
+            "winepath": r'''
+if [[ $2 == */.msi-*/* && "${LOG_PATH_EMPTY:-0}" == 1 ]]; then exit 0; fi
+printf '%s\n' "$2"
+''',
             "7z": "exit 1",
             "wine": r'''
 [[ $1 == msiexec && $5 == /norestart && $6 == '/l*v' ]]
@@ -102,6 +115,30 @@ exit "$rc"
         output = self.run_installer()
         self.assertIn("edrawings MSI failed with exit 67", output)
         self.assertIn("installed. Next", output)
+
+    def test_unreadable_or_empty_features_never_start_the_package(self):
+        drawing_msi = self.media / "eDrawings/eDrawings.msi"
+        drawing_msi.parent.mkdir()
+        drawing_msi.touch()
+        for state in ("missing", "empty"):
+            with self.subTest(state=state):
+                self.env["DRAWING_FEATURES"] = state
+                output = self.run_installer("edrawings", status=1)
+                self.assertIn("edrawings: could not read the MSI feature list", output)
+                self.assertNotIn("installing edrawings", output)
+                self.assertNotIn("installed. Next", output)
+
+        output = self.run_installer()
+        self.assertIn("edrawings: could not read the MSI feature list", output)
+        self.assertIn("installed. Next", output)
+        self.assertFalse((self.logs / "msi-edrawings.log.summary").exists())
+
+    def test_empty_log_path_stops_before_launching_msiexec(self):
+        self.env["LOG_PATH_EMPTY"] = "1"
+        output = self.run_installer("core", status=1)
+        self.assertIn("could not convert the MSI log path for Wine", output)
+        self.assertNotIn("installing SOLIDWORKS", output)
+        self.assertEqual(list(self.logs.iterdir()), [])
 
 
 if __name__ == "__main__":

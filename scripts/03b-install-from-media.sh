@@ -137,7 +137,9 @@ run_msi() (  # run_msi <msi windows path> <name> [properties...]
     log_dir=$(mktemp -d -- "$SWL_LOGS/.msi-$name.XXXXXXXX")
     trap 'rm -rf -- "$log_dir"' EXIT
     raw_log="$log_dir/$(basename "$log")"
-    log_path=$(winepath -w "$raw_log")
+    if ! log_path=$(winepath -w "$raw_log") || [[ -z "$log_path" ]]; then
+        swl_die "$name: could not convert the MSI log path for Wine"
+    fi
     swl_log "installing $name"
     local rc=0
     wine msiexec /i "$msi" /qn /norestart /l*v "$log_path" "$@" || rc=$?
@@ -179,8 +181,18 @@ if ! compgen -G "$WV2/*/msedgewebview2.exe" >/dev/null && [[ -f "$MEDIA/sldim/Mi
     wine "$MEDIA/sldim/MicrosoftEdgeWebView2RuntimeInstallerX64.exe" /silent /install || true
 fi
 
-all_features() {  # all_features <msi> -> every feature name, comma-separated
-    msiinfo export "$1" Feature | awk -F'\t' 'NR>3 && $1 != "" {print $1}' | paste -sd,
+install_features() {  # install_features <msi windows path> <staged msi> <name> [properties...]
+    local msi="$1" staged="$2" name="$3" features; shift 3
+    if ! features=$(msiinfo export "$staged" Feature | awk -F'\t' 'NR>3 && $1 != "" {print $1}' | paste -sd,) ||
+       [[ -z "$features" ]]; then
+        local reason="$name: could not read the MSI feature list from $staged"
+        if [[ "$name" == SOLIDWORKS || $explicit_products == 1 ]]; then
+            swl_die "$reason"
+        fi
+        swl_warn "$reason"
+        return 0
+    fi
+    run_msi "$msi" "$name" ADDLOCAL="$features" "$@"
 }
 
 set_prop() {  # set_prop <msi> <property> <value>: insert or update a Property row
@@ -213,7 +225,7 @@ install_addin() {  # install_addin <relative msi path> <name>
     if [[ -n "$dir" && "$dir" != "." ]]; then
         set_prop "$P" INSTALLDIR "C:\\Program Files\\SOLIDWORKS Corp\\$dir\\"
     fi
-    run_msi "$m" "$name" ADDLOCAL="$(all_features "$P")"
+    install_features "$m" "$P" "$name"
 }
 
 install_core() {
@@ -241,7 +253,7 @@ install_core() {
     # ",i386_Treehouse" to ADDLOCAL, and Wine's msi honours ALL only when it is the whole value
     # ("ALL,i386_Treehouse" selects nothing and the install "succeeds" without copying a file).
     # The Installation Manager passes an explicit feature list too.
-    run_msi "$m" SOLIDWORKS ADDLOCAL="$(all_features "$P")" SOLIDWORKSSERIALNUMBER="$SW_SERIAL" OFFICEOPTION=3
+    install_features "$m" "$P" SOLIDWORKS SOLIDWORKSSERIALNUMBER="$SW_SERIAL" OFFICEOPTION=3
 
     local swdir="$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS" zip
     [[ -f "$swdir/SLDWORKS.exe" ]] || swl_die "SOLIDWORKS was not installed (see $SWL_LOGS/msi-SOLIDWORKS.log.summary)"
@@ -293,7 +305,7 @@ for p in "${PRODUCTS[@]}"; do
                 m=$(stage PreReqs/VBA/vba71_1033.msi)
                 run_msi "$m" VBA-1033
             fi ;;
-        cef|loginmgr|edrawings) m=$(stage "$rel"); run_msi "$m" "$p" ADDLOCAL="$(all_features "$STAGED_MEDIA/$rel")" ;;
+        cef|loginmgr|edrawings) m=$(stage "$rel"); install_features "$m" "$STAGED_MEDIA/$rel" "$p" ;;
         *) install_addin "$rel" "$p" ;;
     esac
 done
