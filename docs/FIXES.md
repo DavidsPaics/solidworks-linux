@@ -82,6 +82,8 @@ WebView2 runtime installer. sldIM draws every page in WebView2 and takes input t
 The downloader checks that port 9222 is free on `127.0.0.1` before unpacking or starting sldIM.
 Set `SWL_WEBVIEW2_DEBUG_PORT` to another free port if needed. The driver connects directly to that
 endpoint for discovery and page control.
+The WebSocket client omits the browser Origin header, so WebView2 can keep its default
+origin checks on the debugging port.
 One download can use a prefix at a time. Close running Windows programs before the download
 so the simulated reboot can finish safely.
 

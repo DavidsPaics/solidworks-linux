@@ -310,7 +310,7 @@ swl_sw_settings() {
 # Windows 7, it draws into its own window with GDI, which works.
 swl_webview2_args() {
     local args="--no-sandbox --disable-gpu --disable-gpu-compositing"
-    [[ -n "${SWL_WEBVIEW2_DEBUG_PORT:-}" ]] && args+=" --remote-debugging-port=$SWL_WEBVIEW2_DEBUG_PORT --remote-allow-origins=*"
+    [[ -n "${SWL_WEBVIEW2_DEBUG_PORT:-}" ]] && args+=" --remote-debugging-port=$SWL_WEBVIEW2_DEBUG_PORT"
     WINEDEBUG=-all wine reg add 'HKCU\Software\Wine\AppDefaults\msedgewebview2.exe' \
         /v Version /t REG_SZ /d win7 /f >/dev/null 2>&1 || return
     WINEDEBUG=-all wine reg add 'HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' \
