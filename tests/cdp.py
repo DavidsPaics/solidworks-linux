@@ -4,7 +4,7 @@ Chrome DevTools Protocol instead of the mouse.
 
 WebView2 opens a DevTools port when the browser arguments contain --remote-debugging-port
 (scripts set it through the WebView2 AdditionalBrowserArguments policy; see lib/common.sh,
-swl_webview2_debug). Wine shares the host network, so the port is reachable from Linux.
+swl_webview2_args). Wine shares the host network, so the port is reachable from Linux.
 
   cdp.py [--port 9222] list                     pages with their ids, titles and URLs
   cdp.py [--port 9222] eval  <js> [--page RE]   evaluate JavaScript, print the JSON result
@@ -15,11 +15,12 @@ swl_webview2_debug). Wine shares the host network, so the port is reachable from
 --page selects the first page whose title or URL matches the regular expression.
 Needs the websocket-client module ($SWL_DATA/venv).
 """
-import argparse, base64, json, math, re, sys, time, urllib.request
+import argparse, base64, http.client, json, math, re, socket, sys, time
+from urllib.parse import urlsplit
 
 import websocket
 
-TRANSPORT_ERRORS = (OSError, websocket.WebSocketException, json.JSONDecodeError)
+TRANSPORT_ERRORS = (OSError, http.client.HTTPException, websocket.WebSocketException, json.JSONDecodeError)
 DEFAULT_TIMEOUT = 60
 
 
@@ -31,8 +32,19 @@ def remaining(deadline):
 
 
 def pages(port, *, timeout=5):
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=timeout) as r:
-        return [p for p in json.load(r) if p.get("type") == "page"]
+    # Connect directly. The installer sends its serial over the resulting DevTools session.
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        connection.request("GET", "/json/list")
+        with connection.getresponse() as response:
+            if response.status != 200:
+                raise ConnectionError(f"DevTools discovery returned HTTP {response.status}")
+            targets = json.load(response)
+    finally:
+        connection.close()
+    if not isinstance(targets, list):
+        raise ConnectionError("invalid DevTools discovery response")
+    return [p for p in targets if isinstance(p, dict) and p.get("type") == "page"]
 
 
 def pick(port, pat, *, timeout=5):
@@ -45,9 +57,27 @@ def pick(port, pat, *, timeout=5):
 
 
 class Page:
-    def __init__(self, page, *, timeout=DEFAULT_TIMEOUT):
-        self.ws = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=timeout,
-                                              suppress_origin=True)
+    def __init__(self, page, *, port, timeout=DEFAULT_TIMEOUT):
+        address = page.get("webSocketDebuggerUrl")
+        if not isinstance(address, str):
+            raise ConnectionError("DevTools page has no WebSocket URL")
+        try:
+            url = urlsplit(address)
+            valid = (url.scheme == "ws" and url.hostname in ("127.0.0.1", "localhost")
+                     and url.port == port and url.username is None and not url.fragment
+                     and url.path.startswith("/devtools/page/"))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ConnectionError("DevTools page returned a WebSocket URL outside the discovery endpoint")
+        address = url._replace(netloc=f"127.0.0.1:{port}").geturl()
+        sock = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+        try:
+            self.ws = websocket.create_connection(address, timeout=timeout, suppress_origin=True,
+                                                  socket=sock, redirect_limit=0)
+        except BaseException:
+            sock.close()
+            raise
         self.n = 0
 
     def close(self):
@@ -92,6 +122,8 @@ def main():
     ap.add_argument("cmd", choices=["list", "eval", "text", "shot", "wait"])
     ap.add_argument("arg", nargs="?")
     a = ap.parse_args()
+    if not 1 <= a.port <= 65535:
+        ap.error("--port must be between 1 and 65535")
     if not math.isfinite(a.timeout) or a.timeout <= 0:
         ap.error("--timeout must be a positive number of seconds")
     if a.cmd in ("eval", "shot", "wait") and a.arg is None:
@@ -102,7 +134,7 @@ def main():
             print(p["id"], "|", p.get("title", ""), "|", p.get("url", ""))
         return
     target = pick(a.port, a.page, timeout=min(5, remaining(deadline)))
-    with Page(target, timeout=remaining(deadline)) as pg:
+    with Page(target, port=a.port, timeout=remaining(deadline)) as pg:
         if a.cmd == "eval":
             print(json.dumps(pg.eval(a.arg, deadline=deadline), indent=1))
         elif a.cmd == "text":

@@ -79,6 +79,9 @@ Applied on every start:
 WebView2 runtime installer. sldIM draws every page in WebView2 and takes input through
 `chrome.webview.postMessage`; the driver calls the page's own functions (`OnHTML_BUTTON`, `OnHTML_RADIO`,
 `OnHTML_EDIT`, …) over the Chrome DevTools Protocol, so no mouse is needed.
+The downloader checks that port 9222 is free on `127.0.0.1` before unpacking or starting sldIM.
+Set `SWL_WEBVIEW2_DEBUG_PORT` to another free port if needed. The driver connects directly to that
+endpoint for discovery and page control.
 
 | Step | Why |
 |---|---|

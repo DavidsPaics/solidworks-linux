@@ -30,6 +30,7 @@ class DownloadMediaTests(unittest.TestCase):
         tools = root / "wine/bin"
         self.script(tools / "wine", ":")
         self.script(tools / "wineserver", ":")
+        self.script(tools / "python3", '[[ $* == "-I - 9222" ]] && exit "${PORT_RC:-0}"')
         self.script(tools / "7z", r'''
 printf 'extract\n' >> "$TRACE"
 printf 'fixture program' > "${3#-o}/sldim\\sldIM.exe"
@@ -43,6 +44,7 @@ exit "$EXTRACT_RC"
             "SWL_DATA": str(self.data),
             "SWL_WINE_DIR": str(tools.parent),
             "SWL_GPU": "all",
+            "SWL_WEBVIEW2_DEBUG_PORT": "9222",
             "SW_SERIAL_FILE": str(serial),
             "TRACE": str(self.trace),
             "WINEPREFIX": str(prefix),
@@ -86,6 +88,11 @@ exit "$EXTRACT_RC"
         self.assertEqual(calls, ["extract"])
         self.assertIn("MicrosoftEdgeWebView2RuntimeInstallerX64.exe not found", error)
         self.assertFalse(list(self.data.glob("im-*")))
+
+    def test_unavailable_devtools_port_stops_before_unpacking(self):
+        self.env["PORT_RC"] = "1"
+        self.assertEqual(self.run_downloader(0, status=1)[0], [])
+        self.assertFalse(self.cache.exists())
 
 
 if __name__ == "__main__":

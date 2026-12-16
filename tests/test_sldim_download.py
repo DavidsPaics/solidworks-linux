@@ -102,5 +102,23 @@ class PageReplacementTests(unittest.TestCase):
         self.assertEqual(following.eval.call_args.args, (driver.TEXT,))
 
 
+class DevToolsEndpointTests(unittest.TestCase):
+    def test_websocket_stays_on_the_discovery_port(self):
+        with patch.object(transport, "create_connection", create=True) as connect, \
+             patch.object(cdp.socket, "create_connection") as connect_socket:
+            for url in ("ws://127.0.0.1:9223/devtools/page/123",
+                        "ws://192.0.2.1:9222/devtools/page/123",
+                        "ws://user@127.0.0.1:9222/devtools/page/123"):
+                with self.subTest(url=url), self.assertRaises(ConnectionError):
+                    cdp.Page({"webSocketDebuggerUrl": url}, port=9222)
+            connect.assert_not_called()
+            connect_socket.assert_not_called()
+            cdp.Page({"webSocketDebuggerUrl": "ws://localhost:9222/devtools/page/123"}, port=9222)
+            connect_socket.assert_called_once_with(("127.0.0.1", 9222), timeout=cdp.DEFAULT_TIMEOUT)
+            connect.assert_called_once_with("ws://127.0.0.1:9222/devtools/page/123",
+                                            timeout=cdp.DEFAULT_TIMEOUT, suppress_origin=True,
+                                            socket=connect_socket.return_value, redirect_limit=0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -301,5 +301,5 @@ swl_webview2_args() {
     local args="--no-sandbox --disable-gpu --disable-gpu-compositing"
     [[ -n "${SWL_WEBVIEW2_DEBUG_PORT:-}" ]] && args+=" --remote-debugging-port=$SWL_WEBVIEW2_DEBUG_PORT --remote-allow-origins=*"
     WINEDEBUG=-all wine reg add 'HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' \
-        /v '*' /t REG_SZ /d "$args" /f >/dev/null 2>&1 || true
+        /v '*' /t REG_SZ /d "$args" /f >/dev/null 2>&1
 }

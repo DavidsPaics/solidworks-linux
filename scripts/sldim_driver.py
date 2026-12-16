@@ -49,7 +49,7 @@ class IM:
         while self.page is None:
             try:
                 target = cdp.pick(self.port, r"content\.html", timeout=min(5, cdp.remaining(deadline)))
-                self.page = cdp.Page(target, timeout=min(5, cdp.remaining(deadline)))
+                self.page = cdp.Page(target, port=self.port, timeout=min(5, cdp.remaining(deadline)))
             except cdp.TRANSPORT_ERRORS:
                 time.sleep(min(2, cdp.remaining(deadline)))
 
@@ -121,7 +121,7 @@ def dismiss_reboot_warning(port):
         for p in cdp.pages(port):
             if "HtmlDialog" in p.get("url", ""):
                 deadline = time.monotonic() + 5
-                with cdp.Page(p, timeout=5) as d:
+                with cdp.Page(p, port=port, timeout=5) as d:
                     if re.search(r"reboot is pending", d.eval(TEXT, deadline=deadline) or "", re.I):
                         d.eval("document.getElementById('Button1').click(); 1", deadline=deadline)
                         log("continued past the 'reboot pending' warning")
@@ -281,6 +281,8 @@ def main():
     ap.add_argument("--port", type=int, default=9222)
     ap.add_argument("--im-log-dir", help="folder searched for current-run sldIMLog_*.txt completion messages")
     a = ap.parse_args()
+    if not 1 <= a.port <= 65535:
+        ap.error("--port must be between 1 and 65535")
     im = IM(a.port)
     try:
         sys.exit(do_download(a, im) or 0)

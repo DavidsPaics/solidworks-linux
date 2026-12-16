@@ -22,6 +22,27 @@ shift
 [[ -d "$WINEPREFIX/drive_c/windows" ]] || swl_die "no prefix at $WINEPREFIX (run scripts/03-setup-prefix.sh)"
 command -v 7z >/dev/null || swl_die "7z is required"
 
+export SWL_WEBVIEW2_DEBUG_PORT="${SWL_WEBVIEW2_DEBUG_PORT:-9222}"
+check_debug_port() {
+    python3 -I - "$SWL_WEBVIEW2_DEBUG_PORT" <<'PY'
+import re
+import socket
+import sys
+
+value = sys.argv[1]
+if not re.fullmatch(r"[0-9]{1,5}", value) or not 1 <= int(value) <= 65535:
+    sys.exit("SWL_WEBVIEW2_DEBUG_PORT must be a port number between 1 and 65535")
+try:
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", int(value)))
+except OSError as error:
+    sys.exit(f"DevTools port {value} is unavailable on 127.0.0.1 ({error.strerror}). "
+             "Choose a free SWL_WEBVIEW2_DEBUG_PORT and retry.")
+PY
+}
+check_debug_port
+
 PY="$SWL_DATA/venv/bin/python"
 if [[ ! -x "$PY" ]] || ! "$PY" -c 'import websocket' 2>/dev/null; then
     swl_log "creating Python venv (websocket-client, regipy)"
@@ -31,14 +52,20 @@ fi
 
 # The serial number: from a file, or prompted for into a private temporary file
 tmp_serial=""
+debug_policy_touched=0
+cleanup() {
+    if [[ -n "$tmp_serial" ]]; then rm -f -- "$tmp_serial"; fi
+    if [[ $debug_policy_touched == 1 ]]; then
+        SWL_WEBVIEW2_DEBUG_PORT= swl_webview2_args || swl_warn "could not restore the default WebView2 policy"
+    fi
+}
+trap cleanup EXIT
 if [[ -z "${SW_SERIAL_FILE:-}" ]]; then
     tmp_serial=$(mktemp); chmod 600 "$tmp_serial"
     read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " s; echo
     printf '%s\n' "$s" > "$tmp_serial"; unset s
     SW_SERIAL_FILE="$tmp_serial"
 fi
-trap 'if [[ -n "$tmp_serial" ]]; then rm -f "$tmp_serial"; fi; swl_webview2_args_default' EXIT
-swl_webview2_args_default() { SWL_WEBVIEW2_DEBUG_PORT= swl_webview2_args; }
 
 # 1. unpack the Installation Manager (a self-extracting zip: sldim/ + setup.exe)
 IMDIR="$SWL_DATA/im-$(sha256sum < "$SETUP" | cut -c1-12)"
@@ -106,8 +133,8 @@ fi
 wine wineboot -r >/dev/null 2>&1 || true
 
 # 3. sldIM with a DevTools port on its WebView2
-export SWL_WEBVIEW2_DEBUG_PORT="${SWL_WEBVIEW2_DEBUG_PORT:-9222}"
-swl_webview2_args
+debug_policy_touched=1
+swl_webview2_args || swl_die "could not enable the WebView2 DevTools policy"
 mkdir -p "$SWL_LOGS"
 wine_user="$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"
 IMLOGS="$wine_user/AppData/Roaming/SOLIDWORKS/Installation Logs"
@@ -115,6 +142,7 @@ IMLOGS="$wine_user/AppData/Roaming/SOLIDWORKS/Installation Logs"
 # verified by checksum and kept), so try a few times.
 rc=3
 for attempt in 1 2 3 4; do
+    check_debug_port
     swl_log "starting the Installation Manager, attempt $attempt (log: $SWL_LOGS/sldim.log)"
     (cd "$IMDIR/sldim" && WINEDEBUG=err+all,fixme-all wine sldIM.exe >>"$SWL_LOGS/sldim.log" 2>&1) &
     rc=0
