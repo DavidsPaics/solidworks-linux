@@ -12,6 +12,7 @@ registrations itself, in the tables' order.
 Files are found by name under the prefix's Program Files folders; when a name occurs more than once the
 candidate whose folders match the MSI's Directory table best wins. Prints one line per registration.
 """
+import ntpath
 import os, re, subprocess, sys, tempfile
 from collections import defaultdict
 from contextlib import ExitStack
@@ -211,19 +212,27 @@ def reg_add(key, value, data, typ="REG_SZ"):
         print(f"reg add failed: {key} {value}")
 
 
-def clsid_of(dll):
-    """CLSID whose InprocServer32 is this DLL, from the prefix's system.reg"""
+def registered_servers():
+    """Map installed DLL paths to their CLSIDs in the live 64-bit registry."""
+    root = r"HKEY_LOCAL_MACHINE\Software\Classes\CLSID"
     try:
-        text = open(os.path.join(PREFIX, "system.reg"), encoding="utf-8", errors="replace").read()
-    except OSError:
-        return None
-    name = re.escape(dll.split("\\")[-1])
-    m = re.search(r"\[Software\\\\Classes\\\\CLSID\\\\(\{[0-9A-Fa-f-]+\})\\\\InprocServer32\][^\[]*?@=\"[^\"]*\\\\" + name + r"\"", text, re.I)
-    return m.group(1) if m else None
+        result = subprocess.run([WINE, "reg", "query", root, "/s", "/ve", "/reg:64"],
+                                check=True, capture_output=True, text=True, errors="replace", timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"cannot query 64-bit in-process COM servers: {exc}", file=sys.stderr)
+        return {}
+    inproc = re.compile(re.escape(root) + r"\\(\{[0-9A-F-]{36}\})\\InprocServer32\n"
+                        r"[ \t]+[^\n]+?[ \t]+REG_SZ[ \t]+([^\n]+)", re.IGNORECASE)
+    servers = {}
+    for clsid, dll in inproc.findall(result.stdout):
+        dll = dll.strip().strip('"').removeprefix("\\\\?\\")
+        servers.setdefault(ntpath.normcase(ntpath.normpath(dll)), clsid)
+    return servers
 
 
 def addin_entries():
     sw = r"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS"
+    servers = None
     for title, rel, clsid in ADDINS:
         dll = sw + "\\" + rel
         if not os.path.exists(os.path.join(PREFIX, "drive_c", "Program Files", "SOLIDWORKS Corp", "SOLIDWORKS", *rel.split("\\"))):
@@ -233,7 +242,9 @@ def addin_entries():
             reg_add(r"HKLM\Software\Classes\CLSID" + "\\" + clsid + r"\InprocServer32", None, dll)
             reg_add(r"HKLM\Software\Classes\CLSID" + "\\" + clsid + r"\InprocServer32", "ThreadingModel", "Apartment")
         else:
-            clsid = clsid_of(rel)
+            if servers is None:
+                servers = registered_servers()
+            clsid = servers.get(ntpath.normcase(dll))
         if not clsid:
             print(f"no class registered for {title} ({rel})")
             continue

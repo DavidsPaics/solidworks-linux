@@ -65,6 +65,27 @@ class RegistrationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "SWRegSvr table missing columns Component_"):
                 self.register["registration_jobs"]("invalid.msi", {})
 
+    def test_motion_uses_the_live_64_bit_class_at_its_installed_path(self):
+        root = r"HKEY_LOCAL_MACHINE\Software\Classes\CLSID"
+        duplicate = "{00000000-AA00-4FFF-8000-72434F487331}"
+        installed = "{FFFFFFFF-AA00-4FFF-8000-72434F487331}"
+        result = subprocess.CompletedProcess([], 0, stdout=(
+            f"{root}\\{duplicate}\\InprocServer32\n"
+            r"    (Default)    REG_SZ    C:\Program Files\Other Product\cmotionsw.dll" "\n\n"
+            f"{root}\\{installed}\\InprocServer32\n"
+            r'    (Default)    REG_SZ    "\\?\c:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\CMOTIONSW.dll"' "\n"
+        ))
+        entries = self.register["addin_entries"]
+        with (patch.dict(entries.__globals__, {"ADDINS": [("Motion", "cmotionsw.dll", None)]}),
+              patch("os.path.exists", return_value=True),
+              patch("subprocess.run", return_value=result) as run,
+              contextlib.redirect_stdout(io.StringIO())):
+            entries()
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(commands[0][1:], ["reg", "query", root, "/s", "/ve", "/reg:64"])
+        self.assertIn(installed, commands[-1])
+        self.assertTrue(all(duplicate not in " ".join(command) for command in commands))
+
     def test_missing_type_library_helper_does_not_skip_dll_registration(self):
         root = "/unused/wine-prefix/drive_c/Program Files"
         jobs = [

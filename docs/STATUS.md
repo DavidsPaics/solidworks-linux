@@ -86,6 +86,8 @@ contents. Tools from that investigation: `tests/dotnet/booltest.cs` (Parasolid b
 and 32-bit for x86-only assemblies), type libraries (the MSI registered them for win32 only), and the
 add-in entries SOLIDWORKS normally gets from the Installation Manager (Simulation, Motion, Toolbox
 Library). 104 of 115 registrations succeed; log in `$SWL_DATA/logs/swregister.log`.
+For Motion and Toolbox Library, the registration script matches the installed DLL's full path in
+Wine's live 64-bit COM registry.
 
 | Add-in | Install | In SOLIDWORKS |
 |---|---|---|
