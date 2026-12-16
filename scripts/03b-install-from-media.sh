@@ -324,7 +324,9 @@ for p in core flow plastics cam; do
 done
 if ((${#msis[@]})); then
     swl_log "registering components and add-ins (log: $SWL_LOGS/swregister.log)"
-    python3 -I "$SWL_REPO/scripts/swregister.py" "${msis[@]}" > "$SWL_LOGS/swregister.log" 2>&1 || true
+    if ! python3 -I "$SWL_REPO/scripts/swregister.py" "${msis[@]}" > "$SWL_LOGS/swregister.log" 2>&1; then
+        swl_warn "COM registration did not finish cleanly. See $SWL_LOGS/swregister.log."
+    fi
     swl_log "$(tail -1 "$SWL_LOGS/swregister.log")"
 fi
 

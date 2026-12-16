@@ -36,15 +36,35 @@ def tlb_tool():
 ROOTS = ["Program Files", "Program Files (x86)", "SOLIDWORKS Data", "ProgramData"]
 
 
-def table(msi, name):
-    out = subprocess.run(["msiinfo", "export", msi, name], capture_output=True, text=True)
-    if out.returncode != 0:
-        return []
-    lines = out.stdout.replace("\r", "").split("\n")
+def read_msi(msi, command, *args):
+    try:
+        return subprocess.run(
+            ["msiinfo", command, msi, *args], check=True, capture_output=True, text=True
+        ).stdout
+    except subprocess.CalledProcessError as exc:
+        operation = " ".join((command, *args))
+        detail = exc.stderr.strip()
+        raise RuntimeError(f"msiinfo {operation} failed ({exc.returncode})"
+                           + (f": {detail}" if detail else "")) from exc
+
+
+def table(msi, name, *required):
+    lines = read_msi(msi, "export", name).rstrip("\n").split("\n")
     if len(lines) < 3:
-        return []
+        raise RuntimeError(f"incomplete {name} table")
     cols = lines[0].split("\t")
-    return [dict(zip(cols, l.split("\t"))) for l in lines[3:] if l]
+    missing = set(required).difference(cols)
+    if missing:
+        raise RuntimeError(f"{name} table missing columns {', '.join(sorted(missing))}")
+    rows = []
+    for line in lines[3:]:
+        if not line:
+            continue
+        values = line.split("\t")
+        if len(values) != len(cols):
+            raise RuntimeError(f"malformed row in {name} table")
+        rows.append(dict(zip(cols, values)))
+    return rows
 
 
 def long_name(n):
@@ -92,6 +112,29 @@ def winpath(p):
     return "C:\\" + rel.replace("/", "\\")
 
 
+def registration_jobs(msi, idx):
+    available = set(read_msi(msi, "tables").splitlines())
+    registrations = []
+    for kind, name in (("regsvr32", "SWRegSvr"), ("regasm", "SWRegAsm"), ("regtlb", "SWRegTlb")):
+        if name in available:
+            registrations.extend((kind, row) for row in table(msi, name, "Component_"))
+    if not registrations:
+        return []
+    comps = {r["Component"]: r for r in table(msi, "Component", "Component", "KeyPath", "Directory_")}
+    files = {r["File"]: r for r in table(msi, "File", "File", "FileName")}
+    dirs = {r["Directory"]: r for r in table(msi, "Directory", "Directory", "DefaultDir")}
+    jobs = []
+    for kind, row in registrations:
+        comp = comps.get(row["Component_"])
+        if not comp or comp["KeyPath"] not in files:
+            continue
+        name = long_name(files[comp["KeyPath"]]["FileName"])
+        path = pick(idx.get(name.lower(), []), dir_chain(dirs, comp["Directory_"]))
+        order = int(row.get("Order") or 0)
+        jobs.append((order, kind, name, path, row.get("Arguments", "")))
+    return jobs
+
+
 def main():
     # the add-ins import SOLIDWORKS' own DLLs (sldappu.dll, ...) from the SOLIDWORKS folder: put it on
     # the DLL search path, as the installer's SWRegistration does
@@ -99,19 +142,13 @@ def main():
     os.environ["WINEPATH"] = sw + (";" + os.environ["WINEPATH"] if os.environ.get("WINEPATH") else "")
     idx = index_files()
     jobs = []
+    unreadable = 0
     for msi in sys.argv[1:]:
-        comps = {r["Component"]: r for r in table(msi, "Component")}
-        files = {r["File"]: r for r in table(msi, "File")}
-        dirs = {r["Directory"]: r for r in table(msi, "Directory")}
-        for kind, t in (("regsvr32", "SWRegSvr"), ("regasm", "SWRegAsm"), ("regtlb", "SWRegTlb")):
-            for r in table(msi, t):
-                c = comps.get(r["Component_"])
-                if not c or c.get("KeyPath") not in files:
-                    continue
-                name = long_name(files[c["KeyPath"]]["FileName"])
-                path = pick(idx.get(name.lower(), []), dir_chain(dirs, c["Directory_"]))
-                order = int(r.get("Order") or 0)
-                jobs.append((order, kind, name, path, r.get("Arguments", "")))
+        try:
+            jobs.extend(registration_jobs(msi, idx))
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"cannot read registration tables from {msi}: {exc}", file=sys.stderr)
+            unreadable += 1
     tlb = tlb_tool() if any(j[1] == "regtlb" for j in jobs) else None
     ok = fail = missing = 0
     for order, kind, name, path, args in sorted(jobs, key=lambda j: j[0]):
@@ -140,7 +177,9 @@ def main():
             ok += 1
         else:
             fail += 1
-    print(f"registered {ok}, failed {fail}, not installed {missing}")
+    addin_entries()
+    print(f"registered {ok}, failed {fail}, not installed {missing}, unreadable packages {unreadable}")
+    return 1 if unreadable else 0
 
 
 # Add-ins whose Tools > Add-Ins entry SOLIDWORKS' installer writes from values it is given (OEM registry
@@ -196,5 +235,4 @@ def addin_entries():
 
 
 if __name__ == "__main__":
-    main()
-    addin_entries()
+    sys.exit(main())
