@@ -32,7 +32,10 @@ Linux container.
 ## API feature sweep
 
 `tests/api/feature_sweep.vbs` drives the running SOLIDWORKS through COM. Run it with
-`tests/run-api-sweep.sh`. Result on the installer-route install (2026-12-09, Intel): all 59 checks pass.
+`tests/run-api-sweep.sh [output parent]`. Each run prints the path to its own directory with
+`sweep-results.txt` and the saved and exported files. The runner exits with status 1 when checks
+fail and 2 when the sweep cannot complete. On the installer-route install (2026-12-09, Intel),
+all 59 checks passed.
 
 Passing:
 - sketch: line, centerline, corner/center/3-point rectangle, parallelogram, circle, center arc, 3-point arc,
