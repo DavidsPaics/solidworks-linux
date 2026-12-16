@@ -42,13 +42,33 @@ swl_webview2_args_default() { SWL_WEBVIEW2_DEBUG_PORT= swl_webview2_args; }
 
 # 1. unpack the Installation Manager (a self-extracting zip: sldim/ + setup.exe)
 IMDIR="$SWL_DATA/im-$(sha256sum < "$SETUP" | cut -c1-12)"
-if [[ ! -f "$IMDIR/sldim/sldIM.exe" ]]; then
+WV2="$WINEPREFIX/drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application"
+wv2_required=0
+compgen -G "$WV2/*/msedgewebview2.exe" >/dev/null || wv2_required=1
+wv2_name=MicrosoftEdgeWebView2RuntimeInstallerX64.exe
+im_bundle_ready() {
+    local dir="$1" entry
+    local required=(sldIM.exe)
+    if [[ $wv2_required == 1 ]]; then required+=("$wv2_name"); fi
+    for entry in "${required[@]}"; do
+        if [[ ! -f "$dir/sldim/$entry" || ! -s "$dir/sldim/$entry" ]]; then
+            swl_warn "$entry not found or empty in the extracted Installation Manager"
+            return 1
+        fi
+    done
+}
+if [[ ! -f "$IMDIR/.swl-unpacked" ]] || ! im_bundle_ready "$IMDIR" 2>/dev/null; then
     swl_log "unpacking $(basename "$SETUP")"
     (
         mkdir -p -- "$SWL_DATA"
         unpacked=$(mktemp -d "$IMDIR.unpack.XXXXXXXX")
         trap 'rm -rf -- "$unpacked"' EXIT
-        7z x -y -o"$unpacked" "$SETUP" >/dev/null || true  # 7z can warn about the PE stub
+        extract_rc=0
+        7z x -y -o"$unpacked" "$SETUP" >/dev/null || extract_rc=$?
+        case $extract_rc in
+            0|1) ;;  # 7z can warn about the PE stub.
+            *) swl_die "Could not unpack the Installation Manager (7z exit $extract_rc): $SETUP" ;;
+        esac
         # Some zip entries use literal backslashes as path separators.
         (
             cd "$unpacked"
@@ -69,17 +89,17 @@ if [[ ! -f "$IMDIR/sldim/sldIM.exe" ]]; then
                 mv -T -- "$f" "$dest"
             done
         )
-        [[ -f "$unpacked/sldim/sldIM.exe" ]] || swl_die "sldIM.exe not found after unpacking $SETUP"
+        im_bundle_ready "$unpacked" || swl_die "Installation Manager extraction is incomplete: $SETUP"
+        touch -- "$unpacked/.swl-unpacked"
         rm -rf -- "$IMDIR"
         mv -T -- "$unpacked" "$IMDIR"
     )
 fi
 
 # 2. WebView2 runtime: sldIM's whole UI is WebView2 (SOLIDWORKS' welcome dialog and sign-in too)
-WV2="$WINEPREFIX/drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application"
-if ! compgen -G "$WV2/*/msedgewebview2.exe" >/dev/null; then
+if [[ $wv2_required == 1 ]]; then
     swl_log "installing the WebView2 runtime bundled with the Installation Manager"
-    wine "$IMDIR/sldim/MicrosoftEdgeWebView2RuntimeInstallerX64.exe" /silent /install || true
+    wine "$IMDIR/sldim/$wv2_name" /silent /install || true
     compgen -G "$WV2/*/msedgewebview2.exe" >/dev/null || swl_die "WebView2 runtime installation failed"
 fi
 # installers leave "reboot pending" behind; sldIM warns about it. Wine's simulated reboot clears it.
