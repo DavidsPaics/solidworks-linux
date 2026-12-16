@@ -24,6 +24,8 @@ want=$(cat "$SWL_REPO"/wine/patches/*.patch | sha256sum | cut -d' ' -f1)
 build_id=$(swl_wine_build_id "$want")
 if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
     swl_log "applying patches"
+    # A failed reset or patch application leaves the source tree only partially updated.
+    rm -f "$stamp"
     git diff --name-only | xargs -r git checkout --
     for p in "$SWL_REPO"/wine/patches/*.patch; do
         swl_log "  $(basename "$p")"
