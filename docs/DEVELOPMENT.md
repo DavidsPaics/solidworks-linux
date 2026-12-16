@@ -52,6 +52,8 @@ selects the largest window titled `SOLIDWORKS Design` by default. Set `SWUI_WIND
 the list when testing one of several instances. Click coordinates are in X11 pixels relative to the
 window. Existing scripts with fixed ribbon coordinates still need the display and DPI settings used
 to record those coordinates. A pointer command fails after three seconds if the FIFO has no reader.
+The pointer server creates a FIFO with mode `0600` for the calling user. Use a fresh path if an
+older test left a shared FIFO behind.
 Keyboard commands also time out after three seconds if the target window cannot be activated.
 
 Run the GUI regressions with a MinGW-w64 compiler and the Wine build from `scripts/02-build-wine.sh`.
