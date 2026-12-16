@@ -48,8 +48,7 @@ def table(msi, name):
 
 
 def long_name(n):
-    n = n.split(":")[-1]          # target:source
-    return n.split("|")[-1]       # short|long
+    return n.rsplit("|", 1)[-1]   # short|long
 
 
 def dir_chain(dirs, d):
@@ -58,7 +57,8 @@ def dir_chain(dirs, d):
     seen = set()
     while d and d in dirs and d not in seen:
         seen.add(d)
-        n = long_name(dirs[d]["DefaultDir"])
+        # DefaultDir is target:source. Candidates are already installed.
+        n = long_name(dirs[d]["DefaultDir"].split(":", 1)[0])
         if n not in (".", "SourceDir", ""):
             out.append(n)
         d = dirs[d].get("Directory_Parent", "")
