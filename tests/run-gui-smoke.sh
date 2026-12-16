@@ -4,13 +4,14 @@ set -euo pipefail
 ulimit -c 0
 
 usage() {
-    echo "Usage: $0 [--x11|--xwayland]"
+    echo "Usage: $0 [--x11|--xwayland|--caption]"
     echo "Set SWL_WINE_DIR to the patched Wine installation and TMPDIR for scratch space."
 }
 
 case "${1:---x11}" in
     --x11) tools=(xvfb-run Xvfb xauth) ;;
     --xwayland) tools=(weston Xwayland) ;;
+    --caption) tools=(xvfb-run Xvfb xauth openbox xprop) ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -56,7 +57,34 @@ export WINEARCH=win64 WINEDEBUG=${WINEDEBUG:--all}
 export WINEDLLOVERRIDES='mscoree,mshtml=d;winemenubuilder.exe=d'
 
 cd -- "$work"
-if [[ "${1:---x11}" == --x11 ]]; then
+if [[ "${1:---x11}" == --caption ]]; then
+    x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o test_caption_drag.exe \
+        "$repo/tests/native/test_caption_drag.c" -luser32
+    timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
+        set -euo pipefail
+        openbox > openbox.log 2>&1 &
+        wm=$!
+        trap '\''kill "$wm" 2>/dev/null || true; wait "$wm" 2>/dev/null || true'\'' EXIT
+        ready=
+        for ((i = 0; i < 50; i++)); do
+            if [[ $(xprop -root _NET_SUPPORTING_WM_CHECK) == *"window id #"* ]]; then
+                ready=1
+                break
+            fi
+            kill -0 "$wm" 2>/dev/null || break
+            sleep 0.1
+        done
+        if [[ -z "$ready" ]]; then
+            cat openbox.log >&2
+            echo "Openbox did not start on the private display." >&2
+            exit 1
+        fi
+        "$1" wineboot -u
+        for scenario in drag click jitter double escape veto cancel cancel-move; do
+            timeout --kill-after=3s 15s "$1" ./test_caption_drag.exe "$scenario"
+        done
+    ' bash "$wine"
+elif [[ "${1:---x11}" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -o winrecover.exe "$repo/tests/native/winrecover.c" -luser32
     x86_64-w64-mingw32-gcc -O2 -o test_winrecover.exe "$repo/tests/native/test_winrecover.c" -luser32
     timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \

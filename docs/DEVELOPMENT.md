@@ -64,6 +64,7 @@ at least 2 GB free if `/tmp` is small.
 ```bash
 tests/run-gui-smoke.sh --x11
 tests/run-gui-smoke.sh --xwayland
+tests/run-gui-smoke.sh --caption
 ```
 
 The X11 mode needs Xvfb, `xvfb-run`, and `xauth`. It checks that `winrecover.exe` brings an
@@ -73,6 +74,10 @@ maximized, and unresponsive windows.
 The XWayland mode needs Xwayland and Weston with its headless backend, Pixman renderer, and kiosk
 shell. It checks `GetPixel` and `BitBlt` with overlapping opaque, translucent, transparent, and
 shaped Win32 popups.
+
+The caption mode needs the X11 tools plus Openbox and `xprop`. It drives a Win32 fixture with a
+client-drawn maximized caption. It checks click, double-click, the drag threshold, cursor position
+after restoring the window, Escape, and capture release before and during a drag.
 
 ## Roadmap
 
