@@ -23,7 +23,13 @@ class UIHelpersTests(unittest.TestCase):
         xdotool.write_text(
             """#!/bin/bash
 case "$1" in
-    search) printf '%s\\n' 10 20 30 40 45 50 ;;
+    search)
+        case "$VISIBILITY" in
+            hidden) printf '%s\\n' 10 20 30 45 50 ;;
+            empty|disconnected) exit 1 ;;
+            *) printf '%s\\n' 10 20 30 40 45 50 ;;
+        esac ;;
+    getdisplaygeometry) [[ "$VISIBILITY" != disconnected ]] ;;
     getwindowpid) printf '%s\\n' "$FIXTURE_PID" ;;
     getwindowgeometry)
         case "${@: -1}" in
@@ -50,6 +56,7 @@ case "$1" in
             *) echo "$3" ;;
         esac ;;
     key) printf 'keys: %s\\n' "$*" ;;
+    type) printf '%s\\n' "$@" ;;
 esac
 """
         )
@@ -78,9 +85,20 @@ esac
         self.assertEqual((main, title, dialog), ("40", "SOLIDWORKS Design", "50"))
 
     def test_wait_win_excludes_selected_window(self):
-        result = self.run_helper("wait_win '^SOLIDWORKS' 1", SWUI_WINDOW="20")
+        result = self.run_helper("sw_main; wait_win '^SOLIDWORKS' 1", SWUI_WINDOW="0x14")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "40")
+        self.assertEqual(result.stdout.splitlines(), ["20", "40"])
+
+    def test_wait_gone_accepts_hidden_windows_without_treating_display_errors_as_success(self):
+        for state, expected in [("hidden", 0), ("empty", 0), ("disconnected", 2), ("visible", 1)]:
+            with self.subTest(state=state):
+                result = self.run_helper("wait_gone 0x28 1", VISIBILITY=state)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_type_accepts_text_starting_with_a_dash(self):
+        result = self.run_helper("sw_type '--part A'")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["type", "--delay", "80", "--", "--part A"])
 
     def test_double_click_uses_the_selected_window_origin(self):
         reader = os.open(self.fifo, os.O_RDONLY | os.O_NONBLOCK)

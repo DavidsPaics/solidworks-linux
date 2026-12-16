@@ -8,8 +8,23 @@ SWUI_SHOTS="${SWUI_SHOTS:-/tmp/swui}"
 mkdir -p "$SWUI_SHOTS"
 _here="$(dirname "${BASH_SOURCE[0]}")"
 
+_swui_window_id() {
+    local id
+    if [[ "$1" =~ ^0*([0-9]{1,10})$ ]]; then
+        id=$((10#${BASH_REMATCH[1]}))
+    elif [[ "$1" =~ ^0[xX]0*([[:xdigit:]]{1,8})$ ]]; then
+        id=$((16#${BASH_REMATCH[1]}))
+    else
+        return 2
+    fi
+    ((id > 0 && id <= 0xffffffff)) || return 2
+    printf '%u\n' "$id"
+}
+
 _swui_main_from_list() {
-    awk -v target="${SWUI_WINDOW:-}" '
+    local target="${SWUI_WINDOW:-}"
+    if [[ -n "$target" ]]; then target=$(_swui_window_id "$target") || return 2; fi
+    awk -v target="$target" '
         target != "" { if ($1 == target) window = $1; next }
         /SOLIDWORKS Design/ {
             split($2, size, "x")
@@ -52,10 +67,18 @@ wait_win() {
     echo "wait_win timeout: /$re/" >&2; return 1
 }
 
-# wait_gone WINDOW_ID [timeout_s]
+# wait_gone WINDOW_ID [timeout_s]   wait until a window is closed or hidden
 wait_gone() {
-    local id="$1" t="${2:-20}" i
-    for ((i = 0; i < t * 10; i++)); do xdotool getwindowgeometry "$id" >/dev/null 2>&1 || return 0; sleep 0.1; done
+    local id t="${2:-20}" i visible
+    id=$(_swui_window_id "$1") || return 2
+    for ((i = 0; i < t * 10; i++)); do
+        if ! visible=$(xdotool search --onlyvisible --name '.*' 2>/dev/null); then
+            # With no visible windows, xdotool exits 1, just as on connection failure.
+            xdotool getdisplaygeometry >/dev/null 2>&1 || return 2
+        fi
+        grep -Fxq -- "$id" <<< "$visible" || return 0
+        sleep 0.1
+    done
     return 1
 }
 
@@ -81,7 +104,7 @@ sw_key() {
     w=$(sw_main) || return 1
     "$_here/xwin.sh" activate "$w" && xdotool key "$@" && sleep 0.2
 }
-sw_type()   { xdotool type --delay "${SWUI_TYPE_DELAY:-80}" "$1"; }
+sw_type()   { xdotool type --delay "${SWUI_TYPE_DELAY:-80}" -- "$1"; }
 
 # shot NAME [crop-geometry]  -> $SWUI_SHOTS/NAME.png (full-size) and NAME_s.png (40%)
 shot() {
