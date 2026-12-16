@@ -234,7 +234,7 @@ swl_gl_identity() {
     [[ "${SWL_GL_IDENTITY:-1}" == 1 ]] || return 0
     [[ -n "${WINE_GL_RENDERER:-}" ]] && return 0
     command -v glxinfo >/dev/null || { swl_warn "glxinfo (mesa-utils) not found: GPU identity not set"; return 0; }
-    local info r
+    local info r ident stamp="$WINEPREFIX/.swl-gl-identity"
     info=$(glxinfo -B 2>/dev/null) || return 0
     r=$(sed -n 's/^OpenGL renderer string: //p' <<<"$info")
     case "$r" in
@@ -246,15 +246,30 @@ swl_gl_identity() {
             export WINE_GL_VERSION="${SWL_AMD_GL_VERSION:-4.6.261008 Compatibility Profile Context 26.10.1.261008}" ;;
         *Intel*)
             r="${r#Mesa }"; export WINE_GL_VENDOR="Intel" WINE_GL_RENDERER="${r%% (*}" SWL_RV_FAMILY=Other ;;
-        *) return 0 ;;   # NVIDIA's driver already reports Windows-identical strings
+        *)
+            # Native drivers need no override, but a prefix may have cached an earlier GPU.
+            [[ -f "$stamp" && -n "$r" ]] || return 0
+            local vendor version
+            vendor=$(sed -n 's/^OpenGL vendor string: //p' <<<"$info")
+            version=$(sed -n 's/^OpenGL version string: //p' <<<"$info")
+            ident="${WINE_GL_VENDOR:-$vendor}|$r|${WINE_GL_VERSION:-$version}" ;;
     esac
-    swl_log "GPU identity for SOLIDWORKS: $WINE_GL_VENDOR / $WINE_GL_RENDERER${WINE_GL_VERSION:+ / $WINE_GL_VERSION}"
+    if [[ -n "${WINE_GL_RENDERER:-}" ]]; then
+        swl_log "GPU identity for SOLIDWORKS: $WINE_GL_VENDOR / $WINE_GL_RENDERER${WINE_GL_VERSION:+ / $WINE_GL_VERSION}"
+        ident="$WINE_GL_VENDOR|$WINE_GL_RENDERER|${WINE_GL_VERSION:-}"
+    fi
     # SOLIDWORKS caches its graphics validation in AllowList\Current and only redoes it when the
     # vendor or renderer change: clear it whenever the identity we present changes.
-    local stamp="$WINEPREFIX/.swl-gl-identity" ident="$WINE_GL_VENDOR|$WINE_GL_RENDERER|${WINE_GL_VERSION:-}"
     if [[ "$(cat "$stamp" 2>/dev/null)" != "$ident" ]]; then
-        WINEDEBUG=-all wine reg delete 'HKCU\Software\SolidWorks\AllowList\Current' /f >/dev/null 2>&1 || true
-        echo "$ident" > "$stamp"
+        local key='HKCU\Software\SolidWorks\AllowList\Current'
+        # Ensure the key exists first. `reg delete` uses the same exit status for a
+        # missing key as for a failed deletion.
+        if WINEDEBUG=-all wine reg add "$key" /f >/dev/null 2>&1 &&
+           WINEDEBUG=-all wine reg delete "$key" /f >/dev/null 2>&1; then
+            printf '%s\n' "$ident" > "$stamp" || swl_warn "could not record the GPU identity in $stamp"
+        else
+            swl_warn "could not clear the SOLIDWORKS graphics cache, will retry next launch"
+        fi
     fi
 }
 

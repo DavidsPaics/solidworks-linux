@@ -11,6 +11,33 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 class LauncherPathsTests(unittest.TestCase):
+    def test_graphics_cache_is_cleared_on_native_gpu_change_and_failed_delete_retries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            stamp = prefix / ".swl-gl-identity"
+            stamp.write_text("ATI Technologies Inc.|AMD Radeon RX 9060 XT|4.6\n")
+            env = os.environ | {"WINEPREFIX": str(prefix), "SWL_GL_IDENTITY": "1", "SWL_GPU": "all"}
+            cmd = ["bash", "-ec", r'''
+unset WINE_GL_RENDERER WINE_GL_VENDOR WINE_GL_VERSION
+source lib/common.sh
+glxinfo() { printf '%s\n' 'OpenGL vendor string: NVIDIA Corporation' 'OpenGL renderer string: GeForce RTX'; }
+wine() {
+    printf '%s\n' "$2" >> "$WINEPREFIX/wine-calls"
+    [[ "$2" != delete || "$FAIL_DELETE" == 0 ]]
+}
+swl_gl_identity
+''']
+            failed = subprocess.run(cmd, cwd=REPO, env=env | {"FAIL_DELETE": "1"},
+                                    capture_output=True, text=True, check=True)
+            self.assertIn("will retry next launch", failed.stderr)
+            self.assertTrue(stamp.read_text().startswith("ATI Technologies Inc.|"))
+            for _ in range(2):
+                subprocess.run(cmd, cwd=REPO, env=env | {"FAIL_DELETE": "0"},
+                               capture_output=True, check=True)
+            self.assertEqual(stamp.read_text(), "NVIDIA Corporation|GeForce RTX|\n")
+            self.assertEqual((prefix / "wine-calls").read_text().splitlines(),
+                             ["add", "delete", "add", "delete"])
+
     def test_idle_wine_restarts_for_dpi_but_active_prefix_alias_is_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -34,7 +34,8 @@ DPI and restarts the server once only background services are running. Set an ex
 ## RealView greyed out / "graphics card not supported"
 
 SOLIDWORKS caches its graphics validation in `HKCU\Software\SolidWorks\AllowList\Current`. The launcher
-clears it whenever the presented GPU identity changes. If you changed GL strings by hand, delete that key
+clears it when the detected GPU identity changes, including when switching back to a native driver identity
+after using an override. If you changed GL strings by hand, delete that key
 (`bin/sw-wine wine reg delete 'HKCU\Software\SolidWorks\AllowList\Current' /f`) and restart.
 
 ## Licensing: "Failed to obtain a computer identifier"
