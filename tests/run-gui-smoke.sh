@@ -87,8 +87,12 @@ if [[ "${1:---x11}" == --caption ]]; then
 elif [[ "${1:---x11}" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -o winrecover.exe "$repo/tests/native/winrecover.c" -luser32
     x86_64-w64-mingw32-gcc -O2 -o test_winrecover.exe "$repo/tests/native/test_winrecover.c" -luser32
-    timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
-        "$wine" ./test_winrecover.exe
+    x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o cliphold.exe "$repo/tests/native/cliphold.c" -luser32
+    timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
+        set -e
+        "$1" ./test_winrecover.exe
+        "$1" ./cliphold.exe
+    ' bash "$wine"
 else
     x86_64-w64-mingw32-gcc -O2 -o test_xwayland_screen.exe \
         "$repo/tests/native/test_xwayland_screen.c" -luser32 -lgdi32

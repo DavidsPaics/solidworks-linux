@@ -69,7 +69,9 @@ tests/run-gui-smoke.sh --caption
 
 The X11 mode needs Xvfb, `xvfb-run`, and `xauth`. It checks that `winrecover.exe` brings an
 off-screen modal dialog and its disabled owner back onto the display. It also checks minimized,
-maximized, and unresponsive windows.
+maximized, and unresponsive windows. The clipboard test verifies that sent messages keep flowing
+while `OpenClipboard` waits for Wine's bridge, that the wait expires after two seconds, and that
+another application's clipboard lock gives an immediate failure.
 
 The XWayland mode needs Xwayland and Weston with its headless backend, Pixman renderer, and kiosk
 shell. It checks `GetPixel` and `BitBlt` with overlapping opaque, translucent, transparent, and
