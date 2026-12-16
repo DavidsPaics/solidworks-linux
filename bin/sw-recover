@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # Bring SOLIDWORKS windows back after a display change left them off-screen or hidden
 # (e.g. monitors that disconnected while asleep): restores, moves and re-shows every
-# SOLIDWORKS top-level window on the primary monitor. If Wine's monitor layout itself is
-# wrong (check with tests/native/monitors.c), restart SOLIDWORKS instead.
+# SOLIDWORKS top-level window and its dialogs on the primary monitor. If Wine's monitor layout
+# itself is wrong (check with tests/native/monitors.c), restart SOLIDWORKS instead.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/../lib/common.sh"
 swl_use_wine
 tool="$SWL_DATA/tools/winrecover.exe"
-if [[ ! -f "$tool" ]]; then
+src="$SWL_REPO/tests/native/winrecover.c"
+if [[ ! -f "$tool" || "$src" -nt "$tool" ]]; then
     mkdir -p "$SWL_DATA/tools"
-    x86_64-w64-mingw32-gcc -O2 -o "$tool" "$SWL_REPO/tests/native/winrecover.c" -luser32 \
+    build=$(mktemp -d "$SWL_DATA/tools/winrecover.XXXXXXXX")
+    trap 'rm -rf -- "$build"' EXIT
+    x86_64-w64-mingw32-gcc -O2 -o "$build/winrecover.exe" "$src" -luser32 \
         || swl_die "building winrecover.exe needs mingw-w64-gcc"
+    mv -f -- "$build/winrecover.exe" "$tool"
 fi
 WINEDEBUG=-all wine "$tool" "${1:-SOLIDWORKS}"

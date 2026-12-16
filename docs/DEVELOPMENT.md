@@ -53,6 +53,25 @@ the list when testing one of several instances. Click coordinates are in X11 pix
 window. Existing scripts with fixed ribbon coordinates still need the display and DPI settings used
 to record those coordinates. A pointer command fails after three seconds if the FIFO has no reader.
 
+Run the window recovery regression with Xvfb and a disposable Wine prefix. It creates a disabled
+owner window and an off-screen modal dialog, then checks that `winrecover.exe` moves both onto the
+primary display and leaves unrelated windows in place. It checks that minimized windows are shown
+again, maximized windows can be restored to an on-screen position, and an unresponsive window
+doesn't block the rest of the recovery.
+
+```bash
+repo=$PWD
+work=$(mktemp -d)
+(
+    set -e
+    cd "$work"
+    x86_64-w64-mingw32-gcc -O2 -o winrecover.exe "$repo/tests/native/winrecover.c" -luser32
+    x86_64-w64-mingw32-gcc -O2 -o test_winrecover.exe "$repo/tests/native/test_winrecover.c" -luser32
+    WINEPREFIX="$work/prefix" WINEDLLOVERRIDES='mscoree,mshtml=' \
+        xvfb-run -a "$repo/bin/sw-wine" wine test_winrecover.exe
+)
+```
+
 ## Roadmap
 
 1. Installer route: done on Fedora. Still to do: a full run on a real Arch machine (only the packages
