@@ -100,18 +100,23 @@ swl_find_windows() {
 # manager's title bar. So the value is read from user.reg without starting Wine, and after a
 # change the wineserver is restarted, but only if nothing else is running in the prefix.
 swl_wineserver_running() {
-    local dir
-    dir="/tmp/.wine-$(id -u)/server-$(printf '%x-%x' "$(stat -c %d "$WINEPREFIX")" "$(stat -c %i "$WINEPREFIX")")"
+    local identity device inode dir
+    identity=$(stat -Lc '%d %i' -- "$WINEPREFIX" 2>/dev/null) || return 1
+    read -r device inode <<< "$identity"
+    dir="/tmp/.wine-$(id -u)/server-$(printf '%x-%x' "$device" "$inode")"
     [[ -S "$dir/socket" ]] && fuser -s "$dir/lock" 2>/dev/null
 }
 
 # Programs running in this prefix other than Wine's and SOLIDWORKS' background services (licensing,
 # Flow Simulation dispatcher, Edge updater), which keep the wineserver alive after SOLIDWORKS closes.
 swl_prefix_busy() {
-    local pid exe
+    local pid entry exe
     for pid in $(pgrep -u "$(id -u)" -f '\.exe' 2>/dev/null); do
-        tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qx "WINEPREFIX=$WINEPREFIX" || continue
-        exe=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+        IFS= read -r -d '' entry < <(grep -zm1 '^WINEPREFIX=' "/proc/$pid/environ" 2>/dev/null) || continue
+        # Wine keys its server by the prefix directory's device and inode.
+        [[ "${entry#WINEPREFIX=}" -ef "$WINEPREFIX" ]] || continue
+        exe=$(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline") || continue
+        [[ -n "$exe" ]] || continue
         case "${exe,,}" in
             *'\services.exe'*|*'\winedevice.exe'*|*'\svchost.exe'*|*'\plugplay.exe'*|*'\rpcss.exe'*|\
             *'\lsass.exe'*|*'\conhost.exe'*|*'\explorer.exe'*|*'\fnplicensingservice'*|\

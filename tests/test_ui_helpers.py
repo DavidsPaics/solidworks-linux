@@ -112,6 +112,34 @@ esac
 
 
 class ScreenLayoutTests(unittest.TestCase):
+    def test_running_program_is_detected_through_a_prefix_alias(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            prefix = path / "prefix"
+            prefix.mkdir()
+            alias = path / "prefix [alias]"
+            alias.symlink_to(prefix)
+            other_prefix = path / "other prefix"
+            other_prefix.mkdir()
+            with subprocess.Popen(
+                ["prefix-probe.exe", "30"], executable=shutil.which("sleep"),
+                env=os.environ | {"WINEPREFIX": str(prefix)},
+            ) as fixture:
+                try:
+                    result = subprocess.run(
+                        ["bash", "-ec", """
+source lib/common.sh
+swl_prefix_busy
+WINEPREFIX=$1
+if swl_prefix_busy; then exit 1; fi
+""", "bash", str(other_prefix)], cwd=REPO,
+                        env=os.environ | {"WINEPREFIX": str(alias)}, text=True,
+                        capture_output=True, timeout=5,
+                    )
+                finally:
+                    fixture.terminate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_idle_prefix_uses_its_own_previous_layout(self):
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(
