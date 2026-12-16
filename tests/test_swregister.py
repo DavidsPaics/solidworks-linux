@@ -64,3 +64,24 @@ class RegistrationTests(unittest.TestCase):
         with patch("subprocess.run", side_effect=[listing, export]):
             with self.assertRaisesRegex(RuntimeError, "SWRegSvr table missing columns Component_"):
                 self.register["registration_jobs"]("invalid.msi", {})
+
+    def test_missing_type_library_helper_does_not_skip_dll_registration(self):
+        root = "/unused/wine-prefix/drive_c/Program Files"
+        jobs = [
+            (1, "regtlb", "probe.tlb", f"{root}/probe.tlb", ""),
+            (2, "regsvr32", "probe.dll", f"{root}/probe.dll", ""),
+        ]
+        main = self.register["main"]
+        stdout = io.StringIO()
+        with (patch.dict(main.__globals__, {"index_files": lambda: {},
+                                           "registration_jobs": lambda *_: jobs,
+                                           "build_tlb_tool": lambda _: None}),
+              patch.object(sys, "argv", ["swregister.py", "registration.msi"]),
+              patch.dict(os.environ, {}),
+              patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run,
+              contextlib.redirect_stdout(stdout)):
+            self.assertEqual(main(), 1)
+        self.assertIn("FAIL helper unavailable", stdout.getvalue())
+        self.assertIn("registered 1, failed 1", stdout.getvalue())
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0][1:], ["regsvr32", "/s", r"C:\Program Files\probe.dll"])

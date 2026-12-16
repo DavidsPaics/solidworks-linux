@@ -131,8 +131,8 @@ and `SWRegTlb` tables, because SOLIDWORKS' own `SWRegistration` action fails par
 
 - `regsvr32` and `RegAsm /codebase` with the SOLIDWORKS folder on the DLL path (`WINEPATH`); x86-only
   assemblies with the 32-bit RegAsm.
-- Type libraries for win64 as well (the MSI registers them for win32 only), with a small helper built
-  from `tests/dotnet/tlbinfo.cs`.
+- Type libraries for win64 as well (the MSI registers them for win32 only). The script builds
+  `scripts/tlbregister.c` with the 64-bit MinGW compiler when an installed library needs registration.
 - The add-in entries the Installation Manager normally writes (`HKLM\Software\SolidWorks\AddIns`) for
   Simulation, Motion and Toolbox Library. Simulation's own `DllRegisterServer` needs a running
   SOLIDWORKS, so its COM class is written directly.
