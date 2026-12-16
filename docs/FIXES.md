@@ -18,7 +18,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0008 | server | WebView2 pages (welcome dialog, sign-in) get painted over | Cross-process child windows are kept out of the parent's window surface, like OpenGL/Vulkan children |
 | 0009 | mountmgr | FlexNet: "Failed to obtain a computer identifier", licence activation impossible | `\\.\PhysicalDrive0` reports the real serial number of the disk that holds `C:` (on Windows it is normally the system disk). This makes Wine behave like Windows; it does not fake or alter any identifier |
 | 0010 | opengl32, win32u | RealView unavailable; graphics card reported as unsupported | `WINE_GL_VENDOR`, `WINE_GL_RENDERER`, `WINE_GL_VERSION` environment variables override the GL strings applications see. The launcher sets them to the strings the vendor's Windows driver reports (see "Launcher" below) |
-| 0011 | win32u | (diagnostics only) | `mousebtn` debug channel tracing mouse button dispatch and capture changes. Enable with `WINEDEBUG=+mousebtn` |
+| 0011 | win32u, winex11 | (diagnostics only) | `mousebtn` debug channel tracing core X button events, Win32 dispatch and capture changes. Enable with `WINEDEBUG=+mousebtn` |
 | 0012 | wbemprox | Graphics card checks that read WMI disagree with the GL strings | `Win32_VideoController.AdapterCompatibility` reports the driver provider, as Windows does |
 | 0013 | winex11 | SOLIDWORKS window vanishes or moves to a fake 1024×768 screen after monitors sleep/disconnect | Keep the previous display configuration while the host reports no monitor attached; the real layout comes back with the monitors |
 | 0014 | msi | Installing from media (`scripts/03b`) installs wrong copies of ~300 files | Resolve source files by long name first unless the package declares short names (`msidbSumInfoSourceTypeSFN`). Trying the 8.3 name first picks the wrong file on media whose real 8.3 names differ from the File table (e.g. an administrative image on NTFS) |
@@ -26,8 +26,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0016 | user32 | Placing a component from Insert Component's "Open documents" list shows an empty error box | SOLIDWORKS writes the clipboard twice in a row (`OleSetClipboard`, which doesn't retry). In between, Wine's own clipboard bridge (the `__wine_clipboard_manager` window in explorer.exe, which Windows doesn't have) often has the clipboard open, so the second open fails with `CLIPBRD_E_CANT_OPEN`. `OpenClipboard` now waits up to 2 s while that bridge holds the clipboard, letting sent messages through; any other holder still fails at once. Test: `tests/native/cliphold.c`. Found by [ezeren76neptune/solidworks-wine](https://github.com/ezeren76neptune/solidworks-wine) |
 | 0017 | winex11 | The mouse-gesture wheel (right-click drag in the graphics area) has a black square around it and a black centre | SOLIDWORKS copies the screen behind the wheel (`BitBlt` from `GetDC(NULL)`) before drawing it. The XWayland root window reads as black. Wine reconstructs the requested rectangle from visible top-level X windows, bottom to top, blending layered ARGB windows with the pixels underneath. Wayland-native window contents are unavailable through the X11 driver. Non-XWayland displays use the regular screen read |
 
-0011 and 0015 only add trace output (`TRACE_(mousebtn)`), which costs nothing unless the channel is
-enabled.
+0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 
 Several of the UI patches re-implement, as Wine source changes, fixes whose analysis was first published
 by [ezeren76neptune/solidworks-wine](https://github.com/ezeren76neptune/solidworks-wine) (which patches

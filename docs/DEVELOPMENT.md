@@ -107,16 +107,20 @@ work=$(mktemp -d)
 
 A ~50 ms click on a CommandManager (ribbon) button sometimes does nothing; a normal click works.
 
-- With `WINEDEBUG=+mousebtn` (patches 0011 and 0015), the button-down and button-up of an ignored
-  click never appear. At that moment SOLIDWORKS queries `GetKeyState(VK_LBUTTON)` and gets "not
-  pressed".
+- Earlier `WINEDEBUG=+mousebtn` traces showed no Win32 button-down or button-up for the ignored
+  click. At that moment SOLIDWORKS queried `GetKeyState(VK_LBUTTON)` and got "not pressed".
 - The ribbon tooltip seems involved: X11 had it mapped (553×450 px) while Wine's window list showed
   only the main window as visible, and its X window had a NORMAL `_NET_WM_WINDOW_TYPE`. Whether it
   was override-redirect was not checked.
-- Run `tests/xi2watch.py 10` with `python-xlib` installed and make a fast click with the tooltip
-  showing. Compare the X timestamps of the press and release with the `+mousebtn` trace. The
-  sampled top-level window shows what was under the pointer when the trace read the event.
-  Inspect winex11 routing if only the X trace records the click, or KWin and XWayland if neither does.
+- Launch with `WINEDEBUG=+mousebtn` (patches 0011 and 0015). Run `tests/xi2watch.py 10` with
+  `python-xlib` installed and make a fast click with the tooltip showing. Match the raw press
+  and release to the Wine driver's `X ButtonPress` and `X ButtonRelease` lines by button number
+  and X timestamp. Those lines record the X window and the HWND Wine resolved for it. The raw
+  trace's sampled top-level window shows what was under the pointer when the watcher read the event.
+- If raw events appear without matching driver lines, inspect X11 delivery, including pointer
+  grabs and the tooltip window. If the driver records the events without Win32 `msg 0201` or
+  `msg 0202` lines, inspect Wine's routing and capture changes. If neither trace records the
+  click, check input delivery in the compositor and X server first.
 - `+relay` slows SOLIDWORKS so much that the bug disappears.
 - The mouse capture sometimes stays stuck on `swCmdMgr`; possibly the same cause.
 
