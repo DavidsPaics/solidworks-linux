@@ -87,7 +87,9 @@ and 32-bit for x86-only assemblies), type libraries (the MSI registered them for
 add-in entries SOLIDWORKS normally gets from the Installation Manager (Simulation, Motion, Toolbox
 Library). 104 of 115 registrations succeed; log in `$SWL_DATA/logs/swregister.log`.
 For Motion and Toolbox Library, the registration script matches the installed DLL's full path in
-Wine's live 64-bit COM registry.
+Wine's live 64-bit COM registry. If an installed add-in has no matching COM class or a registry
+write fails, the script reports the failed entry and continues with the remaining add-ins. The
+installer logs a warning and completes the installation.
 
 | Add-in | Install | In SOLIDWORKS |
 |---|---|---|

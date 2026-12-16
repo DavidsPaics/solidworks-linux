@@ -189,9 +189,10 @@ def main():
     with ExitStack() as resources:
         tlb = build_tlb_tool(resources) if needs_tlb else None
         ok, fail, missing = register_components(jobs, tlb)
-    addin_entries()
-    print(f"registered {ok}, failed {fail}, not installed {missing}, unreadable packages {unreadable}")
-    return 1 if unreadable or (needs_tlb and not tlb) else 0
+    addins, failed_addins = addin_entries()
+    print(f"registered {ok}, failed {fail}, not installed {missing}, unreadable packages {unreadable}, "
+          f"add-ins {addins}, failed add-ins {failed_addins}")
+    return 1 if unreadable or failed_addins or (needs_tlb and not tlb) else 0
 
 
 # Add-ins whose Tools > Add-Ins entry SOLIDWORKS' installer writes from values it is given (OEM registry
@@ -208,8 +209,10 @@ ADDINS = [
 def reg_add(key, value, data, typ="REG_SZ"):
     args = [WINE, "reg", "add", key] + (["/ve"] if value is None else ["/v", value]) + \
            ["/t", typ, "/d", str(data), "/f"]
-    if subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
-        print(f"reg add failed: {key} {value}")
+    rc = run_registration(args)
+    if rc != 0:
+        print(f"reg add failed ({rc}): {key} {value}", file=sys.stderr)
+    return rc == 0
 
 
 def registered_servers():
@@ -233,27 +236,38 @@ def registered_servers():
 def addin_entries():
     sw = r"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS"
     servers = None
+    ok = fail = 0
     for title, rel, clsid in ADDINS:
         dll = sw + "\\" + rel
         if not os.path.exists(os.path.join(PREFIX, "drive_c", "Program Files", "SOLIDWORKS Corp", "SOLIDWORKS", *rel.split("\\"))):
             continue
         if clsid:
-            reg_add(r"HKLM\Software\Classes\CLSID" + "\\" + clsid, None, title)
-            reg_add(r"HKLM\Software\Classes\CLSID" + "\\" + clsid + r"\InprocServer32", None, dll)
-            reg_add(r"HKLM\Software\Classes\CLSID" + "\\" + clsid + r"\InprocServer32", "ThreadingModel", "Apartment")
+            key = r"HKLM\Software\Classes\CLSID" + "\\" + clsid
+            server_key = key + r"\InprocServer32"
+            if not (reg_add(key, None, title)
+                    and reg_add(server_key, None, dll)
+                    and reg_add(server_key, "ThreadingModel", "Apartment")):
+                fail += 1
+                continue
         else:
             if servers is None:
                 servers = registered_servers()
             clsid = servers.get(ntpath.normcase(dll))
         if not clsid:
-            print(f"no class registered for {title} ({rel})")
+            print(f"no class registered for {title} ({rel})", file=sys.stderr)
+            fail += 1
             continue
         key = r"HKLM\Software\SolidWorks\AddIns" + "\\" + clsid
-        reg_add(key, None, 0, "REG_DWORD")
-        reg_add(key, "Title", title)
-        reg_add(key, "Description", title)
-        reg_add(r"HKLM\Software\SolidWorks\Applications" + "\\" + title, "CLSID", clsid)
+        application = r"HKLM\Software\SolidWorks\Applications" + "\\" + title
+        if not (reg_add(key, None, 0, "REG_DWORD")
+                and reg_add(key, "Title", title)
+                and reg_add(key, "Description", title)
+                and reg_add(application, "CLSID", clsid)):
+            fail += 1
+            continue
         print(f"add-in entry: {title} {clsid}")
+        ok += 1
+    return ok, fail
 
 
 if __name__ == "__main__":

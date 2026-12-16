@@ -86,6 +86,34 @@ class RegistrationTests(unittest.TestCase):
         self.assertIn(installed, commands[-1])
         self.assertTrue(all(duplicate not in " ".join(command) for command in commands))
 
+    def test_failed_addin_registry_write_is_reported_without_skipping_other_addins(self):
+        simulation, motion, _ = self.register["ADDINS"]
+        clsid = "{FFFFFFFF-AA00-4FFF-8000-72434F487331}"
+        path = r"c:\program files\solidworks corp\solidworks\cmotionsw.dll"
+        main = self.register["main"]
+        stdout, stderr = io.StringIO(), io.StringIO()
+
+        def registry(args, **kwargs):
+            failed = simulation[2] in args[3] and args[3].endswith(r"\InprocServer32") and "/ve" in args
+            return subprocess.CompletedProcess(args, int(failed))
+
+        with (patch.dict(main.__globals__, {"ADDINS": [simulation, motion],
+                                           "index_files": lambda: {},
+                                           "registered_servers": lambda: {path: clsid}}),
+              patch.object(sys, "argv", ["swregister.py"]),
+              patch.dict(os.environ, {}),
+              patch("os.path.exists", return_value=True),
+              patch("subprocess.run", side_effect=registry) as run,
+              contextlib.redirect_stdout(stdout),
+              contextlib.redirect_stderr(stderr)):
+            self.assertEqual(main(), 1)
+        self.assertIn("reg add failed (1)", stderr.getvalue())
+        self.assertNotIn("add-in entry: SOLIDWORKS Simulation", stdout.getvalue())
+        self.assertIn("add-in entry: SOLIDWORKS Motion", stdout.getvalue())
+        self.assertIn("add-ins 1, failed add-ins 1", stdout.getvalue())
+        self.assertFalse(any(r"\AddIns" in call.args[0][3] and simulation[2] in call.args[0][3]
+                             for call in run.call_args_list))
+
     def test_missing_type_library_helper_does_not_skip_dll_registration(self):
         root = "/unused/wine-prefix/drive_c/Program Files"
         jobs = [
