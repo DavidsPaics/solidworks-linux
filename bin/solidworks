@@ -59,7 +59,10 @@ fi
 args=()
 for a in "$@"; do
     if [[ "$a" == -* || ! -e "$a" ]]; then args+=("$a"); continue; fi
-    args+=("$(winepath -w "$(readlink -f "$a")")")
+    path=$(readlink -f -- "$a") || swl_die "could not resolve file path: $a"
+    converted=$(winepath -w "$path") || swl_die "could not convert file path for Wine: $a"
+    [[ -n "$converted" ]] || swl_die "could not convert file path for Wine: $a"
+    args+=("$converted")
 done
 
 swl_check_screen_layout
