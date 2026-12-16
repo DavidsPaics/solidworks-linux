@@ -18,21 +18,53 @@ Const swInputDimValOnCreate = 10, swAutoNormalToSketchMode = 477
 Const PI2 = 6.283185307179586
 
 Dim sw, tmplPart, tmplAsm, tmplDrw, outDir, fso, logf, nPass, nFail, oldInputDim, oldNormalToSketch
-Set sw = CreateObject("SldWorks.Application")
-Set fso = CreateObject("Scripting.FileSystemObject")
-outDir = WScript.Arguments(0)
-If Not fso.FolderExists(outDir) Then fso.CreateFolder outDir
-Set logf = fso.CreateTextFile(outDir & "\sweep-results.txt", True)
-tmplPart = sw.GetUserPreferenceStringValue(swDefaultTemplatePart)
-tmplAsm = sw.GetUserPreferenceStringValue(swDefaultTemplateAssembly)
-tmplDrw = sw.GetUserPreferenceStringValue(swDefaultTemplateDrawing)
-nPass = 0 : nFail = 0
-oldInputDim = sw.GetUserPreferenceToggle(swInputDimValOnCreate)
-sw.SetUserPreferenceToggle swInputDimValOnCreate, False   ' no Modify box while scripting
-' Selections by coordinates (SelectByID2) pick along the view direction: keep the view from turning
-' normal to each new sketch (on by default in 2026), or faces end up edge-on and cannot be picked
-oldNormalToSketch = sw.GetUserPreferenceToggle(swAutoNormalToSketchMode)
-sw.SetUserPreferenceToggle swAutoNormalToSketchMode, False
+Dim restoreInputDim, restoreNormalToSketch
+
+Sub RunSweep()
+    Set sw = CreateObject("SldWorks.Application")
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    outDir = WScript.Arguments(0)
+    If Not fso.FolderExists(outDir) Then fso.CreateFolder outDir
+    Set logf = fso.CreateTextFile(outDir & "\sweep-results.txt", True)
+    tmplPart = sw.GetUserPreferenceStringValue(swDefaultTemplatePart)
+    tmplAsm = sw.GetUserPreferenceStringValue(swDefaultTemplateAssembly)
+    tmplDrw = sw.GetUserPreferenceStringValue(swDefaultTemplateDrawing)
+    nPass = 0 : nFail = 0
+    oldInputDim = sw.GetUserPreferenceToggle(swInputDimValOnCreate)
+    oldNormalToSketch = sw.GetUserPreferenceToggle(swAutoNormalToSketchMode)
+
+    restoreInputDim = True
+    If Not sw.SetUserPreferenceToggle(swInputDimValOnCreate, False) Then
+        Err.Raise vbObjectError + 1, "feature_sweep", "Could not turn off dimension input"
+    End If
+    ' Coordinate selections pick along the view direction. Keep the view from turning normal to
+    ' each new sketch (on by default in 2026), or faces end up edge-on and cannot be picked.
+    restoreNormalToSketch = True
+    If Not sw.SetUserPreferenceToggle(swAutoNormalToSketchMode, False) Then
+        Err.Raise vbObjectError + 1, "feature_sweep", "Could not turn off automatic sketch view rotation"
+    End If
+
+    TestSketchEntities
+    TestExtrudeCutFilletChamfer
+    TestShellDraftDome
+    TestRevolvePatternMirror
+    TestLinearPattern
+    TestSweepLoftHelix
+    TestSheetMetalAndText
+    TestDocuments
+End Sub
+
+Function RestoreToggle(preference, originalValue, name)
+    Dim detail
+    On Error Resume Next
+    RestoreToggle = sw.SetUserPreferenceToggle(preference, originalValue)
+    detail = ErrText()
+    If detail <> "" Or Not RestoreToggle Then
+        If detail <> "" Then detail = " " & detail
+        WScript.Echo "Could not restore " & name & detail
+        RestoreToggle = False
+    End If
+End Function
 
 Sub Report(name, ok, detail)
     Dim line
@@ -451,16 +483,24 @@ Sub TestDocuments()
     CloseDoc d
 End Sub
 
-TestSketchEntities
-TestExtrudeCutFilletChamfer
-TestShellDraftDome
-TestRevolvePatternMirror
-TestLinearPattern
-TestSweepLoftHelix
-TestSheetMetalAndText
-TestDocuments
-sw.SetUserPreferenceToggle swInputDimValOnCreate, oldInputDim
-sw.SetUserPreferenceToggle swAutoNormalToSketchMode, oldNormalToSketch
-WScript.Echo "TOTAL pass " & nPass & " fail " & nFail
+Dim sweepError, restored
+On Error Resume Next
+RunSweep
+sweepError = ErrText()
+On Error GoTo 0
+
+restored = True
+If restoreInputDim Then
+    If Not RestoreToggle(swInputDimValOnCreate, oldInputDim, "dimension input") Then restored = False
+End If
+If restoreNormalToSketch Then
+    If Not RestoreToggle(swAutoNormalToSketchMode, oldNormalToSketch, "automatic sketch view rotation") Then restored = False
+End If
+If sweepError <> "" Or Not restored Then
+    If sweepError <> "" Then WScript.Echo "API sweep stopped " & sweepError
+    If IsObj(logf) Then logf.Close
+    WScript.Quit 2
+End If
 logf.WriteLine "TOTAL pass " & nPass & " fail " & nFail
 logf.Close
+WScript.Echo "TOTAL pass " & nPass & " fail " & nFail
