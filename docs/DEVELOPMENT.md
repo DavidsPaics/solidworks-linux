@@ -72,6 +72,25 @@ work=$(mktemp -d)
 )
 ```
 
+Run the screen capture regression on an isolated XWayland display of at least 640×480. It checks
+`GetPixel` and `BitBlt` with overlapping opaque, translucent, and transparent Win32 popup windows.
+Point `SWL_WINE_DIR` at the patched Wine build if it is outside `$SWL_DATA/wine-install`.
+
+```bash
+repo=$PWD
+work=$(mktemp -d)
+(
+    set -e
+    cd "$work"
+    x86_64-w64-mingw32-gcc -O2 -o test_xwayland_screen.exe \
+        "$repo/tests/native/test_xwayland_screen.c" -luser32 -lgdi32
+    export WINEPREFIX="$work/prefix" WINEDLLOVERRIDES='mscoree,mshtml='
+    "$repo/bin/sw-wine" wine reg add \
+        'HKCU\Software\Wine\AppDefaults\test_xwayland_screen.exe\X11 Driver' /v Managed /t REG_SZ /d N /f
+    "$repo/bin/sw-wine" wine test_xwayland_screen.exe
+)
+```
+
 ## Roadmap
 
 1. Installer route: done on Fedora. Still to do: a full run on a real Arch machine (only the packages

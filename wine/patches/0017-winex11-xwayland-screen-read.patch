@@ -1,18 +1,18 @@
-Subject: winex11: Read the screen from the top-level X windows under XWayland
+Subject: winex11: Reconstruct the screen from X windows under XWayland
 
 diff --git a/dlls/winex11.drv/bitblt.c b/dlls/winex11.drv/bitblt.c
-index 1f91040..54841b1 100644
+index 1f91040..9f04625 100644
 --- a/dlls/winex11.drv/bitblt.c
 +++ b/dlls/winex11.drv/bitblt.c
-@@ -1312,6 +1312,67 @@ update_format:
+@@ -1312,6 +1312,107 @@ update_format:
  /***********************************************************************
   *           X11DRV_GetImage
   */
 +/* Under XWayland the root window holds no picture of the screen: reading it gives black, so
 + * programs that take a screenshot of what lies behind a popup they are about to show (SOLIDWORKS'
 + * mouse-gesture wheel) draw it over black. The X windows themselves can be read, so copy each
-+ * viewable top-level window of the area, bottom to top, over what the root returned. Windows of
-+ * Wayland-native programs are not X windows and stay black. */
++ * viewable top-level window in the area from bottom to top, blending ARGB windows over the
++ * pixels already read. Areas occupied by Wayland-native windows cannot be read. */
 +static BOOL root_is_unreadable(void)
 +{
 +    static int is_xwayland = -1;
@@ -23,6 +23,41 @@ index 1f91040..54841b1 100644
 +        is_xwayland = XQueryExtension( gdi_display, "XWAYLAND", &opcode, &event, &error );
 +    }
 +    return is_xwayland;
++}
++
++static BOOL is_888_rgb_image( const XImage *image )
++{
++    return image->red_mask == 0xff0000 && image->green_mask == 0x00ff00 && image->blue_mask == 0x0000ff;
++}
++
++static void blend_argb_window( XImage *dst, XImage *src, int left, int top )
++{
++    int x, y;
++
++    for (y = 0; y < src->height; y++)
++    {
++        for (x = 0; x < src->width; x++)
++        {
++            unsigned long pixel = XGetPixel( src, x, y );
++            unsigned int alpha = pixel >> 24, inv_alpha = 255 - alpha;
++            unsigned long background, color = 0;
++            unsigned int shift, channel;
++
++            if (!alpha) continue;
++            if (alpha == 255) color = pixel & 0x00ffffff;
++            else
++            {
++                background = XGetPixel( dst, left + x, top + y );
++                /* XWayland stores ARGB pixels with premultiplied color channels. */
++                for (shift = 0; shift < 24; shift += 8)
++                {
++                    channel = ((pixel >> shift) & 255) + (((background >> shift) & 255) * inv_alpha + 127) / 255;
++                    color |= min( channel, 255 ) << shift;
++                }
++            }
++            XPutPixel( dst, left + x, top + y, color );
++        }
++    }
 +}
 +
 +static void copy_toplevels_into_root_image( XImage *image, int root_x, int root_y )
@@ -42,7 +77,7 @@ index 1f91040..54841b1 100644
 +
 +        X11DRV_expect_error( gdi_display, XGetImage_handler, NULL );
 +        if (!XGetWindowAttributes( gdi_display, children[i], &attr ) || attr.map_state != IsViewable ||
-+            attr.class != InputOutput || attr.depth != image->depth)
++            attr.class != InputOutput || (attr.depth != image->depth && !(image->depth == 24 && attr.depth == 32)))
 +        {
 +            X11DRV_check_error();
 +            continue;
@@ -58,7 +93,12 @@ index 1f91040..54841b1 100644
 +        win_image = XGetImage( gdi_display, children[i], left - attr.x - attr.border_width,
 +                               top - attr.y - attr.border_width, right - left, bottom - top, AllPlanes, ZPixmap );
 +        if (X11DRV_check_error() || !win_image) continue;
-+        if (win_image->bits_per_pixel == image->bits_per_pixel && win_image->byte_order == image->byte_order)
++        if (attr.depth == 32 && image->depth == 24)
++        {
++            if (is_888_rgb_image( win_image ) && is_888_rgb_image( image ))
++                blend_argb_window( image, win_image, left - root_x, top - root_y );
++        }
++        else if (win_image->bits_per_pixel == image->bits_per_pixel && win_image->byte_order == image->byte_order)
 +        {
 +            for (y = 0; y < bottom - top; y++)
 +                memcpy( image->data + (top - root_y + y) * image->bytes_per_line + (left - root_x) * bpp,
@@ -72,7 +112,7 @@ index 1f91040..54841b1 100644
  DWORD X11DRV_GetImage( PHYSDEV dev, BITMAPINFO *info,
                         struct gdi_image_bits *bits, struct bitblt_coords *src )
  {
-@@ -1367,6 +1428,20 @@ DWORD X11DRV_GetImage( PHYSDEV dev, BITMAPINFO *info,
+@@ -1367,6 +1468,20 @@ DWORD X11DRV_GetImage( PHYSDEV dev, BITMAPINFO *info,
      src->y -= y;
      OffsetRect( &src->visrect, -x, -y );
  
@@ -93,7 +133,7 @@ index 1f91040..54841b1 100644
      X11DRV_expect_error( gdi_display, XGetImage_handler, NULL );
      image = XGetImage( gdi_display, physdev->drawable,
                         physdev->dc_rect.left + x, physdev->dc_rect.top + y,
-@@ -1384,6 +1459,7 @@ DWORD X11DRV_GetImage( PHYSDEV dev, BITMAPINFO *info,
+@@ -1384,6 +1499,7 @@ DWORD X11DRV_GetImage( PHYSDEV dev, BITMAPINFO *info,
          XFreePixmap( gdi_display, pixmap );
          XFreeGC( gdi_display, gc );
      }
