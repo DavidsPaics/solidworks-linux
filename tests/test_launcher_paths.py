@@ -1,4 +1,4 @@
-"""Exercise launcher argument conversion without SOLIDWORKS or Wine."""
+"""Exercise launcher argument conversion and DPI handling without SOLIDWORKS or Wine."""
 
 import os
 from pathlib import Path
@@ -11,6 +11,37 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 class LauncherPathsTests(unittest.TestCase):
+    def test_idle_wine_restarts_for_dpi_but_active_prefix_alias_is_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = root / "prefix"
+            prefix.mkdir()
+            alias = root / "prefix alias"
+            alias.symlink_to(prefix)
+            (prefix / "user.reg").write_text('[Control Panel\\\\Desktop]\n"LogPixels"=dword:00000090\n')
+            trace = root / "trace"
+            env = os.environ | {"WINEPREFIX": str(alias), "SWL_DPI": "120",
+                                "SWL_GPU": "all", "TRACE": str(trace)}
+            cmd = ["bash", "-ec", r'''
+source lib/common.sh
+swl_wineserver_running() { return 0; }
+pgrep() { printf '%s\n' "${TEST_APP_PID:-}"; }
+wine() { printf '%s\n' "${*: -2:1}" >> "$TRACE"; }
+wineserver() { printf '%s\n' "$*" >> "$TRACE"; }
+swl_sync_dpi
+''']
+            app = subprocess.Popen(["sleep", "30"], env=os.environ | {"WINEPREFIX": str(prefix)})
+            try:
+                running = subprocess.run(cmd, cwd=REPO, env=env | {"TEST_APP_PID": str(app.pid)},
+                                         capture_output=True, text=True, check=True)
+                self.assertIn("desktop DPI is 120 but Wine uses 144", running.stderr)
+                self.assertFalse(trace.exists())
+            finally:
+                app.terminate()
+                app.wait()
+            subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, check=True)
+            self.assertEqual(trace.read_text().splitlines(), ["120", "120", "-k", "-w"])
+
     def test_winepath_failure_stops_launch_and_success_preserves_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -19,8 +50,8 @@ class LauncherPathsTests(unittest.TestCase):
             shutil.copy2(REPO / "bin/solidworks", root / "bin/solidworks")
             (root / "lib/common.sh").write_text('''
 swl_use_wine() { :; }
-swl_check_screen_layout() { :; }
-swl_sync_dpi() { :; }
+swl_check_screen_layout() { echo layout >> "$ORDER"; }
+swl_sync_dpi() { echo dpi >> "$ORDER"; }
 swl_gl_identity() { :; }
 swl_realview() { :; }
 swl_sw_settings() { :; }
@@ -30,7 +61,7 @@ swl_die() { echo "$*" >&2; exit 1; }
             winebin = root / "fakebin"
             winebin.mkdir()
             for name, body in {
-                "winepath": '[[ "${FAIL_PATH:-0}" != 1 ]] || exit 7\n[[ "${FAIL_PATH:-0}" != empty ]] || exit 0\nprintf "WIN:%s\\n" "$2"',
+                "winepath": 'echo winepath >> "$ORDER"\n[[ "${FAIL_PATH:-0}" != 1 ]] || exit 7\n[[ "${FAIL_PATH:-0}" != empty ]] || exit 0\nprintf "WIN:%s\\n" "$2"',
                 "wine": 'printf "%s\\n" "$@" > "$TRACE"',
             }.items():
                 script = winebin / name
@@ -43,8 +74,10 @@ swl_die() { echo "$*" >&2; exit 1; }
             part = root / "part with spaces.SLDPRT"
             part.touch()
             trace = root / "trace"
+            order = root / "order"
             env = os.environ | {"PATH": f"{winebin}:/usr/bin:/bin", "WINEPREFIX": str(prefix),
-                                "SWL_LOGS": str(root / "logs"), "TRACE": str(trace)}
+                                "SWL_LOGS": str(root / "logs"), "TRACE": str(trace),
+                                "ORDER": str(order)}
             cmd = [root / "bin/solidworks", part.name, "--flag", "C:\\other.sldprt"]
             for failure in ("1", "empty"):
                 failed = subprocess.run(cmd, cwd=root, env=env | {"FAIL_PATH": failure},
@@ -52,7 +85,9 @@ swl_die() { echo "$*" >&2; exit 1; }
                 self.assertNotEqual(failed.returncode, 0)
                 self.assertIn("could not convert file path for Wine: " + part.name, failed.stderr)
                 self.assertFalse(trace.exists())
+            order.unlink()
             subprocess.run(cmd, cwd=root, env=env, check=True)
+            self.assertEqual(order.read_text().splitlines(), ["layout", "dpi", "winepath"])
             self.assertEqual(trace.read_text().splitlines()[1:],
                              [f"WIN:{part}", "--flag", "C:\\other.sldprt"])
 

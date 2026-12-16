@@ -151,7 +151,7 @@ swl_find_windows() {
 # start-up). Changing LogPixels while a wineserver runs therefore leaves monitor DPI (old) and
 # system DPI (new) inconsistent, which shows up as a strip of Wine's own caption under the window
 # manager's title bar. So the value is read from user.reg without starting Wine, and after a
-# change the wineserver is restarted, but only if nothing else is running in the prefix.
+# change the wineserver is restarted when only background services are running.
 swl_wineserver_running() {
     local device inode dir
     read -r device inode < <(stat -Lc '%d %i' -- "$WINEPREFIX" 2>/dev/null) || return 1
@@ -162,9 +162,11 @@ swl_wineserver_running() {
 # Programs running in this prefix other than Wine's and SOLIDWORKS' background services (licensing,
 # Flow Simulation dispatcher, Edge updater), which keep the wineserver alive after SOLIDWORKS closes.
 swl_prefix_busy() {
-    local pid exe
+    local pid prefix exe
     for pid in $(pgrep -u "$(id -u)" -f '\.exe' 2>/dev/null); do
-        grep -zFxq -- "WINEPREFIX=$WINEPREFIX" "/proc/$pid/environ" 2>/dev/null || continue
+        IFS= read -r -d '' prefix < <(grep -zm1 '^WINEPREFIX=' "/proc/$pid/environ" 2>/dev/null) || continue
+        # Wine keys the server by the prefix directory's device and inode.
+        [[ "${prefix#WINEPREFIX=}" -ef "$WINEPREFIX" ]] || continue
         exe=$(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline") || continue
         case "${exe,,}" in
             *'\services.exe'*|*'\winedevice.exe'*|*'\svchost.exe'*|*'\plugplay.exe'*|*'\rpcss.exe'*|\
@@ -208,15 +210,15 @@ swl_sync_dpi() {
           "$WINEPREFIX/user.reg" 2>/dev/null || true)
     if [[ "$cur" =~ ^[0-9a-fA-F]{1,8}$ ]]; then cur=$((16#$cur)); fi
     [[ "$cur" == "$dpi" ]] && return 0
-    if swl_wineserver_running; then
+    if swl_wineserver_running && swl_prefix_busy; then
         swl_warn "desktop DPI is $dpi but Wine uses ${cur:-96}; close all Wine programs in this prefix to apply it"
         return 0
     fi
     swl_log "setting Wine DPI to $dpi"
     WINEDEBUG=-all wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d "$dpi" /f >/dev/null 2>&1 || true
     WINEDEBUG=-all wine reg add 'HKLM\System\CurrentControlSet\Hardware Profiles\Current\Software\Fonts' /v LogPixels /t REG_DWORD /d "$dpi" /f >/dev/null 2>&1 || true
-    wineserver -k 2>/dev/null || true   # re-enumerate displays with the new DPI on next start
-    sleep 1
+    # Wait for the registry to be saved and the old display configuration to be discarded.
+    if wineserver -k 2>/dev/null; then wineserver -w; fi
 }
 
 # Present the GPU to SOLIDWORKS with the vendor/renderer strings the vendor's Windows driver uses
