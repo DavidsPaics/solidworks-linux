@@ -131,6 +131,12 @@ bin/solidworks --install-desktop
 bin/solidworks
 ```
 
+Set `SWL_WIN_USER` when copying if your Windows profile directory differs from your Linux username.
+For example, run `SWL_WIN_USER='Jane Doe' scripts/01-copy-from-windows.sh`. Prefix setup uses the
+profile recorded by the copy and refreshes the extracted registry when the copied hives change.
+For older copies with multiple profile directories, pass the matching `SWL_WIN_USER` to
+`scripts/04-populate-prefix.sh` or copy again.
+
 ## Uninstall
 
 Deactivate the licence first (*Help > Licenses > Deactivate*), then:

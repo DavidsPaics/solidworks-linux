@@ -77,6 +77,11 @@ swl_log()  { printf '\033[1;34m[swl]\033[0m %s\n' "$*" >&2; }
 swl_warn() { printf '\033[1;33m[swl] warning:\033[0m %s\n' "$*" >&2; }
 swl_die()  { printf '\033[1;31m[swl] error:\033[0m %s\n' "$*" >&2; exit 1; }
 
+swl_valid_windows_user() {
+    [[ -n "$1" && "$1" != . && "$1" != .. && "$1" != */* &&
+       "$1" != *\\* && "$1" != *$'\n'* && "$1" != *$'\r'* ]]
+}
+
 # An offline/DVD image can put the installation media in a 64bit subfolder.
 swl_media_root() {
     local dir="$1"
