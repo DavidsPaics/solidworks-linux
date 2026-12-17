@@ -1,0 +1,42 @@
+Subject: server: Keep the foreground window when its input queue moves
+
+diff --git a/server/queue.c b/server/queue.c
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -390,6 +390,7 @@
+ {
+     struct thread_input *old_input = queue->input;
+     user_handle_t new_focus = 0, new_active = 0;
++    bool move_foreground;
+     struct thread *owner;
+
+     if (old_input == new_input) return;
+@@ -404,6 +405,7 @@
+         new_active = owner->queue == queue ? old_input->shared->active : 0;
+         release_object( owner );
+     }
++    move_foreground = new_active && old_input->desktop->foreground_input == old_input;
+
+     SHARED_WRITE_BEGIN( old_input->shared, input_shm_t )
+     {
+@@ -413,10 +415,18 @@
+         {
+             input_shm_t *new_shared = shared;
+
+-            if (!new_shared->focus) new_shared->focus = new_focus;
++            if (!new_shared->focus || (move_foreground && new_focus)) new_shared->focus = new_focus;
+             if (new_focus) old_shared->focus = 0;
+-            if (!new_shared->active) new_shared->active = new_active;
++            if (!new_shared->active || move_foreground) new_shared->active = new_active;
+             if (new_active) old_shared->active = 0;
++            if (move_foreground)
++            {
++                /* The same window is still foreground. Keep cursor clipping and key repeat. */
++                old_input->desktop->foreground_input = new_input;
++                old_shared->foreground = 0;
++                new_shared->foreground = 1;
++                new_input->user_time = max( old_input->user_time, new_input->user_time );
++            }
+
+             new_shared->cursor_count += queue->cursor_count;
+             old_shared->cursor_count -= queue->cursor_count;

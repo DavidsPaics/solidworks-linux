@@ -29,6 +29,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0019 | vbscript | VBScript API tools cannot attach with `GetObject(, "SldWorks.Application")` | Resolve the ProgID and look up the object in COM's running object table. A missing object reports an error without starting SOLIDWORKS. |
 | 0020 | server | Focus can remain shared after an intermediary UI thread exits | Split disconnected input groups when an attachment ends. Preserve focus sharing between threads still connected by other attachments. |
 | 0021 | server | Focus can remain shared with a child window's old parent after reparenting or destruction | Give each cross-thread child window its own input attachment. Release it when the parent changes or the window ends, preserving any explicit attachment between the threads. |
+| 0022 | server | The foreground window can disappear from Win32's input state when its thread attaches or detaches | Move the desktop's foreground input along with the active window and preserve its focus without changing cursor clipping. |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 

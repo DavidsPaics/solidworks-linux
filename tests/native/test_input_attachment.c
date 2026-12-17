@@ -118,6 +118,20 @@ int main(void)
                                failures += !passed; } while (0)
 
     REQUIRE(parent && start_worker(&first) && start_worker(&second));
+
+    REQUIRE(SetForegroundWindow(parent) && GetForegroundWindow() == parent);
+    SetFocus(parent);
+    REQUIRE(shares_focus(0, parent));
+    REQUIRE(AttachThreadInput(current, first.id, TRUE));
+    CHECK(GetForegroundWindow() == parent && shares_focus(0, parent),
+          "foreground and focus survive attaching their thread");
+
+    REQUIRE(SetForegroundWindow(parent) && GetForegroundWindow() == parent);
+    SetFocus(parent);
+    REQUIRE(AttachThreadInput(current, first.id, FALSE));
+    CHECK(GetForegroundWindow() == parent && shares_focus(0, parent),
+          "foreground and focus survive detaching their thread");
+
     REQUIRE(command(&first, FOCUS, NULL));
     CHECK(!shares_focus(current, first.window), "independent queues");
 

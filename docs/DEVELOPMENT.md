@@ -80,6 +80,7 @@ while `OpenClipboard` waits for Wine's bridge, that the wait expires after two s
 another application's clipboard lock gives an immediate failure. The input attachment test checks
 that cross-thread child windows share focus for their lifetime, that reparenting moves the
 attachment, and that detaching or exiting one thread preserves any remaining input group.
+It also checks that the foreground window and its keyboard focus survive an attachment change.
 
 The XWayland mode needs Xwayland and Weston with its headless backend, Pixman renderer, and kiosk
 shell. It checks `GetPixel` and `BitBlt` with overlapping opaque, translucent, transparent, and
