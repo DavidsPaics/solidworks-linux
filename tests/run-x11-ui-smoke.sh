@@ -6,7 +6,7 @@ umask 077
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 wine_dir=${SWL_WINE_DIR:-${SWL_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/solidworks-linux}/wine-install}
 wine_dir=$(realpath -- "$wine_dir")
-for tool in xvfb-run Xvfb xauth openbox xdotool xprop {x86_64,i686}-w64-mingw32-gcc timeout; do
+for tool in xvfb-run Xvfb xauth openbox xdotool xprop cc {x86_64,i686}-w64-mingw32-gcc timeout; do
     command -v "$tool" >/dev/null || { echo "Missing X11 smoke test dependency: $tool" >&2; exit 1; }
 done
 [[ -x "$wine_dir/bin/wine" && -x "$wine_dir/bin/wineserver" ]] ||
@@ -27,6 +27,7 @@ cleanup() {
     rm -rf -- "$work"
 }
 trap cleanup EXIT
+cc -O2 -Wall -Wextra -o "$work/set-active" "$repo/tests/native/set_x11_active_window.c" -lX11
 x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/focus.exe" \
     "$repo/tests/native/test_wm_take_focus.c" -luser32
 for arch in x86_64 i686; do
@@ -60,10 +61,8 @@ borderless=$(window borderless)
 passive=$(window passive)
 
 key_count=0
-expect_focus() {
-    local id=$1 expected=$2 expected_name=$3 label=$4 received i
-    xdotool windowactivate "$id"
-    if [[ "$id" != "$expected" ]]; then sleep .4; fi
+check_focus() {
+    local expected=$1 expected_name=$2 label=$3 received i
     for ((i = 0; i < 30; i++)); do
         if [[ $(xdotool getwindowfocus 2>/dev/null || true) == "$expected" ]]; then break; fi
         sleep .1
@@ -87,11 +86,25 @@ expect_focus() {
     echo "$label: pass"
 }
 
+expect_focus() {
+    local id=$1 expected=$2
+    xdotool windowactivate "$id"
+    if [[ "$id" != "$expected" ]]; then sleep .4; fi
+    check_focus "$expected" "$3" "$4"
+}
+
 expect_focus "$owner" "$owner" owner 'Captioned application accepts focus'
 expect_focus "$popup" "$owner" owner 'Owned popup preserves focus'
+xdotool key F8
+check_focus "$popup" popup 'The application can explicitly activate its popup'
 expect_focus "$borderless" "$borderless" borderless 'Borderless application accepts focus'
 expect_focus "$passive" "$borderless" borderless 'No-activate application preserves focus'
 expect_focus "$owner" "$owner" owner 'Focus returns to the captioned application'
+
+"$work/set-active" "$popup"
+sleep .4
+check_focus "$owner" owner 'An X11 active-window update for a popup preserves focus'
+"$work/set-active" "$owner"
 
 kill "$focus"
 wait "$focus" || true

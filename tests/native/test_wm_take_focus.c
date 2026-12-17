@@ -4,6 +4,12 @@
 
 static LRESULT CALLBACK focus_window_proc(HWND window, UINT message, WPARAM key, LPARAM param)
 {
+    if (message == WM_KEYDOWN && key == VK_F8)
+    {
+        SetForegroundWindow(FindWindowW(NULL, L"SWL focus popup"));
+        return 0;
+    }
+
     if (message == WM_KEYDOWN && key == VK_F9)
     {
         char title[32];
@@ -32,7 +38,7 @@ int main(void)
     popup = CreateWindowExW(WS_EX_TOOLWINDOW, cls.lpszClassName, L"SWL focus popup",
                             WS_POPUP | WS_THICKFRAME, 70, 100, 160, 90, owner, NULL, cls.hInstance, NULL);
     app = CreateWindowExW(WS_EX_APPWINDOW, cls.lpszClassName, L"SWL focus borderless",
-                          WS_POPUP | WS_THICKFRAME, 420, 50, 320, 220, NULL, NULL, cls.hInstance, NULL);
+                          WS_POPUP, 420, 50, 320, 220, NULL, NULL, cls.hInstance, NULL);
     passive = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOACTIVATE, cls.lpszClassName, L"SWL focus passive",
                               WS_POPUP | WS_THICKFRAME, 420, 340, 320, 220, NULL, NULL, cls.hInstance, NULL);
     if (!owner || !popup || !app || !passive)

@@ -149,8 +149,14 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
 password when a 401 or 407 response contains no authentication challenge. `InternetErrorDlg`
 preserves the original error and HTTP status in this case.
 
+`0026-winex11-keep-foreground-on-wm-activation.patch` keeps keyboard focus when the X11 window
+manager sets `_NET_ACTIVE_WINDOW` to a window marked `WS_EX_NOACTIVATE` or to a captionless tool
+window owned by the enabled foreground window. Wine applications can still activate their own
+windows.
+
 `tests/run-x11-ui-smoke.sh` checks focus handoffs, keyboard input to the foreground window,
 and password prompts under private Xvfb and Openbox. The WinINet tests use a loopback HTTP
 server to verify 401 and 407 handling in both 64-bit and 32-bit applications. The runner needs
-`xvfb-run`, `xauth`, `xdotool`, `xprop`, the x86_64 and i686 MinGW GCC compilers, and the patched
-Wine build. Set `SWL_WINE_DIR` to use a build outside the usual install directory.
+`xvfb-run`, `xauth`, `xdotool`, `xprop`, a native C compiler with X11 headers, the x86_64 and
+i686 MinGW GCC compilers, and the patched Wine build. Set `SWL_WINE_DIR` to use a build outside
+the usual install directory.
