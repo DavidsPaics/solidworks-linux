@@ -1,0 +1,53 @@
+Subject: win32u: Hit-test below stacked transparent owned popups
+
+diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -2595,6 +2595,31 @@
+     return pointer_flags;
+ }
+
++/* A host event can target the top-level popup even when it passes the hit
++ * test through. Continue below it within that thread's owned window stack. */
++static HWND hit_test_under_owned_popup( HWND popup, POINT pt, INT *hittest )
++{
++    HWND owner, *windows, *next, target = 0;
++
++    if (!is_current_thread_window( popup )) return 0;
++    if (!(owner = get_window_relative( popup, GW_OWNER )) ||
++        !is_current_thread_window( owner ) || !(windows = list_window_children( 0 ))) return 0;
++
++    for (next = windows; *next && *next != popup; ++next);
++    if (*next)
++    {
++        for (++next; *next; ++next)
++        {
++            if (!is_current_thread_window( *next ) ||
++                (*next != owner && get_window_relative( *next, GW_OWNER ) != owner)) break;
++            if ((target = window_from_point( *next, pt, hittest, TRUE )) || *next == owner) break;
++        }
++    }
++
++    free( windows );
++    return target;
++}
++
+ /***********************************************************************
+  *          process_mouse_message
+  *
+@@ -2628,14 +2653,7 @@
+         HWND orig = msg->hwnd;
+
+         msg->hwnd = window_from_point( msg->hwnd, msg->pt, &hittest, TRUE );
+-        if (!msg->hwnd) /* As a heuristic, try the next window if it's the owner of orig */
+-        {
+-            HWND next = get_window_relative( orig, GW_HWNDNEXT );
+-
+-            if (next && get_window_relative( orig, GW_OWNER ) == next &&
+-                is_current_thread_window( next ))
+-                msg->hwnd = window_from_point( next, msg->pt, &hittest, TRUE );
+-        }
++        if (!msg->hwnd) msg->hwnd = hit_test_under_owned_popup( orig, msg->pt, &hittest );
+     }
+
+     if (msg->message != WM_MOUSEMOVE)

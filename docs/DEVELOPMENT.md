@@ -81,6 +81,15 @@ A ~50 ms click on a CommandManager (ribbon) button sometimes does nothing; a nor
 - `+relay` slows SOLIDWORKS so much that the bug disappears.
 - The mouse capture sometimes stays stuck on `swCmdMgr`; possibly the same cause.
 
+Patch 0027 fixes a reproducible Wine input failure with stacked popups. X11 can deliver both
+button events to a popup that returns `HTTRANSPARENT`. Wine used to try only the immediately
+lower window, and only if it was the owner. It now hit-tests the owner's popup stack in
+Z-order on the same thread. The SOLIDWORKS ribbon still needs an end-to-end check.
+
+`tests/run-popup-mouse-smoke.sh` exercises short and long clicks on that stack in a disposable
+Wine prefix and private Xvfb display. It needs `xvfb-run`, `xauth`, `xdotool`, and both MinGW
+compilers. Set `SWL_WINE_DIR` to point to a Wine build outside the usual install directory.
+
 ### Menu bar shows a cropped second copy of the ribbon
 
 Not investigated. Probably a surface or invalidation bug (compare patch 0008).
