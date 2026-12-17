@@ -208,6 +208,11 @@ swl_prefix_busy() {
     return 1
 }
 
+# X11 queries can block while the compositor or XWayland is starting or restarting.
+swl_display_probe() {
+    timeout --kill-after=1s 5s "$@" 2>/dev/null
+}
+
 # The wineserver keeps the screen layout it saw when it started, and the background services keep it
 # running after SOLIDWORKS closes. After a monitor change, or a suspend that changed XWayland's screen
 # size, SOLIDWORKS would start with the old layout: half off screen, partly black, clicks landing in
@@ -215,8 +220,14 @@ swl_prefix_busy() {
 # when the layout has changed, unless a program is running in the prefix.
 swl_check_screen_layout() {
     command -v xrandr >/dev/null || return 0
-    local now saved="$WINEPREFIX/.swl-screen-layout"
-    now=$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 {print $3, $4}') || return 0
+    local monitors now status=0 saved="$WINEPREFIX/.swl-screen-layout"
+    monitors=$(swl_display_probe xrandr --listmonitors) || status=$?
+    case $status in
+        0) ;;
+        124|137) swl_die "xrandr did not complete within 5 seconds while querying the X display" ;;
+        *) return 0 ;;
+    esac
+    now=$(awk 'NR > 1 {print $3, $4}' <<< "$monitors")
     [[ -n "$now" ]] || return 0
     if swl_wineserver_running && [[ -f "$saved" && "$(cat "$saved")" != "$now" ]]; then
         if swl_prefix_busy; then
@@ -231,9 +242,10 @@ swl_check_screen_layout() {
 }
 
 swl_sync_dpi() {
-    local dpi="${SWL_DPI:-}" cur
+    local dpi="${SWL_DPI:-}" cur resources
     if [[ -z "$dpi" ]]; then
-        dpi=$(xrdb -query 2>/dev/null | awk '/^Xft.dpi:/{printf "%d", $2}') || return 0
+        resources=$(swl_display_probe xrdb -query) || return 0
+        dpi=$(awk '/^Xft.dpi:/{printf "%d", $2}' <<< "$resources")
     fi
     [[ "$dpi" =~ ^[0-9]+$ ]] || return 0
     cur=$(awk '/^\[Control Panel\\\\Desktop\]/{s=1;next} /^\[/{s=0} s && /^"LogPixels"=dword:/{sub(/.*dword:/,""); print; exit}' \
@@ -262,7 +274,7 @@ swl_gl_identity() {
     [[ "$auto" == 1 || -f "$stamp" || -n "$overrides" ]] || return 0
 
     if [[ -z "${WINE_GL_RENDERER:-}" || -z "${WINE_GL_VENDOR:-}" || -z "${WINE_GL_VERSION:-}" ]]; then
-        if command -v glxinfo >/dev/null && info=$(glxinfo -B 2>/dev/null); then
+        if command -v glxinfo >/dev/null && info=$(swl_display_probe glxinfo -B); then
             renderer=$(sed -n 's/^OpenGL renderer string: //p' <<<"$info")
             vendor=$(sed -n 's/^OpenGL vendor string: //p' <<<"$info")
             version=$(sed -n 's/^OpenGL version string: //p' <<<"$info")

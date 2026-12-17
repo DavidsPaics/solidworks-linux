@@ -167,6 +167,7 @@ if swl_prefix_busy; then exit 1; fi
                 ["bash", "-ec", """
 source lib/common.sh
 mkdir -p "$SWL_DATA/prefix-a" "$SWL_DATA/prefix-b"
+swl_display_probe() { "$@"; }
 xrandr() {
     printf 'Monitors: 1\n 0: +*screen %s/300x800/200+0+0  screen\n' "$width"
 }

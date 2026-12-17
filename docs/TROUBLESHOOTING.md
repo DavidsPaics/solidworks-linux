@@ -6,6 +6,9 @@ Build and setup logs are in the same folder. `$SWL_DATA` defaults to `~/.local/s
 
 ## Windows vanish or sit off-screen after the monitors slept or were unplugged
 
+The launcher reports a timeout if the X server stops answering monitor queries. It preserves the
+last saved layout until a monitor query completes.
+
 Patch 0013 keeps Wine's display layout while no monitor is attached, which prevents most cases. If it
 still happens:
 

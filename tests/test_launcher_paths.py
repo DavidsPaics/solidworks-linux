@@ -20,6 +20,7 @@ class LauncherPathsTests(unittest.TestCase):
             cmd = ["bash", "-ec", r'''
 unset WINE_GL_RENDERER WINE_GL_VENDOR WINE_GL_VERSION
 source lib/common.sh
+swl_display_probe() { "$@"; }
 glxinfo() { printf '%s\n' 'OpenGL vendor string: NVIDIA Corporation' 'OpenGL renderer string: GeForce RTX'; }
 wine() {
     printf '%s\n' "$2" >> "$WINEPREFIX/wine-calls"
@@ -47,6 +48,7 @@ swl_gl_identity
             env |= {"WINEPREFIX": str(prefix), "SWL_GL_IDENTITY": "0", "SWL_GPU": "all"}
             cmd = ["bash", "-ec", r'''
 source lib/common.sh
+swl_display_probe() { "$@"; }
 glxinfo() {
     printf '%s\n' 'OpenGL vendor string: AMD' \
         'OpenGL renderer string: AMD Radeon RX 9060 XT (radeonsi)' \
@@ -192,6 +194,33 @@ swl_die() { echo "$*" >&2; exit 1; }
                                     capture_output=True, text=True)
             self.assertIn("could not update", result.stderr)
             self.assertEqual(list(latest.iterdir()), [])
+
+    def test_stalled_display_probe_stops_before_wine_or_layout_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = root / "prefix"
+            app = prefix / "drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS"
+            app.mkdir(parents=True)
+            (app / "SLDWORKS.exe").touch()
+            layout = prefix / ".swl-screen-layout"
+            layout.write_text("previous layout\n")
+            winebin = root / "wine/bin"
+            winebin.mkdir(parents=True)
+            for name, body in {
+                "wine": 'touch "$WINEPREFIX/launched"',
+                "xrandr": "printf 'Monitors: 1\\n 0: +screen 640x480+0+0 screen\\n'\ntrap '' TERM\nexec sleep 60",
+            }.items():
+                script = winebin / name
+                script.write_text("#!/usr/bin/env bash\n" + body + "\n")
+                script.chmod(0o755)
+            env = os.environ | {"WINEPREFIX": str(prefix), "SWL_WINE_DIR": str(winebin.parent),
+                                "SWL_DATA": str(root / "data"), "SWL_GPU": "all"}
+            result = subprocess.run([REPO / "bin/solidworks"], env=env, capture_output=True,
+                                    text=True, timeout=10)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("xrandr did not complete", result.stderr)
+            self.assertEqual(layout.read_text(), "previous layout\n")
+            self.assertFalse((prefix / "launched").exists())
 
 
 if __name__ == "__main__":
