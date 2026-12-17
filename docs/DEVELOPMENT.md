@@ -94,6 +94,12 @@ compilers. Set `SWL_WINE_DIR` to point to a Wine build outside the usual install
 
 Not investigated. Probably a surface or invalidation bug (compare patch 0008).
 
+### Startup with long hostnames
+
+SOLIDWORKS can pause at “Loading registry…” while Linux searches for Wine’s truncated NetBIOS
+name. Patch 0029 lets Wine resolve its own truncated name if the first lookup reports no match.
+The host resolver still determines how long that first lookup takes.
+
 ### SOLIDWORKS CAM
 
 Its add-in asks for COM class `{6015E885-0B0D-11D6-A982-00062999E55F}`, but `cwapiu.dll` registers a
@@ -136,8 +142,6 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
   `RtlIsNameInExpression`, interactive launcher service, admin token for services, and typing into
   WebView2 pages (implicit `AttachThreadInput` between a parent window and a cross-thread child).
 - Fonts: `gasp` tables of the old core fonts (jagged text in WebView2 pages); Segoe UI Symbol.
-- Hostnames longer than 15 characters: SOLIDWORKS waits for DNS timeouts on Wine's truncated computer
-  name ("Loading registry…" for minutes); they map the name to 127.0.0.1.
 - NVIDIA PRIME offload rendering (front-buffer drawing without SwapBuffers, `GL_KTX_buffer_region`,
   memory-DC pbuffer format) for `SWL_GPU=nvidia`.
 - McMaster-Carr add-in (EO.WebBrowser): executable file mappings, `VirtualProtect` on copy-on-write
@@ -150,6 +154,10 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
   Python’s PyGObject bindings, both MinGW compilers, and patched Wine. For the Btrfs case,
   set `SWL_BTRFS_TEST_MOUNT` to a different subvolume on the same single-disk filesystem
   as `TMPDIR`.
+- `tests/run-hostname-smoke.sh` uses private Linux user, UTS, mount, and network namespaces to test
+  patch 0029. If the normal resolver cannot find Wine's truncated local NetBIOS name, Wine retries
+  the full local hostname. The check verifies that an existing resolver entry keeps precedence.
+  It needs unprivileged user namespaces, `hostname`, `ip`, `mount`, and both MinGW compilers.
 
 - Windows partitions flagged dirty by Windows can only be mounted read-only:
   `udisksctl mount -b <dev> -o ro`. That is all the copy route needs. Refer to drives by label: NVMe
