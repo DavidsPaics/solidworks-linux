@@ -123,50 +123,6 @@ swl_die() { echo "$*" >&2; exit 1; }
             self.assertEqual(trace.read_text().splitlines()[1:],
                              [f"WIN:{part}", "--flag", "C:\\other.sldprt"])
 
-    def test_same_second_launches_keep_separate_logs_with_an_external_prefix(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prefix = root / "prefix"
-            app = prefix / "drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS"
-            app.mkdir(parents=True)
-            (app / "SLDWORKS.exe").touch()
-            winebin = root / "wine/bin"
-            winebin.mkdir(parents=True)
-            for name, body in {
-                "wine": 'printf "%s\\n" "${@: -1}"',
-                "xrandr": 'printf "Monitors: 1\\n 0: +screen 1280/339x800/212+0+0 screen\\n"',
-                "xrdb": 'exit 1',
-                "wineserver": 'exit 1',
-                "date": 'echo 20261216-192700',
-            }.items():
-                script = winebin / name
-                script.write_text("#!/usr/bin/env bash\n" + body + "\n")
-                script.chmod(0o755)
-            data = root / "new data"
-            logs = data / "logs"
-            env = os.environ | {
-                "PATH": "/usr/bin:/bin", "WINEPREFIX": str(prefix),
-                "SWL_WINE_DIR": str(winebin.parent), "SWL_DATA": str(data),
-                "SWL_LOGS": str(logs), "SWL_DPI": "", "SWL_GPU": "all",
-                "SWL_GL_IDENTITY": "0", "SWL_REALVIEW": "0", "SWL_PERF_PIPELINE": "1",
-            }
-            latest = logs / "solidworks-latest.log"
-            previous = set()
-            for label in ("first", "second"):
-                subprocess.run([REPO / "bin/solidworks", label], env=env, check=True, capture_output=True)
-                self.assertFalse(latest.readlink().is_absolute())
-                current = latest.resolve()
-                self.assertNotIn(current, previous)
-                self.assertEqual(current.read_text(), label + "\n")
-                previous.add(current)
-            self.assertEqual(set(logs.glob("solidworks-20261216-192700-*.log")), previous)
-            latest.unlink()
-            latest.mkdir()
-            result = subprocess.run([REPO / "bin/solidworks", "third"], env=env, check=True,
-                                    capture_output=True, text=True)
-            self.assertIn("could not update", result.stderr)
-            self.assertEqual(list(latest.iterdir()), [])
-
     def test_fixed_webview2_runtime_survives_setup_and_reaches_the_launcher(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         prefix = root / "prefix"
@@ -235,6 +191,51 @@ swl_die() { echo "$*" >&2; exit 1; }
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("WebView2 runtime was not found after the installer exited (124)", result.stderr)
+
+    def test_same_second_launches_keep_separate_logs_with_an_external_prefix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = root / "prefix"
+            app = prefix / "drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS"
+            app.mkdir(parents=True)
+            (app / "SLDWORKS.exe").touch()
+            winebin = root / "wine/bin"
+            winebin.mkdir(parents=True)
+            for name, body in {
+                "wine": 'printf "%s\\n" "${@: -1}"',
+                "xrandr": 'printf "Monitors: 1\\n 0: +screen 1280/339x800/212+0+0 screen\\n"',
+                "xrdb": 'exit 1',
+                "wineserver": 'exit 1',
+                "date": 'echo 20261216-192700',
+            }.items():
+                script = winebin / name
+                script.write_text("#!/usr/bin/env bash\n" + body + "\n")
+                script.chmod(0o755)
+            data = root / "new data"
+            logs = data / "logs"
+            env = os.environ | {
+                "PATH": "/usr/bin:/bin", "WINEPREFIX": str(prefix),
+                "SWL_WINE_DIR": str(winebin.parent), "SWL_DATA": str(data),
+                "SWL_LOGS": str(logs), "SWL_DPI": "", "SWL_GPU": "all",
+                "SWL_GL_IDENTITY": "0", "SWL_REALVIEW": "0", "SWL_PERF_PIPELINE": "1",
+            }
+            latest = logs / "solidworks-latest.log"
+            previous = set()
+            for label in ("first", "second"):
+                subprocess.run([REPO / "bin/solidworks", label], env=env, check=True, capture_output=True)
+                self.assertFalse(latest.readlink().is_absolute())
+                current = latest.resolve()
+                self.assertNotIn(current, previous)
+                self.assertEqual(current.read_text(), label + "\n")
+                previous.add(current)
+            self.assertEqual(set(logs.glob("solidworks-20261216-192700-*.log")), previous)
+            latest.unlink()
+            latest.mkdir()
+            result = subprocess.run([REPO / "bin/solidworks", "third"], env=env, check=True,
+                                    capture_output=True, text=True)
+            self.assertIn("could not update", result.stderr)
+            self.assertEqual(list(latest.iterdir()), [])
+
 
 
 if __name__ == "__main__":
