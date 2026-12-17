@@ -103,14 +103,20 @@ swl_core_msi() {
 
 swl_ignore_root_drive_for_rg() {
     local devices="$WINEPREFIX/dosdevices" ignore="$WINEPREFIX/dosdevices/.ignore"
+    local mapping rule
     [[ -d "$devices" && ! -L "$devices" && ! -L "$ignore" ]] || return 0
-    if [[ -e "$ignore" ]]; then
-        [[ -f "$ignore" ]] || return 0
-        grep -Fxq '/z:' "$ignore" && return 0
-    fi
-    # Keep Wine's Z: drive for external files while preventing recursive rg searches
-    # from following it into the host filesystem. Preserve existing ignore rules.
-    printf '\n/z:\n' >> "$ignore" || swl_warn "could not add ripgrep protection to $ignore"
+    [[ ! -e "$ignore" || -f "$ignore" ]] || return 0
+    # Z: is Wine's default host mapping. Protect any other drive mapped to / as well.
+    for mapping in "$devices"/z: "$devices"/[a-zA-Z]:; do
+        [[ ${mapping##*/} == z: || ( -L "$mapping" && "$mapping" -ef / ) ]] || continue
+        rule="/${mapping##*/}"
+        if [[ ! -f "$ignore" ]] || ! grep -Fxq -- "$rule" "$ignore"; then
+            printf '\n%s\n' "$rule" >> "$ignore" || {
+                swl_warn "could not add ripgrep protection to $ignore"
+                return 0
+            }
+        fi
+    done
 }
 
 # .NET 4.0 through 4.8 share the same CLR path. Check Microsoft's minimum

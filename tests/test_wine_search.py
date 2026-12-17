@@ -9,9 +9,10 @@ import unittest
 
 
 REPO = Path(__file__).resolve().parents[1]
+RG = shutil.which("rg", path=os.defpath) or shutil.which("rg")
 
 
-@unittest.skipUnless(shutil.which("rg"), "ripgrep is required")
+@unittest.skipUnless(RG, "ripgrep is required")
 class WineSearchTests(unittest.TestCase):
     def test_launcher_ignores_z_drive_and_preserves_existing_rules(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -32,6 +33,8 @@ class WineSearchTests(unittest.TestCase):
             (outside / "outside.txt").touch()
             z_drive = devices / "z:"
             z_drive.symlink_to(outside, target_is_directory=True)
+            root_drive = devices / "x:"
+            root_drive.symlink_to("/", target_is_directory=True)
 
             wine = root / "wine/bin/wine"
             wine.parent.mkdir(parents=True)
@@ -42,9 +45,13 @@ class WineSearchTests(unittest.TestCase):
                 subprocess.run([REPO / "bin/sw-wine", "wine"], env=env, check=True, timeout=5)
 
             self.assertEqual(z_drive.readlink(), outside)
-            self.assertEqual(ignore.read_text().splitlines(), ["*.old", "/z:"])
+            self.assertEqual(root_drive.readlink(), Path("/"))
+            self.assertEqual(ignore.read_text().split(), ["*.old", "/z:", "/x:"])
+            # Test traversal against a small fixture even if a rule is missing.
+            root_drive.unlink()
+            root_drive.symlink_to(outside, target_is_directory=True)
             result = subprocess.run(
-                ["rg", "--no-config", "--files", "--hidden", "--follow", "dosdevices"],
+                [RG, "--no-config", "--files", "--hidden", "--follow", "dosdevices"],
                 cwd=prefix, capture_output=True, text=True, check=True, timeout=5,
             )
             files = result.stdout.splitlines()
