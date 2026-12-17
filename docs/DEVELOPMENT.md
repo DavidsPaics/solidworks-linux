@@ -92,7 +92,10 @@ marks it incomplete if the pointer moves or a window disappears during sampling.
 
 `tests/run-popup-mouse-smoke.sh` exercises short and long clicks on that stack in a disposable
 Wine prefix and private Xvfb display. It needs `xvfb-run`, `xauth`, `xdotool`, and both MinGW
-compilers. Set `SWL_WINE_DIR` to point to a Wine build outside the usual install directory.
+compilers. Pass `--kwin` to run the same checks on a private KWin XWayland display using
+compositor-delivered pointer events. That mode needs KWin with EIS support, XWayland,
+`dbus-run-session`, and development packages for libei, GLib/GIO, and Xlib. Set `SWL_WINE_DIR`
+to point to a Wine build outside the usual install directory.
 
 ### Menu bar shows a cropped second copy of the ribbon
 
