@@ -3,7 +3,7 @@ Subject: user32: Wait in OpenClipboard while Wine's clipboard bridge holds the c
 diff --git a/dlls/user32/clipboard.c b/dlls/user32/clipboard.c
 --- a/dlls/user32/clipboard.c
 +++ b/dlls/user32/clipboard.c
-@@ -587,8 +587,41 @@
+@@ -587,8 +587,44 @@
  /**************************************************************************
   *		OpenClipboard (USER32.@)
   */
@@ -42,6 +42,9 @@ diff --git a/dlls/user32/clipboard.c b/dlls/user32/clipboard.c
 +        if (NtUserOpenClipboard( hwnd, 0 )) return TRUE;
 +        error = GetLastError();
 +    }
++    /* The bridge may release the clipboard between a failed open and the owner query. */
++    if (!NtUserGetOpenClipboardWindow() && NtUserOpenClipboard( hwnd, 0 )) return TRUE;
++
 +    SetLastError( error );
 +    return FALSE;
  }
