@@ -102,6 +102,16 @@ to point to a Wine build outside the usual install directory.
 
 Not investigated. Probably a surface or invalidation bug (compare patch 0008).
 
+### WebView2 painting and input
+
+`tests/run-webview2-smoke.sh <unpacked-sdk> <x64-runtime-directory>` launches a fixture through
+`bin/solidworks` in a disposable Wine prefix, a private Xvfb display, and an isolated network.
+It checks the painted page before and after a window resize, then types into an HTML field.
+Use the [WebView2 Win32 SDK](https://learn.microsoft.com/en-us/microsoft-edge/webview2/get-started/win32)
+and an unpacked runtime containing `msedgewebview2.exe`. To exercise the loader distributed
+with an existing SOLIDWORKS installation, set `SWL_TEST_WEBVIEW2_LOADER` to its `WebView2Loader.dll`.
+The test needs x86_64 MinGW, Xvfb, xauth, Openbox, xdotool, and Linux user and network namespaces.
+
 ### Startup with long hostnames
 
 SOLIDWORKS can pause at “Loading registry…” while Linux searches for Wine’s truncated NetBIOS
