@@ -102,16 +102,21 @@ else
     # Initialize without a display so Wine's first-run windows never reach the kiosk shell.
     if [[ "$mode" == --gl ]]; then
         renderer=gl
-        fixture=(./glinfo.exe --render)
+        fixture=("$wine" ./glinfo.exe --render)
         x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o glinfo.exe \
             "$repo/tests/native/glinfo.c" -lopengl32 -lgdi32 -luser32
         timeout --kill-after=5s 120s "$wine" reg add \
             'HKCU\Software\Wine\X11 Driver' /v UseEGL /t REG_SZ /d N /f
     else
         renderer=pixman
-        fixture=(./test_xwayland_screen.exe)
         x86_64-w64-mingw32-gcc -O2 -o test_xwayland_screen.exe \
             "$repo/tests/native/test_xwayland_screen.c" -luser32 -lgdi32
+        x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o test_input_attachment.exe \
+            "$repo/tests/native/test_input_attachment.c" -luser32
+        fixture=(bash -ec '
+            "$1" ./test_xwayland_screen.exe
+            timeout --kill-after=3s 30s "$1" ./test_input_attachment.exe
+        ' bash "$wine")
         timeout --kill-after=5s 120s "$wine" reg add \
             'HKCU\Software\Wine\AppDefaults\test_xwayland_screen.exe\X11 Driver' /v Managed /t REG_SZ /d N /f
     fi
@@ -129,7 +134,7 @@ else
             fi
             printf "%s\n" "$status" > status.tmp
             mv status.tmp status
-        ' bash "$wine" "${fixture[@]}" > "$work/fixture.log" 2>&1 &
+        ' bash "${fixture[@]}" > "$work/fixture.log" 2>&1 &
     weston_pid=$!
     while [[ ! -f status ]] && kill -0 "$weston_pid" 2>/dev/null; do sleep 0.1; done
     cat fixture.log

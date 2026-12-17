@@ -85,8 +85,8 @@ Mouse capture follows its window when the input group changes, and the old group
 The caret also keeps its position and follows the window that created it.
 
 The XWayland mode needs Xwayland and Weston with its headless backend, Pixman renderer, and kiosk
-shell. It checks `GetPixel` and `BitBlt` with overlapping opaque, translucent, transparent, and
-shaped Win32 popups.
+shell. It runs the input attachment checks and verifies `GetPixel` and `BitBlt` with overlapping
+opaque, translucent, transparent, and shaped Win32 popups.
 
 The caption mode needs the X11 tools plus Openbox and `xprop`. It drives a Win32 fixture with a
 client-drawn maximized caption. It checks click, double-click, the drag threshold, cursor position
