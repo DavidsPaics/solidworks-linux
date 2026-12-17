@@ -93,7 +93,7 @@ static BOOL command(struct worker *worker, enum operation operation, HWND parent
            wait_while_pumping(worker->ready) && worker->result;
 }
 
-static BOOL shares_focus(DWORD thread_id, HWND focus)
+static GUITHREADINFO input_state(DWORD thread_id)
 {
     GUITHREADINFO info = { .cbSize = sizeof(info) };
 
@@ -102,7 +102,18 @@ static BOOL shares_focus(DWORD thread_id, HWND focus)
         fprintf(stderr, "GetGUIThreadInfo failed (%lu)\n", (unsigned long)GetLastError());
         ExitProcess(3);
     }
-    return info.hwndFocus == focus;
+    return info;
+}
+
+static BOOL shares_focus(DWORD thread_id, HWND focus)
+{
+    return input_state(thread_id).hwndFocus == focus;
+}
+
+static BOOL has_caret(DWORD thread_id, HWND hwnd, LONG x, LONG y)
+{
+    GUITHREADINFO info = input_state(thread_id);
+    return info.hwndCaret == hwnd && info.rcCaret.left == x && info.rcCaret.top == y;
 }
 
 int main(void)
@@ -110,7 +121,6 @@ int main(void)
     struct worker first = {0}, second = {0};
     DWORD current = GetCurrentThreadId();
     HWND parent = make_window(WS_OVERLAPPEDWINDOW | WS_VISIBLE, NULL);
-    GUITHREADINFO detached = { .cbSize = sizeof(detached) };
     int failures = 0;
 
 #define REQUIRE(test) do { if (!(test)) { fprintf(stderr, "Setup failed: %s (%lu)\n", \
@@ -125,22 +135,32 @@ int main(void)
     REQUIRE(shares_focus(0, parent));
     SetCapture(parent);
     REQUIRE(GetCapture() == parent);
+    REQUIRE(CreateCaret(parent, NULL, 2, 10));
+    REQUIRE(SetCaretPos(37, 29) && ShowCaret(parent));
+    REQUIRE(has_caret(current, parent, 37, 29));
     REQUIRE(AttachThreadInput(current, first.id, TRUE));
     CHECK(GetForegroundWindow() == parent && shares_focus(0, parent),
           "foreground and focus survive attaching their thread");
     CHECK(GetCapture() == parent, "capture follows the foreground thread on attach");
+    CHECK(has_caret(current, parent, 37, 29), "caret follows its window on attach");
     if (GetCapture() == parent) ReleaseCapture();
+    if (input_state(current).hwndCaret == parent) DestroyCaret();
 
     REQUIRE(SetForegroundWindow(parent) && GetForegroundWindow() == parent);
     SetFocus(parent);
     SetCapture(parent);
     REQUIRE(GetCapture() == parent);
+    REQUIRE(CreateCaret(parent, NULL, 2, 10));
+    REQUIRE(SetCaretPos(51, 17) && ShowCaret(parent));
+    REQUIRE(has_caret(current, parent, 51, 17));
     REQUIRE(AttachThreadInput(current, first.id, FALSE));
     CHECK(GetForegroundWindow() == parent && shares_focus(0, parent),
           "foreground and focus survive detaching their thread");
-    REQUIRE(GetGUIThreadInfo(first.id, &detached));
-    CHECK(GetCapture() == parent && !detached.hwndCapture, "capture leaves the old input group on detach");
+    CHECK(GetCapture() == parent && !input_state(first.id).hwndCapture, "capture leaves the old input group on detach");
+    CHECK(has_caret(current, parent, 51, 17), "caret follows its window on detach");
+    CHECK(!input_state(first.id).hwndCaret, "caret leaves the old input group on detach");
     if (GetCapture() == parent) ReleaseCapture();
+    if (input_state(current).hwndCaret == parent) DestroyCaret();
 
     REQUIRE(command(&first, FOCUS, NULL));
     CHECK(!shares_focus(current, first.window), "independent queues");
