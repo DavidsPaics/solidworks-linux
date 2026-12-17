@@ -1,0 +1,79 @@
+Subject: mountmgr: Match DOS drive directories by their backing filesystem
+
+diff --git a/dlls/mountmgr.sys/unixlib.c b/dlls/mountmgr.sys/unixlib.c
+--- a/dlls/mountmgr.sys/unixlib.c
++++ b/dlls/mountmgr.sys/unixlib.c
+@@ -45,6 +45,11 @@
+ #ifdef HAVE_LINUX_MAJOR_H
+ # include <linux/major.h>
+ #endif
++#if defined(__linux__) && defined(__has_include)
++# if __has_include(<linux/btrfs.h>)
++#  include <linux/btrfs.h>
++# endif
++#endif
+ #ifdef __APPLE__
+ # include <CoreFoundation/CoreFoundation.h>
+ # include <sys/param.h>
+@@ -442,21 +447,58 @@
+     return status;
+ }
+
++#ifdef BTRFS_IOC_FS_INFO
++static BOOL get_btrfs_fs_info( const char *path, struct btrfs_ioctl_fs_info_args *info )
++{
++    int fd, ret;
++
++    if ((fd = open( path, O_RDONLY | O_DIRECTORY | O_CLOEXEC )) < 0) return FALSE;
++    ret = ioctl( fd, BTRFS_IOC_FS_INFO, info );
++    close( fd );
++    return ret == 0;
++}
++#endif
++
+ static NTSTATUS get_volume_dos_devices( void *args )
+ {
+     const struct get_volume_dos_devices_params *params = args;
+     struct stat dev_st, drive_st;
+     char *path;
+     int i;
++#ifdef BTRFS_IOC_FS_INFO
++    struct btrfs_ioctl_fs_info_args volume_info = {0};
++    BOOL btrfs_volume;
++#endif
+
+-    if (stat( params->mount_point, &dev_st ) == -1) return STATUS_NO_SUCH_DEVICE;
++    if (stat( params->mount_point, &dev_st ) == -1 || !S_ISDIR(dev_st.st_mode)) return STATUS_NO_SUCH_DEVICE;
++    *params->dosdev = 0;
++
++#ifdef BTRFS_IOC_FS_INFO
++    btrfs_volume = get_btrfs_fs_info( params->mount_point, &volume_info );
++    /* A multi-device filesystem has no single disk serial. */
++    if (btrfs_volume && volume_info.num_devices != 1) return STATUS_SUCCESS;
++#endif
+     if (!(path = get_dosdevices_path( "a:" ))) return STATUS_NO_MEMORY;
+
+-    *params->dosdev = 0;
+     for (i = 0; i < 26; i++)
+     {
++        BOOL same_volume;
++
+         path[strlen(path) - 2] = 'a' + i;
+-        if (stat( path, &drive_st ) != -1 && drive_st.st_rdev == dev_st.st_rdev) *params->dosdev |= 1 << i;
++        if (stat( path, &drive_st ) == -1 || !S_ISDIR(drive_st.st_mode)) continue;
++        /* st_rdev describes device nodes. These paths resolve to directories. */
++        same_volume = drive_st.st_dev == dev_st.st_dev;
++#ifdef BTRFS_IOC_FS_INFO
++        if (!same_volume && btrfs_volume)
++        {
++            struct btrfs_ioctl_fs_info_args drive_info = {0};
++
++            /* Btrfs subvolumes can have different st_dev values on the same disk. */
++            same_volume = get_btrfs_fs_info( path, &drive_info ) && drive_info.num_devices == 1 &&
++                          !memcmp( drive_info.fsid, volume_info.fsid, sizeof(volume_info.fsid) );
++        }
++#endif
++        if (same_volume) *params->dosdev |= 1 << i;
+     }
+     free( path );
+     return STATUS_SUCCESS;

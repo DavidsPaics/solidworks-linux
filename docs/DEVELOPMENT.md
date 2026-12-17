@@ -145,6 +145,12 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
 
 ## Practical notes
 
+- `tests/run-volume-identity-smoke.sh` checks the reported identities of `C:` and
+  `PhysicalDrive0` with synthetic volumes on a private D-Bus. It needs `dbus-run-session`,
+  Python’s PyGObject bindings, both MinGW compilers, and patched Wine. For the Btrfs case,
+  set `SWL_BTRFS_TEST_MOUNT` to a different subvolume on the same single-disk filesystem
+  as `TMPDIR`.
+
 - Windows partitions flagged dirty by Windows can only be mounted read-only:
   `udisksctl mount -b <dev> -o ro`. That is all the copy route needs. Refer to drives by label: NVMe
   numbering changes between boots.
