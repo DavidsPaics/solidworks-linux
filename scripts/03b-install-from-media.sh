@@ -23,6 +23,18 @@
 # registrations fail under Wine; licensing setup is completed by scripts/04 anyway).
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
+[[ -d "$WINEPREFIX/drive_c/windows" ]] || swl_die "no prefix at $WINEPREFIX (run scripts/03-setup-prefix.sh)"
+
+# Share the prefix lock with the media downloader and API sweep. Let flock hold it
+# so long-lived Wine services never inherit the lock descriptor.
+if [[ "${SWL_MEDIA_INSTALL_LOCKED:-0}" != 1 ]]; then
+    status=0
+    SWL_MEDIA_INSTALL_LOCKED=1 flock -n -E 42 --close "$WINEPREFIX" "$0" "$@" || status=$?
+    [[ $status != 42 ]] || swl_die "another operation is using $WINEPREFIX"
+    exit "$status"
+fi
+unset SWL_MEDIA_INSTALL_LOCKED
+
 swl_use_wine
 export WINEDEBUG="${WINEDEBUG:--all}"
 command -v msibuild >/dev/null || swl_die "msitools (msibuild) is required"
@@ -34,7 +46,6 @@ shift
 MEDIA="$(swl_media_root "$MEDIA")"
 CORE_MSI=$(swl_core_msi "$MEDIA") ||
     swl_die "no SOLIDWORKS MSI under $MEDIA (swwi/data/solidworks.msi or SOLIDWORKS/SolidWorks.Msi)"
-[[ -d "$WINEPREFIX/drive_c/windows" ]] || swl_die "no prefix at $WINEPREFIX (run scripts/03-setup-prefix.sh)"
 
 # product -> candidate MSI paths relative to the media folder (first one found is used)
 declare -A MSIS=(
