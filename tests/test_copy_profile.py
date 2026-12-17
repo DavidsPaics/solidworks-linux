@@ -112,6 +112,19 @@ printf 'registry fixture\n' > "$5/40-hklm-services.reg"
         self.run_script("01-copy-from-windows.sh", SWL_WIN_USER="Windows")
         self.assertEqual([path.name for path in (self.copy / WEBVIEW).iterdir()], ["100.0.0.0"])
 
+    def test_copy_and_population_preserve_both_edrawings_install_paths(self):
+        self.add_profile("Windows")
+        for folder in ("Program Files/SOLIDWORKS Corp/eDrawings", "Program Files/Common Files/eDrawings2026"):
+            path = self.windows / folder / "eDrawings.exe"
+            path.parent.mkdir(parents=True)
+            path.write_text(folder)
+        self.run_script("01-copy-from-windows.sh", SWL_WIN_USER="Windows")
+        self.run_script("04-populate-prefix.sh")
+        for folder in ("Program Files/SOLIDWORKS Corp/eDrawings", "Program Files/Common Files/eDrawings2026"):
+            path = Path(folder) / "eDrawings.exe"
+            self.assertEqual((self.copy / path).read_text(), folder)
+            self.assertEqual((self.drive / path).read_text(), folder)
+
     def test_incomplete_or_conflicting_copy_is_rejected_before_extraction(self):
         self.add_profile("Windows")
         self.run_script("01-copy-from-windows.sh", SWL_WIN_USER="Windows")

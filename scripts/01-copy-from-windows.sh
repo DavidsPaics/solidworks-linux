@@ -35,6 +35,7 @@ cp_tree() {
 
 cp_tree "Program Files/SOLIDWORKS Corp/SOLIDWORKS"
 cp_tree "Program Files/SOLIDWORKS Corp/eDrawings"
+cp_tree "Program Files/Common Files/eDrawings2026"
 cp_tree "Program Files/Common Files/SOLIDWORKS Shared"
 cp_tree "Program Files/Common Files/Macrovision Shared"
 cp_tree "Program Files (x86)/Common Files/SOLIDWORKS Shared"
