@@ -179,6 +179,10 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
   still checks available local packages. Set `WINE_NO_ADDON_PROMPTS=0` for a command that should
   allow those prompts. `tests/run-addon-prompt-smoke.sh` checks both settings for each Wine
   architecture using a private Xvfb display and disconnected network namespace.
+- `tests/run-name-expression-smoke.sh` checks the Wine exports `RtlIsNameInExpression` and
+  `RtlIsNameInUnUpcasedExpression` with counted UTF-16 names, DOS wildcards, and a caller-supplied
+  uppercase table. It needs unprivileged user namespaces and both MinGW compilers.
+  [Microsoft's filename-expression documentation](https://learn.microsoft.com/en-us/windows/win32/devnotes/rtlisnameinexpression)
 
 - Windows partitions flagged dirty by Windows can only be mounted read-only:
   `udisksctl mount -b <dev> -o ro`. That is all the copy route needs. Refer to drives by label: NVMe
