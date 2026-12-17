@@ -82,6 +82,10 @@ If eDrawings reports that it cannot load `PresentationFramework.Aero2`, close th
 prefix and run `scripts/03-setup-prefix.sh` again. It restores the theme assembly from the .NET
 Framework 4.8 installer in the winetricks cache when that file and `7z` are available.
 
+If the license text is blank when eDrawings first starts, use `bin/solidworks --edrawings` with a
+working WebView2 runtime. Its startup helper asks the embedded browser to repaint after it appears.
+The helper builds on first use with `x86_64-w64-mingw32-gcc`.
+
 ## Debug channels
 
 | `WINEDEBUG` | Shows |

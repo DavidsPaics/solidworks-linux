@@ -140,6 +140,12 @@ swl_die() { echo "$*" >&2; exit 1; }
             "winepath": r'printf "WIN:%s\n" "$2"',
             "xrandr": "exit 1",
             "xrdb": "exit 1",
+            "x86_64-w64-mingw32-gcc": r'''
+[[ ${FAIL_COMPILER:-0} == 0 ]] || exit 1
+while [[ "$1" != -o ]]; do shift; done
+printf 'viewer helper fixture\n' > "$2"
+printf 'compiled\n' >> "$SWL_DATA/viewer-builds"
+''',
         }.items():
             path = winebin / name
             path.write_text("#!/usr/bin/env bash\n" + body + "\n")
@@ -170,13 +176,26 @@ swl_die() { echo "$*" >&2; exit 1; }
         missing_viewer = subprocess.run(viewer, env=env, capture_output=True, text=True, timeout=10)
         self.assertEqual(missing_viewer.returncode, 1)
         self.assertIn("eDrawings not found", missing_viewer.stderr)
+        legacy = prefix / "drive_c/Program Files/SOLIDWORKS Corp/eDrawings/eDrawings.exe"
+        legacy.parent.mkdir(parents=True)
+        legacy.touch()
+        direct = subprocess.run(viewer, env=env | {"FAIL_COMPILER": "1"}, check=True, capture_output=True,
+                                text=True, timeout=10)
+        self.assertIn("could not build the eDrawings startup repaint helper", direct.stderr)
+        self.assertEqual(viewer_log.read_text().splitlines(),
+                         [f"WIN:{runtime}", r"C:\Program Files\SOLIDWORKS Corp\eDrawings\eDrawings.exe", f"WIN:{model}"])
+
+        helper = root / "data/tools/edrawings-startup.exe"
         for install_dir in (r"Program Files\SOLIDWORKS Corp\eDrawings", r"Program Files\Common Files\eDrawings2026"):
             exe = prefix / "drive_c" / install_dir.replace("\\", "/") / "eDrawings.exe"
-            exe.parent.mkdir(parents=True)
+            exe.parent.mkdir(parents=True, exist_ok=True)
             exe.touch()
             subprocess.run(viewer, env=env, check=True, capture_output=True, timeout=10)
             expected_exe = rf"C:\{install_dir}\eDrawings.exe"
-            self.assertEqual(viewer_log.read_text().splitlines(), [f"WIN:{runtime}", expected_exe, f"WIN:{model}"])
+            self.assertEqual(viewer_log.read_text().splitlines(),
+                             [f"WIN:{runtime}", str(helper), expected_exe, f"WIN:{model}"])
+        self.assertEqual((root / "data/viewer-builds").read_text(), "compiled\n")
+        self.assertEqual(list(helper.parent.iterdir()), [helper])
         self.assertEqual(log.read_text().splitlines(), [f"WIN:{runtime}", core])
 
         invalid = subprocess.run(launch, env=env | {"SWL_WEBVIEW2_DIR": str(root / "missing")},

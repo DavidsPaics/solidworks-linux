@@ -75,7 +75,21 @@ swl_check_screen_layout
 swl_sync_dpi
 swl_prepare_webview2_runtime
 
-args=()
+build_edrawings_startup() (
+    local source="$SWL_REPO/scripts/edrawings-startup.c"
+    local helper="$SWL_DATA/tools/edrawings-startup.exe" candidate
+    if [[ ! -s "$helper" || "$source" -nt "$helper" ]]; then
+        command -v x86_64-w64-mingw32-gcc >/dev/null || return 1
+        mkdir -p -- "${helper%/*}" || return 1
+        candidate=$(mktemp -- "$helper.XXXXXXXX") || return 1
+        trap 'rm -f -- "$candidate"' EXIT
+        x86_64-w64-mingw32-gcc -O2 -municode -mconsole "$source" -o "$candidate" -luser32 -lshell32 || return 1
+        mv -fT -- "$candidate" "$helper" || return 1
+    fi
+    printf '%s\n' "$helper"
+)
+
+args=("C:\\${app_exe//\//\\}")
 for a in "$@"; do
     if [[ "$a" == -* || ! -e "$a" ]]; then args+=("$a"); continue; fi
     path=$(readlink -f -- "$a") || swl_die "could not resolve file path: $a"
@@ -94,5 +108,12 @@ log=$(mktemp -- "$SWL_LOGS/$app-$(date +%Y%m%d-%H%M%S)-XXXXXXXX.log") ||
 ln -sfnT -- "${log##*/}" "$SWL_LOGS/$app-latest.log" ||
     swl_warn "could not update $SWL_LOGS/$app-latest.log"
 swl_log "log: $log"
+if [[ $app == edrawings ]]; then
+    if helper=$(build_edrawings_startup 2>>"$log"); then
+        args=("$helper" "${args[@]}")
+    else
+        swl_warn "could not build the eDrawings startup repaint helper (requires x86_64-w64-mingw32-gcc)"
+    fi
+fi
 cd -- "$drive_c/${app_exe%/*}"
-exec wine "C:\\${app_exe//\//\\}" "${args[@]}" >>"$log" 2>&1
+exec wine "${args[@]}" >>"$log" 2>&1
