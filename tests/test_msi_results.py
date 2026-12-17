@@ -47,6 +47,10 @@ fi
 exec /usr/bin/cp "$@"
 ''',
             "msiinfo": r'''
+if [[ $3 == InstallExecuteSequence ]]; then
+    printf 'Action\tCondition\tSequence\ns72\tS255\ti2\nInstallExecuteSequence\tAction\n'
+    if [[ ${COPY_SPATIAL:-0} == 1 ]]; then printf 'CopySpatialIOP\tNOT REMOVE\t6543\n'; fi
+fi
 if [[ $3 == Feature ]]; then
     if [[ $2 == */eDrawings/eDrawings.msi ]]; then
         case ${DRAWING_FEATURES:-valid} in
@@ -71,7 +75,12 @@ result=1
 rc=${MSI_EXIT:-0}
 if [[ $3 == */eDrawings/eDrawings.msi ]]; then rc=${EDRAWINGS_EXIT:-$rc}; fi
 if [[ $rc == 67 ]]; then result=0; fi
-printf 'Action ended 01:02:03: INSTALL. Return value %s.\n' "$result" > "$7"
+{
+    if [[ $rc == 67 && ${3,,} == */solidworks.msi ]]; then
+        printf 'Action ended 01:02:03: CopySpatialIOP. Return value 0.\n'
+    fi
+    printf 'Action ended 01:02:03: INSTALL. Return value %s.\n' "$result"
+} > "$7"
 printf 'SOLIDWORKSSERIALNUMBER=test-only\n' >> "$7"
 exit "$rc"
 ''',
@@ -96,7 +105,15 @@ exit "$rc"
         self.assertEqual(self.exe.read_text(), "existing executable")
         summary = self.logs / "msi-SOLIDWORKS.log.summary"
         self.assertEqual(list(self.logs.iterdir()), [summary])
-        self.assertEqual(summary.read_text(), "Action ended 01:02:03: INSTALL. Return value 0.\n")
+        self.assertEqual(summary.read_text(),
+                         "Action ended 01:02:03: CopySpatialIOP. Return value 0.\n"
+                         "Action ended 01:02:03: INSTALL. Return value 0.\n")
+
+    def test_core_preflight_rejects_missing_spatial_archive(self):
+        self.env["COPY_SPATIAL"] = "1"
+        output = self.run_installer("core", status=1)
+        self.assertIn("Missing, empty or unreadable Spatial interoperability archive", output)
+        self.assertFalse(self.logs.exists())
 
     def test_success_and_reboot_success_keep_private_logs_on_request(self):
         self.env["SWL_KEEP_MSI_LOG"] = "1"

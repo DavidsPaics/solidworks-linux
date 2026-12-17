@@ -80,6 +80,7 @@ swl_log "products: ${PRODUCTS[*]}"
 want_serial=0
 for p in "${PRODUCTS[@]}"; do [[ $p == core ]] && want_serial=1; done
 if [[ $want_serial == 1 ]]; then
+    swl_check_spatial_media "$MEDIA/$CORE_MSI" || swl_die "SOLIDWORKS media is incomplete: $MEDIA"
     if [[ -n "${SW_SERIAL_FILE:-}" ]]; then SW_SERIAL=$(tr -cd 'A-Za-z0-9' < "$SW_SERIAL_FILE")
     elif [[ -z "${SW_SERIAL:-}" ]]; then
         read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " SW_SERIAL; echo
@@ -151,7 +152,7 @@ run_msi() (  # run_msi <msi windows path> <name> [properties...]
     # Wine writes ASCII logs, Windows' msiexec UTF-16 ones.
     local text=cat
     [[ "$(head -c2 "$raw_log" 2>/dev/null | od -An -tx1 | tr -d ' ')" == fffe ]] && text="iconv -f utf-16 -t utf-8"
-    $text "$raw_log" 2>/dev/null | grep -aiE "Product: |Installation (success|failed)|return value 3|returned actual error|_FAILED|^Action ended .*: INSTALL\. Return value " \
+    $text "$raw_log" 2>/dev/null | grep -aiE 'Product: |Installation (success|failed)|return value 3|returned actual error|_FAILED|^Action ended [0-9:]+: ([a-z0-9_.-]+\. Return value 0\.|INSTALL\. Return value [0-9]+\.)' \
         > "$log_dir/summary" || true
     mv -f -- "$log_dir/summary" "$log.summary"
     if [[ "${SWL_KEEP_MSI_LOG:-0}" == 1 && -f "$raw_log" ]]; then

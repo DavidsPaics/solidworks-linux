@@ -101,6 +101,20 @@ swl_core_msi() {
     return 1
 }
 
+# Some packages copy this archive in a custom action, outside the MSI Media table.
+swl_check_spatial_media() {
+    local msi="$1" archive="${1%/*}/spatialiop.zip" action
+    [[ -f "$archive" && -r "$archive" && -s "$archive" ]] && return 0
+    if ! action=$(msiinfo export "$msi" InstallExecuteSequence |
+        awk -F'\t' 'NR > 3 && $1 == "CopySpatialIOP" && $2 !~ /^[[:space:]]*0[[:space:]]*$/ { print $1 }'); then
+        swl_warn "Could not read the MSI InstallExecuteSequence table: $msi"
+        return 1
+    fi
+    [[ -z "$action" ]] && return 0
+    swl_warn "Missing, empty or unreadable Spatial interoperability archive: $archive"
+    return 1
+}
+
 swl_ignore_root_drive_for_rg() {
     local devices="$WINEPREFIX/dosdevices" ignore="$WINEPREFIX/dosdevices/.ignore"
     local mapping rule
