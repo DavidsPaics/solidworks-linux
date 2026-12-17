@@ -76,9 +76,7 @@ A ~50 ms click on a CommandManager (ribbon) button sometimes does nothing; a nor
   was override-redirect was not checked.
 - Run `tests/xi2watch.py 10` with `python-xlib` installed and make a fast click with the tooltip
   showing. Compare the X timestamps of the press and release with the `+mousebtn` trace. The
-  trace includes the XInput device IDs and samples the window path beneath the pointer. The path
-  can show both the window manager's frame and the client window. It describes the pointer when the
-  trace read the event, and is marked incomplete if the pointer moves during sampling.
+  sampled top-level window shows what was under the pointer when the trace read the event.
   Inspect winex11 routing if only the X trace records the click, or KWin and XWayland if neither does.
 - `+relay` slows SOLIDWORKS so much that the bug disappears.
 - The mouse capture sometimes stays stuck on `swCmdMgr`; possibly the same cause.
@@ -87,6 +85,10 @@ Patch 0027 fixes a reproducible Wine input failure with stacked popups. X11 can 
 button events to a popup that returns `HTTRANSPARENT`. Wine used to try only the immediately
 lower window, and only if it was the owner. It now hit-tests the owner's popup stack in
 Z-order on the same thread. The SOLIDWORKS ribbon still needs an end-to-end check.
+
+`tests/xi2watch.py` adds the XInput device IDs and a window path showing the window manager's frame
+and nested client windows. The path describes the pointer when the trace read the event. The trace
+marks it incomplete if the pointer moves or a window disappears during sampling.
 
 `tests/run-popup-mouse-smoke.sh` exercises short and long clicks on that stack in a disposable
 Wine prefix and private Xvfb display. It needs `xvfb-run`, `xauth`, `xdotool`, and both MinGW
@@ -140,7 +142,7 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
   (`SHBrowseForFolderW`), folders opening in the Linux file manager, "Show in Folder"
   (`swfiledlg.c`, `swopenfolder.c`, `shell32_openfolder.c`, `shell32_browse.c`).
 - 3DEXPERIENCE sign-in (needed for the 3DEXPERIENCE goal): `InternetErrorDlg` without a Wine
-  password box for 401s without an auth scheme, `LdrpHandleTlsData`,
+  password box for 401s without an auth scheme, `InternetSetCookieEx2`, `LdrpHandleTlsData`,
   `RtlIsNameInExpression`, interactive launcher service, admin token for services, and typing into
   WebView2 pages (implicit `AttachThreadInput` between a parent window and a cross-thread child).
 - Fonts: `gasp` tables of the old core fonts (jagged text in WebView2 pages); Segoe UI Symbol.
