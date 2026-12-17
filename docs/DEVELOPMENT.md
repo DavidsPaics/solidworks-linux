@@ -158,6 +158,10 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
   patch 0029. If the normal resolver cannot find Wine's truncated local NetBIOS name, Wine retries
   the full local hostname. The check verifies that an existing resolver entry keeps precedence.
   It needs unprivileged user namespaces, `hostname`, `ip`, `mount`, and both MinGW compilers.
+- `tests/run-secure-cookie-smoke.sh` checks that WinINet restricts Secure cookies to HTTPS and
+  rebuilds its cookie header for each redirect and proxy tunnel. The test uses loopback servers
+  and trusts its generated root certificate only in a disposable prefix. It needs Python,
+  OpenSSL, `ip`, unprivileged user namespaces, and both MinGW compilers.
 
 - Windows partitions flagged dirty by Windows can only be mounted read-only:
   `udisksctl mount -b <dev> -o ro`. That is all the copy route needs. Refer to drives by label: NVMe
