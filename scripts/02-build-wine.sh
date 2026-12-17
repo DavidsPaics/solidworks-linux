@@ -24,24 +24,65 @@ fi
 cd "$SWL_WINE_SRC"
 have=$(git describe --tags --exact-match 2>/dev/null || true)
 [[ "$have" == "$SWL_WINE_TAG" ]] || swl_die "$SWL_WINE_SRC is at '$have', expected $SWL_WINE_TAG (remove it to re-clone)"
+exec {source_lock}<"$SWL_WINE_SRC"
+flock -n "$source_lock" || swl_die "another build is using Wine source at $SWL_WINE_SRC"
+mkdir -p "$SWL_WINE_BUILD"
+if [[ ! "$SWL_WINE_BUILD" -ef "$SWL_WINE_SRC" ]]; then
+    exec {build_lock}<"$SWL_WINE_BUILD"
+    flock -n "$build_lock" || swl_die "another build is using $SWL_WINE_BUILD"
+fi
 
-# (Re)apply patches onto a clean tree, keeping mtimes of unchanged files so make stays incremental.
 stamp="$SWL_WINE_SRC/.swl-patches"
 want=$(cat "$SWL_REPO"/wine/patches/*.patch | sha256sum | cut -d' ' -f1)
 build_id=$(swl_wine_build_id "$want")
-if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
+apply_wine_patches() (
+    local scratch desired_tree current_tree patch path
+    local added="$stamp.added"
+    scratch=$(mktemp -d "$SWL_WINE_SRC/.swl-patches.XXXXXXXX")
+    trap 'rm -rf -- "$scratch"' EXIT
+
+    # Apply the complete series to a temporary index before changing any source files.
+    export GIT_INDEX_FILE="$scratch/desired"
+    git read-tree HEAD
     swl_log "applying patches"
-    # A failed reset or patch application leaves the source tree only partially updated.
-    rm -f "$stamp"
-    git diff --name-only | xargs -r git checkout --
-    for p in "$SWL_REPO"/wine/patches/*.patch; do
-        swl_log "  $(basename "$p")"
-        git apply "$p"
+    for patch in "$SWL_REPO"/wine/patches/*.patch; do
+        swl_log "  $(basename "$patch")"
+        git apply --cached "$patch"
     done
-    echo "$want" > "$stamp"
+    desired_tree=$(git write-tree)
+    git diff --cached --name-only --no-renames --diff-filter=A -z HEAD > "$scratch/desired-added"
+
+    # Capture the current source, including files introduced by earlier patches. Git can then
+    # check out the delta without rewriting sources whose final content and mode are unchanged.
+    export GIT_INDEX_FILE="$scratch/current"
+    git read-tree HEAD
+    git add -u -- .
+    if [[ -f "$added" ]]; then
+        while IFS= read -r -d '' path; do
+            if [[ -f "$path" || -L "$path" ]]; then
+                git add -f -- "$path"
+            elif [[ -e "$path" ]]; then
+                swl_die "a file added by a Wine patch was replaced by a directory: $path"
+            fi
+        done < "$added"
+        sort -zu -- "$added" "$scratch/desired-added" > "$scratch/pending-added"
+    else
+        cp -- "$scratch/desired-added" "$scratch/pending-added"
+    fi
+    current_tree=$(git write-tree)
+    git read-tree -n -m -u "$current_tree" "$desired_tree"
+
+    # Track both sets of added files during checkout so an interrupted update can be retried.
+    mv -fT -- "$scratch/pending-added" "$added"
+    git read-tree -m -u "$current_tree" "$desired_tree"
+    mv -fT -- "$scratch/desired-added" "$added"
+    printf '%s\n' "$want" > "$scratch/stamp"
+    mv -fT -- "$scratch/stamp" "$stamp"
+)
+if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
+    apply_wine_patches
 fi
 
-mkdir -p "$SWL_WINE_BUILD"
 cd "$SWL_WINE_BUILD"
 # With --enable-archs, configure picks the PE cross compilers from x86_64_CC / i386_CC (CROSSCC is
 # not read), so each one is wrapped in ccache here.

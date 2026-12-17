@@ -10,9 +10,9 @@ How to work on this project, and the state of the open investigations. What work
 | this repository | scripts, patches, docs, tests (nothing machine-specific) |
 | `$SWL_DATA` (default `~/.local/share/solidworks-linux`) | `wine-src/`, `wine-build/`, `wine-install/`, `prefix/`, `logs/`, `tools/` (helpers built at install time), `venv/` (regipy), `msiwork/` (staged MSIs); copy route only: `wincopy/` (copied Windows install and hives) and `reg/` (extracted registry, **contains the serial number**) |
 
-Rebuild Wine after changing a patch with `scripts/02-build-wine.sh`. It re-applies all patches to a clean
-tree and builds incrementally (with ccache if installed). A build of a few seconds after a patch change
-means the patched file was not rebuilt; check that the installed DLL changed.
+Rebuild Wine after changing a patch with `scripts/02-build-wine.sh`. The script checks the new patch
+stack before updating the source tree. Files with identical content and modes keep their timestamps
+so Wine can rebuild only the affected modules. Check the installed DLL when verifying a source change.
 
 Never commit anything from `$SWL_DATA/reg/` or MSI logs: they contain the serial number.
 
