@@ -79,15 +79,22 @@ Applied on every start:
 WebView2 runtime installer. sldIM draws every page in WebView2 and takes input through
 `chrome.webview.postMessage`; the driver calls the page's own functions (`OnHTML_BUTTON`, `OnHTML_RADIO`,
 `OnHTML_EDIT`, …) over the Chrome DevTools Protocol, so no mouse is needed.
+The downloader checks that port 9222 is free on `127.0.0.1` before unpacking or starting sldIM.
+Set `SWL_WEBVIEW2_DEBUG_PORT` to another free port if needed. The driver connects directly to that
+endpoint for discovery and page control.
+The WebSocket client omits the browser Origin header, so WebView2 can keep its default
+origin checks on the debugging port.
+One download can use a prefix at a time. Close running Windows programs before the download
+so the simulated reboot can finish safely.
 
 | Step | Why |
 |---|---|
 | install the bundled WebView2 runtime, then `wineboot -r` | sldIM needs WebView2; the runtime installer (and .NET) leave a "reboot pending" marker that makes sldIM warn before starting. Wine's simulated reboot clears it (the driver also continues past the warning) |
 | "Install on this computer" → serial → Download Options: "Download only", no background downloader | The files are installed by `scripts/03b` with the table changes below, not by sldIM's own msiexec run |
 | licence agreement | Never ticked by the script unless `--accept-eula` is given: the person running it ticks it in the window. sldIM remembers the acceptance for later runs |
-| up to 4 attempts | sldIM crashed once at ~65 % (NULL read in 32-bit code, not reproduced with tracing). A new run verifies finished files by checksum and continues |
+| up to 4 attempts | sldIM crashed once at ~65 % (NULL read in 32-bit code, not reproduced with tracing). A new run verifies finished files by checksum and continues. The script closes the Installation Manager process tree after each attempt and on cancellation. |
 | "internal error with the download process" page ignored when sldIM's log says all files were downloaded | That page appears when a completeness check runs while files are still arriving |
-| Wine's IE cache (`INetCache`) emptied afterwards | sldIM downloads through urlmon/WinINet, which keeps a second copy of every file in the cache (~9 GB) |
+| Wine's IE cache (`INetCache`) emptied after success, while the prefix is idle | sldIM downloads through urlmon/WinINet, which keeps a second copy of every file in the cache (~9 GB) |
 
 ## Media install (`scripts/03b-install-from-media.sh`)
 
@@ -111,8 +118,11 @@ Changes applied to a copy of the SOLIDWORKS MSI with `msibuild`, and how it is r
   `C:\SOLIDWORKS Data`, the Installation Manager's defaults; the MSI's own are `C:\Program Files\SOLIDWORKS`
   and a relative `SOLIDWORKS Data`). On the command line they would fail: Wine passes an argument with
   spaces to msiexec quoted as a whole (`"INSTALLDIR=C:\…"`), which msiexec rejects (error 1639).
-- MSI logs contain the serial number (also a derived 16-digit form): only a summary is kept
-  (`SWL_KEEP_MSI_LOG=1` keeps the full log, mode 600, for debugging).
+- MSI logs can contain the serial number and a derived 16-digit form. Each run writes the full
+  log to a private directory and keeps the outcome summary. Set `SWL_KEEP_MSI_LOG=1` to also keep
+  the full log with mode `0600`.
+- A failed core MSI stops installation even when the prefix already has `SLDWORKS.exe`. MSI
+  outcomes that indicate a successful install with a pending restart still allow setup to continue.
 - Toolbox: `SldToolboxUpdater` is disabled in the MSI and `sldtoolboxupdater.exe` is run afterwards to
   unpack the Toolbox standards into `C:\SOLIDWORKS Data`. Under Wine it never exits (after unpacking it
   waits in a WPF window that is never shown), so the script stops it once its index file exists and
@@ -128,8 +138,8 @@ and `SWRegTlb` tables, because SOLIDWORKS' own `SWRegistration` action fails par
 
 - `regsvr32` and `RegAsm /codebase` with the SOLIDWORKS folder on the DLL path (`WINEPATH`); x86-only
   assemblies with the 32-bit RegAsm.
-- Type libraries for win64 as well (the MSI registers them for win32 only), with a small helper built
-  from `tests/dotnet/tlbinfo.cs`.
+- Type libraries for win64 as well (the MSI registers them for win32 only). The script builds
+  `scripts/tlbregister.c` with the 64-bit MinGW compiler when an installed library needs registration.
 - The add-in entries the Installation Manager normally writes (`HKLM\Software\SolidWorks\AddIns`) for
   Simulation, Motion and Toolbox Library. Simulation's own `DllRegisterServer` needs a running
   SOLIDWORKS, so its COM class is written directly.

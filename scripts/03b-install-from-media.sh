@@ -30,12 +30,15 @@ command -v 7z >/dev/null || swl_die "7z (p7zip/7zip) is required"
 
 MEDIA="${1:?usage: $0 <media folder> [product...]}"
 shift
-[[ -d "$MEDIA/64bit" ]] && MEDIA="$MEDIA/64bit"
+[[ -d "$MEDIA" ]] || swl_die "media folder not found: $MEDIA"
+MEDIA="$(swl_media_root "$MEDIA")"
+CORE_MSI=$(swl_core_msi "$MEDIA") ||
+    swl_die "no SOLIDWORKS MSI under $MEDIA (swwi/data/solidworks.msi or SOLIDWORKS/SolidWorks.Msi)"
 [[ -d "$WINEPREFIX/drive_c/windows" ]] || swl_die "no prefix at $WINEPREFIX (run scripts/03-setup-prefix.sh)"
 
 # product -> candidate MSI paths relative to the media folder (first one found is used)
 declare -A MSIS=(
-    [core]="swwi/data/solidworks.msi SOLIDWORKS/SolidWorks.Msi"
+    [core]="$CORE_MSI"
     [cef]="swcef/CEF for SOLIDWORKS Applications.msi|SWCef/CEF for SOLIDWORKS Applications.msi"
     [loginmgr]="swloginmgr/SOLIDWORKS Login Manager.msi|SWLoginMgr/SOLIDWORKS Login Manager.msi"
     [vba]="PreReqs/VBA/vba71.msi"
@@ -54,17 +57,24 @@ DEFAULT_PRODUCTS=(cef loginmgr vba core edrawings)
 
 find_msi() {  # find_msi <product> -> relative path of its MSI, or nothing
     local c IFS='|'
-    local cands="${MSIS[$1]}"
-    [[ "$1" == core ]] && cands="${cands// /|}"
-    for c in $cands; do [[ -f "$MEDIA/$c" ]] && { echo "$c"; return; }; done
+    for c in ${MSIS[$1]}; do [[ -f "$MEDIA/$c" ]] && { echo "$c"; return; }; done
+    return 0
 }
 
-if (($#)); then PRODUCTS=("$@")
+explicit_products=0
+if (($#)); then
+    explicit_products=1
+    PRODUCTS=("$@")
+    for p in "${PRODUCTS[@]}"; do
+        [[ -n "$p" && -n "${MSIS[$p]:-}" ]] || swl_die "unknown product: $p"
+    done
+    for p in "${PRODUCTS[@]}"; do
+        [[ -n "$(find_msi "$p")" ]] || swl_die "$p: MSI not found in media: $MEDIA"
+    done
 else
     PRODUCTS=()
     for p in "${DEFAULT_PRODUCTS[@]}"; do [[ -n "$(find_msi "$p")" ]] && PRODUCTS+=("$p"); done
 fi
-[[ -n "$(find_msi core)" ]] || swl_die "no SOLIDWORKS MSI under $MEDIA (swwi/data/solidworks.msi or SOLIDWORKS/SolidWorks.Msi)"
 swl_log "products: ${PRODUCTS[*]}"
 
 want_serial=0
@@ -81,47 +91,87 @@ fi
 WORK="$SWL_DATA/msiwork"
 mkdir -p "$WORK" "$SWL_LOGS"
 C="$WINEPREFIX/drive_c"
+# Keep each media set's staged MSI copies available for Windows Installer repair and later retries.
+# Include the core MSI content because a media directory may be replaced in place.
+core_key=$(sha256sum < "$MEDIA/$(find_msi core)" | cut -d' ' -f1)
+media_key=$(printf '%s\0%s' "$MEDIA" "$core_key" | sha256sum | cut -d' ' -f1)
+STAGED_MEDIA="$WORK/media/$media_key"
 
 # A media folder for msiexec: the product folder's files symlinked (read-only media is fine)
 # plus a writable copy of the MSI, so table changes never touch the media.
-stage() {  # stage <relative msi path> -> prints the staged MSI's Windows path
-    local rel="$1" src dst name f
+stage() (  # stage <relative msi path> -> prints the staged MSI's Windows path
+    local rel="$1" src dst name f target copy windows_path
     src="$MEDIA/$(dirname "$rel")"; name="$(basename "$rel")"
-    dst="$WORK/media/$(dirname "$rel")"
+    dst="$STAGED_MEDIA/$(dirname "$rel")"
     # a sibling symlink made while staging another product must not be written through (media is read-only input)
-    local top="$WORK/media/${rel%%/*}"
-    [[ -L "$top" ]] && rm -f "$top"
-    rm -rf "$dst"; mkdir -p "$dst"
+    local top="$STAGED_MEDIA/${rel%%/*}"
+    if [[ -L "$top" ]]; then rm -f "$top" || return 1; fi
+    mkdir -p "$dst" || return 1
     for f in "$src"/*; do
+        [[ -e "$f" || -L "$f" ]] || continue
         [[ "$(basename "$f")" == "$name" ]] && continue
-        ln -s "$f" "$dst/$(basename "$f")"
+        target="$dst/$(basename "$f")"
+        if [[ -L "$target" ]]; then ln -sfn "$f" "$target" || return 1
+        elif [[ ! -e "$target" ]]; then ln -s "$f" "$target" || return 1; fi
     done
-    cp "$src/$name" "$dst/$name"
-    chmod u+w "$dst/$name"
     # the rest of the media next to it (symlinks): custom actions look for sibling folders, e.g. the
     # Toolbox updater finds the standards' zips in Toolbox/ beside swwi/
     for f in "$MEDIA"/*; do
-        [[ -e "$WORK/media/$(basename "$f")" ]] || ln -s "$f" "$WORK/media/$(basename "$f")"
+        [[ -e "$f" || -L "$f" ]] || continue
+        target="$STAGED_MEDIA/$(basename "$f")"
+        if [[ -L "$target" ]]; then ln -sfn "$f" "$target" || return 1
+        elif [[ ! -e "$target" ]]; then ln -s "$f" "$target" || return 1; fi
     done
-    winepath -w "$dst/$name"
-}
+    if ! windows_path=$(winepath -w "$dst/$name") || [[ -z "$windows_path" ]]; then
+        swl_die "$rel: could not convert the MSI path for Wine"
+    fi
+    # Keep the previous repair source available until the new copy is complete.
+    copy=$(mktemp -- "$dst/.swl-stage.XXXXXXXX") || swl_die "$rel: could not create an MSI staging file"
+    trap 'rm -f -- "$copy"' EXIT
+    cp -- "$src/$name" "$copy" || swl_die "$rel: could not copy the MSI into $dst"
+    mv -fT -- "$copy" "$dst/$name" || swl_die "$rel: could not replace the staged MSI"
+    printf '%s\n' "$windows_path"
+)
 
-run_msi() {  # run_msi <msi windows path> <name> [properties...]
+run_msi() (  # run_msi <msi windows path> <name> [properties...]
     local msi="$1" name="$2"; shift 2
-    local log="$SWL_LOGS/msi-$name.log"
+    local log="$SWL_LOGS/msi-$name.log" log_dir raw_log log_path
+    # Wine creates the log itself, so keep its parent private while it runs.
+    umask 077
+    log_dir=$(mktemp -d -- "$SWL_LOGS/.msi-$name.XXXXXXXX")
+    trap 'rm -rf -- "$log_dir"' EXIT
+    raw_log="$log_dir/$(basename "$log")"
+    if ! log_path=$(winepath -w "$raw_log") || [[ -z "$log_path" ]]; then
+        swl_die "$name: could not convert the MSI log path for Wine"
+    fi
     swl_log "installing $name"
     local rc=0
-    wine msiexec /i "$msi" /qn /norestart /l*v "$(winepath -w "$log")" "$@" || rc=$?
+    wine msiexec /i "$msi" /qn /norestart /l*v "$log_path" "$@" || rc=$?
     # MSI logs record properties (including the serial number): keep only the outcome.
     # Wine writes ASCII logs, Windows' msiexec UTF-16 ones.
     local text=cat
-    [[ "$(head -c2 "$log" 2>/dev/null | od -An -tx1 | tr -d ' ')" == fffe ]] && text="iconv -f utf-16 -t utf-8"
-    $text "$log" 2>/dev/null | grep -aiE "Product: |Installation (success|failed)|return value 3|returned actual error|_FAILED" \
-        > "$log.summary" || true
-    if [[ "${SWL_KEEP_MSI_LOG:-0}" == 1 ]]; then chmod 600 "$log"; else rm -f "$log"; fi
+    [[ "$(head -c2 "$raw_log" 2>/dev/null | od -An -tx1 | tr -d ' ')" == fffe ]] && text="iconv -f utf-16 -t utf-8"
+    $text "$raw_log" 2>/dev/null | grep -aiE "Product: |Installation (success|failed)|return value 3|returned actual error|_FAILED|^Action ended .*: INSTALL\. Return value " \
+        > "$log_dir/summary" || true
+    mv -f -- "$log_dir/summary" "$log.summary"
+    if [[ "${SWL_KEEP_MSI_LOG:-0}" == 1 && -f "$raw_log" ]]; then
+        chmod 600 "$raw_log"
+        mv -f -- "$raw_log" "$log"
+    else
+        rm -f -- "$log"
+    fi
     swl_log "$name: msiexec exit $rc (summary: $log.summary)"
-    return 0
-}
+    case $rc in
+        # POSIX exposes the low byte. Windows 1641 and 3010 also mean success.
+        0|105|194) ;;
+        *)
+            if [[ "$name" == SOLIDWORKS || $explicit_products == 1 ]]; then
+                swl_die "$name MSI failed with exit $rc (see $log.summary)"
+            fi
+            swl_warn "$name MSI failed with exit $rc (see $log.summary)"
+            ;;
+    esac
+)
 
 # Runtimes the Installation Manager would install
 if [[ -f "$MEDIA/Microsoft_C++_2022_Redistributable_(x64)/vc_redist.x64.exe" ]]; then
@@ -135,8 +185,18 @@ if ! compgen -G "$WV2/*/msedgewebview2.exe" >/dev/null && [[ -f "$MEDIA/sldim/Mi
     wine "$MEDIA/sldim/MicrosoftEdgeWebView2RuntimeInstallerX64.exe" /silent /install || true
 fi
 
-all_features() {  # all_features <msi> -> every feature name, comma-separated
-    msiinfo export "$1" Feature | awk -F'\t' 'NR>3 && $1 != "" {print $1}' | paste -sd,
+install_features() {  # install_features <msi windows path> <staged msi> <name> [properties...]
+    local msi="$1" staged="$2" name="$3" features; shift 3
+    if ! features=$(msiinfo export "$staged" Feature | awk -F'\t' 'NR>3 && $1 != "" {print $1}' | paste -sd,) ||
+       [[ -z "$features" ]]; then
+        local reason="$name: could not read the MSI feature list from $staged"
+        if [[ "$name" == SOLIDWORKS || $explicit_products == 1 ]]; then
+            swl_die "$reason"
+        fi
+        swl_warn "$reason"
+        return 0
+    fi
+    run_msi "$msi" "$name" ADDLOCAL="$features" "$@"
 }
 
 set_prop() {  # set_prop <msi> <property> <value>: insert or update a Property row
@@ -154,7 +214,7 @@ set_prop() {  # set_prop <msi> <property> <value>: insert or update a Property r
 install_addin() {  # install_addin <relative msi path> <name>
     local rel="$1" name="$2" m P parent dir
     [[ -f "$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe" ]] || swl_die "$name needs SOLIDWORKS installed first (product: core)"
-    m=$(stage "$rel"); P="$WORK/media/$rel"
+    m=$(stage "$rel"); P="$STAGED_MEDIA/$rel"
     set_prop "$P" SWFOUND 1
     # as for SOLIDWORKS itself: deferred actions from SOLIDWORKS' SwInst DLL and EXE registrations
     # (/RegServer) continue on error (+64), or one failing regsvr32/regasm under Wine rolls back all
@@ -169,14 +229,14 @@ install_addin() {  # install_addin <relative msi path> <name>
     if [[ -n "$dir" && "$dir" != "." ]]; then
         set_prop "$P" INSTALLDIR "C:\\Program Files\\SOLIDWORKS Corp\\$dir\\"
     fi
-    run_msi "$m" "$name" ADDLOCAL="$(all_features "$P")"
+    install_features "$m" "$P" "$name"
 }
 
 install_core() {
     local rel m P a t
     rel=$(find_msi core)
     m=$(stage "$rel")
-    P="$WORK/media/$rel"
+    P="$STAGED_MEDIA/$rel"
     swl_log "patching $(basename "$rel")"
     msibuild "$P" -q "UPDATE InstallExecuteSequence SET Condition='0' WHERE Action='InstallSpatialIOP'"
     # the Toolbox updater never exits under Wine (its WPF progress window): run it ourselves below
@@ -197,15 +257,18 @@ install_core() {
     # ",i386_Treehouse" to ADDLOCAL, and Wine's msi honours ALL only when it is the whole value
     # ("ALL,i386_Treehouse" selects nothing and the install "succeeds" without copying a file).
     # The Installation Manager passes an explicit feature list too.
-    run_msi "$m" SOLIDWORKS ADDLOCAL="$(all_features "$P")" SOLIDWORKSSERIALNUMBER="$SW_SERIAL" OFFICEOPTION=3
+    install_features "$m" "$P" SOLIDWORKS SOLIDWORKSSERIALNUMBER="$SW_SERIAL" OFFICEOPTION=3
 
     local swdir="$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS" zip
     [[ -f "$swdir/SLDWORKS.exe" ]] || swl_die "SOLIDWORKS was not installed (see $SWL_LOGS/msi-SOLIDWORKS.log.summary)"
     zip="$MEDIA/$(dirname "$rel")/spatialiop.zip"
-    if [[ -f "$zip" && ! -d "$swdir/spiop/files/code" ]]; then
+    local spatial_dir="$swdir/spiop/files" spatial_pending="$swdir/spiop/files/.swl-extract-incomplete"
+    if [[ -f "$zip" && ( ! -d "$spatial_dir/code" || -e "$spatial_pending" ) ]]; then
         swl_log "unpacking Spatial interoperability libraries"
-        mkdir -p "$swdir/spiop/files"
-        7z x -y -o"$swdir/spiop/files" "$zip" >/dev/null
+        mkdir -p "$spatial_dir"
+        touch "$spatial_pending"
+        7z x -y -o"$spatial_dir" "$zip" >/dev/null
+        rm -f "$spatial_pending"
     fi
     toolbox_data
 }
@@ -223,13 +286,13 @@ toolbox_data() {
     local pid=$! last="" now i
     for ((i = 0; i < 360; i++)); do                   # at most 30 minutes
         sleep 5
-        kill -0 $pid 2>/dev/null || break
+        kill -0 "$pid" 2>/dev/null || break
         [[ -f "$tb/browser/ToolboxFiles.index" ]] || continue
         now=$(du -s "$tb" | cut -f1)
         [[ "$now" == "$last" ]] && break             # nothing written for 5 s after the index appeared
         last=$now; sleep 25                            # give it time to finish writing
     done
-    kill $pid 2>/dev/null; pkill -f 'sldtoolboxupdater[.]exe' 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
     [[ -f "$tb/browser/ToolboxFiles.index" ]] && swl_log "Toolbox standards: $(ls "$tb/browser" | grep -vc '\.index$') installed" \
         || swl_warn "Toolbox standards were not installed (rerun scripts/03b ... core to retry)"
 }
@@ -240,9 +303,13 @@ for p in "${PRODUCTS[@]}"; do
     case "$p" in
         core) install_core ;;
         vba)
-            run_msi "$(stage "$rel")" VBA
-            [[ -f "$MEDIA/PreReqs/VBA/vba71_1033.msi" ]] && run_msi "$(stage PreReqs/VBA/vba71_1033.msi)" VBA-1033 ;;
-        edrawings) m=$(stage "$rel"); run_msi "$m" "$p" ADDLOCAL="$(all_features "$WORK/media/$rel")" ;;
+            m=$(stage "$rel")
+            run_msi "$m" VBA
+            if [[ -f "$MEDIA/PreReqs/VBA/vba71_1033.msi" ]]; then
+                m=$(stage PreReqs/VBA/vba71_1033.msi)
+                run_msi "$m" VBA-1033
+            fi ;;
+        cef|loginmgr|edrawings) m=$(stage "$rel"); install_features "$m" "$STAGED_MEDIA/$rel" "$p" ;;
         *) install_addin "$rel" "$p" ;;
     esac
 done
@@ -251,11 +318,15 @@ done
 # regsvr32/RegAsm list for every product installed from these media (registers the add-ins)
 msis=()
 for p in core flow plastics cam; do
-    rel=$(find_msi "$p"); [[ -n "$rel" && -f "$WORK/media/$rel" ]] && msis+=("$WORK/media/$rel")
+    rel=$(find_msi "$p")
+    [[ -n "$rel" && ! -L "$STAGED_MEDIA/${rel%%/*}" && -f "$STAGED_MEDIA/$rel" && ! -L "$STAGED_MEDIA/$rel" ]] || continue
+    msis+=("$STAGED_MEDIA/$rel")
 done
 if ((${#msis[@]})); then
     swl_log "registering components and add-ins (log: $SWL_LOGS/swregister.log)"
-    python3 -I "$SWL_REPO/scripts/swregister.py" "${msis[@]}" > "$SWL_LOGS/swregister.log" 2>&1 || true
+    if ! python3 -I "$SWL_REPO/scripts/swregister.py" "${msis[@]}" > "$SWL_LOGS/swregister.log" 2>&1; then
+        swl_warn "COM registration did not finish cleanly. See $SWL_LOGS/swregister.log."
+    fi
     swl_log "$(tail -1 "$SWL_LOGS/swregister.log")"
 fi
 

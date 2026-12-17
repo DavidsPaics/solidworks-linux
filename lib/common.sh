@@ -17,6 +17,15 @@ SWL_WINE_SRC="${SWL_WINE_SRC:-$SWL_DATA/wine-src}"
 SWL_WINE_BUILD="${SWL_WINE_BUILD:-$SWL_DATA/wine-build}"
 SWL_WINE_DIR="${SWL_WINE_DIR:-$SWL_DATA/wine-install}"
 
+# Identify the Wine tag and patch set used for an installed build.
+swl_wine_build_id() {
+    local patch_hash="${1:-}"
+    if [[ -z "$patch_hash" ]]; then
+        patch_hash=$(cat "$SWL_REPO"/wine/patches/*.patch | sha256sum | cut -d' ' -f1)
+    fi
+    printf '%s\n%s\n' "$SWL_WINE_TAG" "$patch_hash"
+}
+
 # Prefix and copied data
 export WINEPREFIX="${WINEPREFIX:-$SWL_DATA/prefix}"
 SWL_WINCOPY="${SWL_WINCOPY:-$SWL_DATA/wincopy}"
@@ -68,6 +77,54 @@ swl_log()  { printf '\033[1;34m[swl]\033[0m %s\n' "$*" >&2; }
 swl_warn() { printf '\033[1;33m[swl] warning:\033[0m %s\n' "$*" >&2; }
 swl_die()  { printf '\033[1;31m[swl] error:\033[0m %s\n' "$*" >&2; exit 1; }
 
+swl_valid_windows_user() {
+    [[ -n "$1" && "$1" != . && "$1" != .. && "$1" != */* &&
+       "$1" != *\\* && "$1" != *$'\n'* && "$1" != *$'\r'* ]]
+}
+
+# An offline/DVD image can put the installation media in a 64bit subfolder.
+swl_media_root() {
+    local dir="$1"
+    [[ -d "$dir/64bit" ]] && dir="$dir/64bit"
+    readlink -f -- "$dir"
+}
+
+# The downloaded and offline layouts use different paths for the core MSI.
+swl_core_msi() {
+    local dir="$1" rel
+    for rel in swwi/data/solidworks.msi SOLIDWORKS/SolidWorks.Msi; do
+        if [[ -f "$dir/$rel" ]]; then
+            printf '%s\n' "$rel"
+            return 0
+        fi
+    done
+    return 1
+}
+
+swl_ignore_root_drive_for_rg() {
+    local devices="$WINEPREFIX/dosdevices" ignore="$WINEPREFIX/dosdevices/.ignore"
+    [[ -d "$devices" && ! -L "$devices" && ! -L "$ignore" ]] || return 0
+    if [[ -e "$ignore" ]]; then
+        [[ -f "$ignore" ]] || return 0
+        grep -Fxq '/z:' "$ignore" && return 0
+    fi
+    # Keep Wine's Z: drive for external files while preventing recursive rg searches
+    # from following it into the host filesystem. Preserve existing ignore rules.
+    printf '\n/z:\n' >> "$ignore" || swl_warn "could not add ripgrep protection to $ignore"
+}
+
+# .NET 4.0 through 4.8 share the same CLR path. Check Microsoft's minimum
+# Release DWORD for 4.8 without starting Wine just to read the registry.
+swl_has_dotnet48() {
+    local release
+    [[ -f "$WINEPREFIX/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll" ]] || return 1
+    release=$(awk '
+        /^\[/ { full = index(tolower($0), "[software\\\\microsoft\\\\net framework setup\\\\ndp\\\\v4\\\\full]") == 1 }
+        full && /^"Release"=dword:/ { sub(/^"Release"=dword:/, ""); print; exit }
+    ' "$WINEPREFIX/system.reg" 2>/dev/null) || return 1
+    [[ "$release" =~ ^[0-9a-fA-F]{1,8}$ ]] && (( 16#$release >= 528040 ))
+}
+
 # Use the patched Wine if it has been built, else fail loudly (system Wine lacks the fixes).
 swl_use_wine() {
     if [[ -x "$SWL_WINE_DIR/bin/wine" ]]; then
@@ -79,6 +136,7 @@ swl_use_wine() {
     else
         swl_die "patched Wine not found in $SWL_WINE_DIR (run scripts/02-build-wine.sh)"
     fi
+    swl_ignore_root_drive_for_rg
 }
 
 # Find the Windows partition mount containing SOLIDWORKS.
@@ -98,24 +156,31 @@ swl_find_windows() {
 # start-up). Changing LogPixels while a wineserver runs therefore leaves monitor DPI (old) and
 # system DPI (new) inconsistent, which shows up as a strip of Wine's own caption under the window
 # manager's title bar. So the value is read from user.reg without starting Wine, and after a
-# change the wineserver is restarted, but only if nothing else is running in the prefix.
+# change the wineserver is restarted when only background services are running.
 swl_wineserver_running() {
-    local dir
-    dir="/tmp/.wine-$(id -u)/server-$(printf '%x-%x' "$(stat -c %d "$WINEPREFIX")" "$(stat -c %i "$WINEPREFIX")")"
+    local device inode dir
+    read -r device inode < <(stat -Lc '%d %i' -- "$WINEPREFIX" 2>/dev/null) || return 1
+    dir="/tmp/.wine-$(id -u)/server-$(printf '%x-%x' "$device" "$inode")"
     [[ -S "$dir/socket" ]] && fuser -s "$dir/lock" 2>/dev/null
 }
 
 # Programs running in this prefix other than Wine's and SOLIDWORKS' background services (licensing,
 # Flow Simulation dispatcher, Edge updater), which keep the wineserver alive after SOLIDWORKS closes.
 swl_prefix_busy() {
-    local pid exe
-    for pid in $(pgrep -u "$(id -u)" -f '\.exe' 2>/dev/null); do
-        tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qx "WINEPREFIX=$WINEPREFIX" || continue
-        exe=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+    local pid prefix exe
+    for pid in $(pgrep -u "$(id -u)" -if '\.exe' 2>/dev/null); do
+        # Wine sets argv[0] to the Windows program. Shell commands may pass .exe arguments.
+        IFS= read -r -d '' exe 2>/dev/null < "/proc/$pid/cmdline" || continue
+        [[ "${exe,,}" == *.exe ]] || continue
+        IFS= read -r -d '' prefix < <(grep -zm1 '^WINEPREFIX=' "/proc/$pid/environ" 2>/dev/null) || continue
+        # Wine keys the server by the prefix directory's device and inode.
+        [[ "${prefix#WINEPREFIX=}" -ef "$WINEPREFIX" ]] || continue
+        exe=${exe##*/}
+        exe=${exe##*\\}
         case "${exe,,}" in
-            *'\services.exe'*|*'\winedevice.exe'*|*'\svchost.exe'*|*'\plugplay.exe'*|*'\rpcss.exe'*|\
-            *'\lsass.exe'*|*'\conhost.exe'*|*'\explorer.exe'*|*'\fnplicensingservice'*|\
-            *'\remotesolverdispatcherservice.exe'*|*'\dispatcher.exe'*|*'\microsoftedgeupdate.exe'*) ;;
+            services.exe|winedevice.exe|svchost.exe|plugplay.exe|rpcss.exe|\
+            lsass.exe|conhost.exe|explorer.exe|fnplicensingservice*.exe|\
+            remotesolverdispatcherservice.exe|dispatcher.exe|microsoftedgeupdate.exe) ;;
             *) return 0 ;;
         esac
     done
@@ -130,7 +195,7 @@ swl_prefix_busy() {
 swl_check_screen_layout() {
     command -v xrandr >/dev/null || return 0
     local now saved="$SWL_DATA/screen-layout"
-    now=$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 {print $3, $4}')
+    now=$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 {print $3, $4}') || return 0
     [[ -n "$now" ]] || return 0
     if swl_wineserver_running && [[ -f "$saved" && "$(cat "$saved")" != "$now" ]]; then
         if swl_prefix_busy; then
@@ -146,20 +211,23 @@ swl_check_screen_layout() {
 
 swl_sync_dpi() {
     local dpi="${SWL_DPI:-}" cur
-    [[ -n "$dpi" ]] || dpi=$(xrdb -query 2>/dev/null | awk '/^Xft.dpi:/{printf "%d", $2}')
+    if [[ -z "$dpi" ]]; then
+        dpi=$(xrdb -query 2>/dev/null | awk '/^Xft.dpi:/{printf "%d", $2}') || return 0
+    fi
     [[ "$dpi" =~ ^[0-9]+$ ]] || return 0
-    cur=$(awk '/^\[Control Panel\\\\Desktop\]/{s=1;next} /^\[/{s=0} s && /^"LogPixels"=dword:/{sub(/.*dword:/,""); print strtonum("0x" $0)}' \
+    cur=$(awk '/^\[Control Panel\\\\Desktop\]/{s=1;next} /^\[/{s=0} s && /^"LogPixels"=dword:/{sub(/.*dword:/,""); print; exit}' \
           "$WINEPREFIX/user.reg" 2>/dev/null || true)
+    if [[ "$cur" =~ ^[0-9a-fA-F]{1,8}$ ]]; then cur=$((16#$cur)); fi
     [[ "$cur" == "$dpi" ]] && return 0
-    if swl_wineserver_running; then
+    if swl_wineserver_running && swl_prefix_busy; then
         swl_warn "desktop DPI is $dpi but Wine uses ${cur:-96}; close all Wine programs in this prefix to apply it"
         return 0
     fi
     swl_log "setting Wine DPI to $dpi"
     WINEDEBUG=-all wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d "$dpi" /f >/dev/null 2>&1 || true
     WINEDEBUG=-all wine reg add 'HKLM\System\CurrentControlSet\Hardware Profiles\Current\Software\Fonts' /v LogPixels /t REG_DWORD /d "$dpi" /f >/dev/null 2>&1 || true
-    wineserver -k 2>/dev/null || true   # re-enumerate displays with the new DPI on next start
-    sleep 1
+    # Wait for the registry to be saved and the old display configuration to be discarded.
+    if wineserver -k 2>/dev/null; then wineserver -w; fi
 }
 
 # Present the GPU to SOLIDWORKS with the vendor/renderer strings the vendor's Windows driver uses
@@ -170,8 +238,8 @@ swl_gl_identity() {
     [[ "${SWL_GL_IDENTITY:-1}" == 1 ]] || return 0
     [[ -n "${WINE_GL_RENDERER:-}" ]] && return 0
     command -v glxinfo >/dev/null || { swl_warn "glxinfo (mesa-utils) not found: GPU identity not set"; return 0; }
-    local info r
-    info=$(glxinfo -B 2>/dev/null)
+    local info r ident stamp="$WINEPREFIX/.swl-gl-identity"
+    info=$(glxinfo -B 2>/dev/null) || return 0
     r=$(sed -n 's/^OpenGL renderer string: //p' <<<"$info")
     case "$r" in
         *radeonsi*|*Radeon*|AMD*)
@@ -182,15 +250,30 @@ swl_gl_identity() {
             export WINE_GL_VERSION="${SWL_AMD_GL_VERSION:-4.6.261008 Compatibility Profile Context 26.10.1.261008}" ;;
         *Intel*)
             r="${r#Mesa }"; export WINE_GL_VENDOR="Intel" WINE_GL_RENDERER="${r%% (*}" SWL_RV_FAMILY=Other ;;
-        *) return 0 ;;   # NVIDIA's driver already reports Windows-identical strings
+        *)
+            # Native drivers need no override, but a prefix may have cached an earlier GPU.
+            [[ -f "$stamp" && -n "$r" ]] || return 0
+            local vendor version
+            vendor=$(sed -n 's/^OpenGL vendor string: //p' <<<"$info")
+            version=$(sed -n 's/^OpenGL version string: //p' <<<"$info")
+            ident="${WINE_GL_VENDOR:-$vendor}|$r|${WINE_GL_VERSION:-$version}" ;;
     esac
-    swl_log "GPU identity for SOLIDWORKS: $WINE_GL_VENDOR / $WINE_GL_RENDERER${WINE_GL_VERSION:+ / $WINE_GL_VERSION}"
+    if [[ -n "${WINE_GL_RENDERER:-}" ]]; then
+        swl_log "GPU identity for SOLIDWORKS: $WINE_GL_VENDOR / $WINE_GL_RENDERER${WINE_GL_VERSION:+ / $WINE_GL_VERSION}"
+        ident="$WINE_GL_VENDOR|$WINE_GL_RENDERER|${WINE_GL_VERSION:-}"
+    fi
     # SOLIDWORKS caches its graphics validation in AllowList\Current and only redoes it when the
     # vendor or renderer change: clear it whenever the identity we present changes.
-    local stamp="$WINEPREFIX/.swl-gl-identity" ident="$WINE_GL_VENDOR|$WINE_GL_RENDERER|${WINE_GL_VERSION:-}"
     if [[ "$(cat "$stamp" 2>/dev/null)" != "$ident" ]]; then
-        WINEDEBUG=-all wine reg delete 'HKCU\Software\SolidWorks\AllowList\Current' /f >/dev/null 2>&1 || true
-        echo "$ident" > "$stamp"
+        local key='HKCU\Software\SolidWorks\AllowList\Current'
+        # Ensure the key exists first. `reg delete` uses the same exit status for a
+        # missing key as for a failed deletion.
+        if WINEDEBUG=-all wine reg add "$key" /f >/dev/null 2>&1 &&
+           WINEDEBUG=-all wine reg delete "$key" /f >/dev/null 2>&1; then
+            printf '%s\n' "$ident" > "$stamp" || swl_warn "could not record the GPU identity in $stamp"
+        else
+            swl_warn "could not clear the SOLIDWORKS graphics cache, will retry next launch"
+        fi
     fi
 }
 
@@ -227,9 +310,9 @@ swl_sw_settings() {
 # Windows 7, it draws into its own window with GDI, which works.
 swl_webview2_args() {
     local args="--no-sandbox --disable-gpu --disable-gpu-compositing"
-    [[ -n "${SWL_WEBVIEW2_DEBUG_PORT:-}" ]] && args+=" --remote-debugging-port=$SWL_WEBVIEW2_DEBUG_PORT --remote-allow-origins=*"
-    WINEDEBUG=-all wine reg add 'HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' \
-        /v '*' /t REG_SZ /d "$args" /f >/dev/null 2>&1 || true
+    [[ -n "${SWL_WEBVIEW2_DEBUG_PORT:-}" ]] && args+=" --remote-debugging-port=$SWL_WEBVIEW2_DEBUG_PORT"
     WINEDEBUG=-all wine reg add 'HKCU\Software\Wine\AppDefaults\msedgewebview2.exe' \
-        /v Version /t REG_SZ /d win7 /f >/dev/null 2>&1 || true
+        /v Version /t REG_SZ /d win7 /f >/dev/null 2>&1 || return
+    WINEDEBUG=-all wine reg add 'HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' \
+        /v '*' /t REG_SZ /d "$args" /f >/dev/null 2>&1
 }

@@ -7,6 +7,13 @@
 # Build dependencies: scripts/00-install-deps.sh installs them.
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
+# Resolve paths before changing directories into the source and build trees.
+SWL_DATA=$(realpath -m -- "$SWL_DATA")
+SWL_LOGS=$(realpath -m -- "$SWL_LOGS")
+SWL_WINE_SRC=$(realpath -m -- "$SWL_WINE_SRC")
+SWL_WINE_BUILD=$(realpath -m -- "$SWL_WINE_BUILD")
+SWL_WINE_DIR=$(realpath -m -- "$SWL_WINE_DIR")
+WINEPREFIX=$(realpath -m -- "$WINEPREFIX")
 mkdir -p "$SWL_DATA" "$SWL_LOGS"
 
 if [[ ! -d "$SWL_WINE_SRC/.git" ]]; then
@@ -21,8 +28,11 @@ have=$(git describe --tags --exact-match 2>/dev/null || true)
 # (Re)apply patches onto a clean tree, keeping mtimes of unchanged files so make stays incremental.
 stamp="$SWL_WINE_SRC/.swl-patches"
 want=$(cat "$SWL_REPO"/wine/patches/*.patch | sha256sum | cut -d' ' -f1)
+build_id=$(swl_wine_build_id "$want")
 if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
     swl_log "applying patches"
+    # A failed reset or patch application leaves the source tree only partially updated.
+    rm -f "$stamp"
     git diff --name-only | xargs -r git checkout --
     for p in "$SWL_REPO"/wine/patches/*.patch; do
         swl_log "  $(basename "$p")"
@@ -35,20 +45,34 @@ mkdir -p "$SWL_WINE_BUILD"
 cd "$SWL_WINE_BUILD"
 # With --enable-archs, configure picks the PE cross compilers from x86_64_CC / i386_CC (CROSSCC is
 # not read), so each one is wrapped in ccache here.
+use_ccache=0
 if command -v ccache >/dev/null; then
+    use_ccache=1
     export CC="ccache gcc" x86_64_CC="ccache x86_64-w64-mingw32-gcc" i386_CC="ccache i686-w64-mingw32-gcc"
 fi
-# Reconfigure when the build tree was configured with other compilers (e.g. before ccache was used
-# for the PE side, or ccache was installed/removed since).
-if [[ -f Makefile ]] && command -v ccache >/dev/null && ! grep -q '^x86_64_CC = ccache ' Makefile; then
-    swl_log "compilers changed, reconfiguring"
-    rm Makefile
+# The Makefile records the paths used by configure. Reuse it only if it still builds
+# from this source, installs to this destination, and uses the selected compilers.
+if [[ -f Makefile ]]; then
+    configured_with_ccache=0
+    if grep -q '^x86_64_CC = ccache ' Makefile; then
+        configured_with_ccache=1
+    fi
+    if ! grep -Fxq "srcdir = $SWL_WINE_SRC" Makefile ||
+       ! grep -Fxq "prefix = $SWL_WINE_DIR" Makefile; then
+        swl_log "Wine source or install directory changed, reconfiguring"
+        rm -- Makefile
+    elif [[ "$use_ccache" != "$configured_with_ccache" ]]; then
+        swl_log "compilers changed, reconfiguring"
+        rm -- Makefile
+    fi
 fi
 if [[ ! -f Makefile ]]; then
     swl_log "configuring"
-    CROSSCFLAGS="-O2 -pipe -g" "$SWL_WINE_SRC/configure" --prefix="$SWL_WINE_DIR" \
-        --disable-tests --enable-archs=x86_64,i386 --enable-build-id > "$SWL_LOGS/wine-configure.log" 2>&1 \
-        || swl_die "configure failed, see $SWL_LOGS/wine-configure.log"
+    if ! CROSSCFLAGS="-O2 -pipe -g" "$SWL_WINE_SRC/configure" --prefix="$SWL_WINE_DIR" \
+        --disable-tests --enable-archs=x86_64,i386 --enable-build-id > "$SWL_LOGS/wine-configure.log" 2>&1; then
+        rm -f -- Makefile
+        swl_die "configure failed, see $SWL_LOGS/wine-configure.log"
+    fi
 fi
 # Build with a progress line. The full make output still goes to the log, unchanged; the terminal
 # gets one status line (steps done/total, elapsed, estimated time left, current target), every
@@ -106,7 +130,11 @@ if ! nice make -j"$(nproc)" 2>&1 | tee "$log" | build_progress "${total:-0}"; th
     swl_die "build failed, full log: $log"
 fi
 swl_log "installing (log: $SWL_LOGS/wine-install.log)"
+rm -f "$SWL_WINE_DIR/.swl-build"
 make install > "$SWL_LOGS/wine-install.log" 2>&1 || swl_die "install failed, see $SWL_LOGS/wine-install.log"
+if ! installed_version=$("$SWL_WINE_DIR/bin/wine" --version) || [[ -z "$installed_version" ]]; then
+    swl_die "cannot run the installed Wine at $SWL_WINE_DIR/bin/wine"
+fi
 # Give the installed wine.inf a stable mtime (that of its source). Wine updates a prefix whenever
 # wine.inf is newer than the prefix's .update-timestamp; with native .NET in the prefix that update
 # pops up "rundll32.exe - This application could not be started" (wine.inf re-registers mscoree.dll).
@@ -115,4 +143,5 @@ touch -r "$SWL_WINE_SRC/loader/wine.inf.in" "$SWL_WINE_DIR/share/wine/wine.inf"
 if [[ -f "$WINEPREFIX/.update-timestamp" && "$(cat "$WINEPREFIX/.update-timestamp")" != disable ]]; then
     stat -c %Y "$SWL_WINE_DIR/share/wine/wine.inf" > "$WINEPREFIX/.update-timestamp"
 fi
-swl_log "installed: $("$SWL_WINE_DIR/bin/wine" --version) in $SWL_WINE_DIR"
+printf '%s\n' "$build_id" > "$SWL_WINE_DIR/.swl-build"
+swl_log "installed: $installed_version in $SWL_WINE_DIR"

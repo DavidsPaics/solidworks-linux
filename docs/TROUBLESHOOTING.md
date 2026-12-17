@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Logs: every start of `bin/solidworks` writes `$SWL_DATA/logs/solidworks-<date>-<time>.log`
+Logs: every launch of `bin/solidworks` writes its own `$SWL_DATA/logs/solidworks-<date>-<time>-<id>.log`
 (`solidworks-latest.log` links to the newest). `SWL_DEBUG=1 bin/solidworks` adds `+seh,+loaddll`.
 Build and setup logs are in the same folder. `$SWL_DATA` defaults to `~/.local/share/solidworks-linux`.
 
@@ -19,9 +19,10 @@ doing so can persist a wrong layout.
 
 ## A second title bar under the window manager's title bar
 
-Wine's DPI changed while a wineserver was running (monitor DPI and system DPI disagree). Close everything
-running in the prefix (`bin/sw-wine wineserver -k`) and start again: the launcher applies the DPI before
-the wineserver starts. Force a value with `SWL_DPI=144 bin/solidworks`.
+Monitor and system DPI can disagree if Wine's DPI changed while the server was running. Save your
+work, close the apps in the Wine prefix, and start SOLIDWORKS again. The launcher applies the new
+DPI and restarts the server once only background services are running. Set an explicit value with
+`SWL_DPI=144 bin/solidworks`.
 
 ## Black viewport
 
@@ -33,7 +34,8 @@ the wineserver starts. Force a value with `SWL_DPI=144 bin/solidworks`.
 ## RealView greyed out / "graphics card not supported"
 
 SOLIDWORKS caches its graphics validation in `HKCU\Software\SolidWorks\AllowList\Current`. The launcher
-clears it whenever the presented GPU identity changes. If you changed GL strings by hand, delete that key
+clears it when the detected GPU identity changes, including when switching back to a native driver identity
+after using an override. If you changed GL strings by hand, delete that key
 (`bin/sw-wine wine reg delete 'HKCU\Software\SolidWorks\AllowList\Current' /f`) and restart.
 
 ## Licensing: "Failed to obtain a computer identifier"
@@ -60,6 +62,10 @@ Check the angles the script passes. 2π written as `6.283185307` makes a "full" 
 Check *Tools > Add-ins*: add-ins that are off at startup can be turned on there. The COM registrations
 made during installation are logged in `$SWL_DATA/logs/swregister.log`; [STATUS.md](STATUS.md) lists
 which add-ins work.
+
+If eDrawings reports that it cannot load `PresentationFramework.Aero2`, close the apps using the
+prefix and run `scripts/03-setup-prefix.sh` again. It restores the theme assembly from the .NET
+Framework 4.8 installer in the winetricks cache when that file and `7z` are available.
 
 ## Debug channels
 

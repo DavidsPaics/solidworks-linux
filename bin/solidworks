@@ -10,6 +10,15 @@ set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/../lib/common.sh"
 
 if [[ "${1:-}" == --install-desktop ]]; then
+    launcher=$(readlink -f "$0")
+    # Desktop Exec values have both string escaping and command-line quoting.
+    # A newline would split the entry.
+    [[ "$launcher" != *$'\n'* && "$launcher" != *$'\r'* ]] ||
+        swl_die "cannot create desktop entry: launcher path contains a newline"
+    desktop_exec=$(printf '%s' "$launcher" | sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g' -e 's/%/%%/g')
+    # Keep the path in an argument: GIO checks the executable before expanding %%,
+    # and env treats paths containing '=' as variable assignments. No path is shell code.
+    desktop_command='sh -c "exec \\"\\$@\\"" sh'
     apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
     mkdir -p "$apps"
     cat > "$apps/solidworks-linux.desktop" <<DESKTOP
@@ -17,7 +26,7 @@ if [[ "${1:-}" == --install-desktop ]]; then
 Type=Application
 Name=SOLIDWORKS
 Comment=SOLIDWORKS under Wine (solidworks-linux)
-Exec="$(readlink -f "$0")" %F
+Exec=$desktop_command "$desktop_exec" %F
 Icon=applications-engineering
 Categories=Graphics;Engineering;3DGraphics;
 MimeType=application/x-sldprt;application/x-sldasm;application/x-slddrw;
@@ -47,20 +56,27 @@ if [[ -z "${WINEDEBUG:-}" ]]; then
     else export WINEDEBUG="err+all,fixme-all,warn-all"; fi
 fi
 
-args=()
-for a in "$@"; do
-    if [[ "$a" != /* && "$a" != ./* && "$a" != ../* ]] || [[ ! -e "$a" ]]; then args+=("$a"); continue; fi
-    args+=("$(winepath -w "$(readlink -f "$a")")")
-done
-
+# winepath can start the wineserver with its current display settings.
+mkdir -p -- "$SWL_DATA" "$SWL_LOGS"
 swl_check_screen_layout
 swl_sync_dpi
+
+args=()
+for a in "$@"; do
+    if [[ "$a" == -* || ! -e "$a" ]]; then args+=("$a"); continue; fi
+    path=$(readlink -f -- "$a") || swl_die "could not resolve file path: $a"
+    converted=$(winepath -w "$path") || swl_die "could not convert file path for Wine: $a"
+    [[ -n "$converted" ]] || swl_die "could not convert file path for Wine: $a"
+    args+=("$converted")
+done
+
 swl_gl_identity
 swl_realview
 swl_sw_settings
-mkdir -p "$SWL_LOGS"
-log="$SWL_LOGS/solidworks-$(date +%Y%m%d-%H%M%S).log"
-ln -sfn "$(basename "$log")" "$SWL_LOGS/solidworks-latest.log"
+log=$(mktemp -- "$SWL_LOGS/solidworks-$(date +%Y%m%d-%H%M%S)-XXXXXXXX.log") ||
+    swl_die "could not create a launch log in $SWL_LOGS"
+ln -sfnT -- "${log##*/}" "$SWL_LOGS/solidworks-latest.log" ||
+    swl_warn "could not update $SWL_LOGS/solidworks-latest.log"
 swl_log "log: $log"
 cd "$SW_DIR"
 exec wine "C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\SLDWORKS.exe" "${args[@]}" >>"$log" 2>&1

@@ -22,33 +22,90 @@ COPY=1
 if [[ $COPY == 0 && ! -f "$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe" ]]; then
     swl_die "SOLIDWORKS is neither installed in the prefix (scripts/03b) nor copied (scripts/01)"
 fi
-WU="$(ls "$W/Users" 2>/dev/null | head -1 || true)"
 PU="$USER"   # Wine profile name
 
+import_reg() {
+    local file="$1" win_path
+    [[ -f "$file" && -r "$file" ]] || swl_die "cannot read registry file $file"
+    win_path=$(winepath -w "$file") && [[ -n "$win_path" ]] ||
+        swl_die "cannot convert registry path $file"
+    swl_log "import: ${file##*/}"
+    wine regedit /S "$win_path" || swl_die "could not import registry file $file"
+}
+
 if [[ $COPY == 1 ]]; then
+H="$W/hives"
+[[ -d "$H" ]] || swl_die "Windows registry hives missing (run scripts/01-copy-from-windows.sh)"
+exec {copy_lock}<"$H"
+flock "$copy_lock"
+[[ ! -e "$H/.swl-copy-incomplete" ]] ||
+    swl_die "Windows copy is incomplete (rerun scripts/01-copy-from-windows.sh)"
+
+if [[ -f "$H/.swl-windows-user" ]]; then
+    IFS= read -r WU < "$H/.swl-windows-user" ||
+        swl_die "cannot read the saved Windows profile (rerun scripts/01-copy-from-windows.sh)"
+    [[ -z "$SWL_WIN_USER" || "$SWL_WIN_USER" == "$WU" ]] ||
+        swl_die "SWL_WIN_USER differs from the copied profile '$WU' (rerun scripts/01-copy-from-windows.sh to change it)"
+elif [[ -n "$SWL_WIN_USER" ]]; then
+    WU="$SWL_WIN_USER"
+else
+    # Older copies have no profile marker. Only infer the source if it is unambiguous.
+    WU=""
+    for path in "$W/Users"/*; do
+        [[ -d "$path" ]] || continue
+        [[ -z "$WU" ]] || swl_die "multiple Windows profiles in this older copy (set SWL_WIN_USER or run scripts/01-copy-from-windows.sh)"
+        WU=${path##*/}
+    done
+    WU="${WU:-$USER}"
+fi
+swl_valid_windows_user "$WU" || swl_die "invalid Windows profile in $W"
+for hive in "$H/"{SOFTWARE,SYSTEM,NTUSER.DAT}; do
+    [[ -f "$hive" && -r "$hive" ]] || swl_die "cannot read copied registry hive $hive"
+done
 
 # 1. registry extraction (output contains your serial number: it stays in $SWL_REGOUT, never in git)
-PY="${SWL_PYTHON:-$SWL_DATA/venv/bin/python}"
-if [[ ! -x "$PY" ]]; then
-    swl_log "creating Python venv for the hive parser"
-    python3 -m venv "$SWL_DATA/venv" && "$SWL_DATA/venv/bin/pip" -q install regipy
-    PY="$SWL_DATA/venv/bin/python"
-fi
-if [[ ! -f "$SWL_REGOUT/40-hklm-services.reg" || "${SWL_REEXTRACT:-0}" == 1 ]]; then
+HIVE_PATH=$(realpath -e -- "$H")
+REG_SOURCE=$(printf '%s\n' "$HIVE_PATH" "$WU"
+    stat -c '%d:%i:%s:%y:%z' -- "$H/"{SOFTWARE,SYSTEM,NTUSER.DAT})
+REG_MARKER="$SWL_REGOUT/.swl-registry-source"
+if [[ ! -f "$SWL_REGOUT/40-hklm-services.reg" || "${SWL_REEXTRACT:-0}" == 1 ||
+      ! -f "$REG_MARKER" || "$(cat -- "$REG_MARKER")" != "$REG_SOURCE" ]]; then
+    PY="${SWL_PYTHON:-$SWL_DATA/venv/bin/python}"
+    if [[ ! -x "$PY" ]]; then
+        swl_log "creating Python venv for the hive parser"
+        python3 -m venv "$SWL_DATA/venv"
+        "$SWL_DATA/venv/bin/pip" -q install regipy
+        PY="$SWL_DATA/venv/bin/python"
+    fi
     swl_log "extracting registry data (a few minutes)"
-    "$PY" -I "$SWL_REPO/scripts/extract_registry.py" "$W/hives" "$WU" "$SWL_REGOUT"
+    rm -f -- "$REG_MARKER"
+    (umask 077; "$PY" -I "$SWL_REPO/scripts/extract_registry.py" "$H" "$WU" "$SWL_REGOUT")
+    [[ -f "$SWL_REGOUT/40-hklm-services.reg" ]] || swl_die "registry extraction did not complete"
+    (umask 077; printf '%s\n' "$REG_SOURCE" > "$REG_MARKER")
 fi
 
 # 2. files
-link_tree() {  # hard-link program folders (read-only in use); falls back to copy across filesystems
-    local rel="$1"
+link_tree() (  # hard-link program folders (read-only in use); falls back to copy across filesystems
+    local rel="$1" parent dst tmp
     [[ -e "$W/$rel" ]] || return 0
-    mkdir -p "$C/$(dirname "$rel")"
-    if [[ ! -e "$C/$rel" ]]; then
-        swl_log "link: $rel"
-        cp -al "$W/$rel" "$C/$rel" 2>/dev/null || cp -a "$W/$rel" "$C/$rel"
+    parent="$C/$(dirname "$rel")"; dst="$C/$rel"
+    mkdir -p "$parent"
+    [[ ! -e "$dst" && ! -L "$dst" ]] || return 0
+    tmp=$(mktemp -d "$parent/.swl-copy.XXXXXXXX") || return 1
+    trap 'rm -rf -- "$tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    swl_log "link: $rel"
+    if ! cp -al -- "$W/$rel" "$tmp/tree" 2>/dev/null; then
+        rm -rf -- "$tmp/tree" || return 1
+        cp -a -- "$W/$rel" "$tmp/tree" || return 1
     fi
-}
+    # Never replace a destination created by another process during the copy.
+    mv -T -n -- "$tmp/tree" "$dst" || return 1
+    [[ ! -e "$tmp/tree" && ! -L "$tmp/tree" ]] || {
+        swl_warn "destination appeared while copying: $dst"
+        return 1
+    }
+)
 copy_tree() {  # real copies for data SOLIDWORKS writes to
     local src="$1" dst="$2"
     [[ -e "$W/$src" ]] || return 0
@@ -72,8 +129,7 @@ copy_tree "Users/$WU/AppData/Local/SolidWorks" "users/$PU/AppData/Local/SolidWor
 
 # 3. registry
 for r in "$SWL_REGOUT"/*.reg; do
-    swl_log "import: $(basename "$r")"
-    wine regedit /S "$(winepath -w "$r")"
+    import_reg "$r"
 done
 # Windows paths under the old profile name -> this prefix's profile
 if [[ "$WU" != "$PU" ]]; then
@@ -84,8 +140,7 @@ fi  # COPY
 # FlexNet trusted storage folder. Dassault's installer (FNP_Act_Installer) creates it; the FlexNet
 # client refuses to compute a computer identifier ("Failed to obtain a computer identifier") without it.
 mkdir -p "$C/ProgramData/FLEXnet"
-swl_log "import: wine-tweaks.reg"
-wine regedit /S "$(winepath -w "$SWL_REPO/config/wine-tweaks.reg")"
+import_reg "$SWL_REPO/config/wine-tweaks.reg"
 
 # 4. fonts: Wine loads every font in C:\windows\Fonts at start-up; Windows' own versions replace
 #    the older winetricks corefonts copies

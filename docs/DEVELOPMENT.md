@@ -16,6 +16,12 @@ means the patched file was not rebuilt; check that the installed DLL changed.
 
 Never commit anything from `$SWL_DATA/reg/` or MSI logs: they contain the serial number.
 
+Run repository searches from the checkout. For searches in a Wine prefix, pass `rg --no-follow`
+and scope the search to the directory you need. `dosdevices/z:` usually points to `/`, so avoid
+passing it as a search path. Prefix setup and the project launchers add a `dosdevices/.ignore`
+rule for `z:` so recursive ripgrep searches that honor ignore rules skip that link. Wine keeps
+the mapping for opening Linux files.
+
 ## Working without the mouse
 
 SOLIDWORKS is best driven through its COM API:
@@ -68,9 +74,10 @@ A ~50 ms click on a CommandManager (ribbon) button sometimes does nothing; a nor
 - The ribbon tooltip seems involved: X11 had it mapped (553×450 px) while Wine's window list showed
   only the main window as visible, and its X window had a NORMAL `_NET_WM_WINDOW_TYPE`. Whether it
   was override-redirect was not checked.
-- Next: run `tests/xi2watch.py 10` during a fast click with the tooltip showing, to see whether X gets
-  the click and which X window receives it. If X gets it and Wine doesn't, look at how winex11 routes
-  events for that window; if X doesn't, look at KWin and XWayland.
+- Run `tests/xi2watch.py 10` with `python-xlib` installed and make a fast click with the tooltip
+  showing. Compare the X timestamps of the press and release with the `+mousebtn` trace. The
+  sampled top-level window shows what was under the pointer when the trace read the event.
+  Inspect winex11 routing if only the X trace records the click, or KWin and XWayland if neither does.
 - `+relay` slows SOLIDWORKS so much that the bug disappears.
 - The mouse capture sometimes stays stuck on `swCmdMgr`; possibly the same cause.
 

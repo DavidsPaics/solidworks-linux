@@ -9,9 +9,8 @@
 # "I accept" and press "Download Now" in the Installation Manager window; passing --accept-eula
 # means you accept the SOLIDWORKS licence agreement.
 #
-# Result: the installation set in the prefix under
-#   C:\users\<you>\Documents\SOLIDWORKS Downloads\SOLIDWORKS <version>
-# which scripts/03b-install-from-media.sh installs from.
+# Result: the installation set at the location shown by the Installation Manager.
+# Pass that directory to scripts/03b-install-from-media.sh.
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 swl_use_wine
@@ -22,6 +21,30 @@ shift
 [[ -f "$SETUP" ]] || swl_die "no such file: $SETUP"
 [[ -d "$WINEPREFIX/drive_c/windows" ]] || swl_die "no prefix at $WINEPREFIX (run scripts/03-setup-prefix.sh)"
 command -v 7z >/dev/null || swl_die "7z is required"
+exec {prefix_lock}<"$WINEPREFIX"
+flock -n "$prefix_lock" || swl_die "another media download is using $WINEPREFIX"
+swl_prefix_busy && swl_die "close Windows programs in $WINEPREFIX before starting the download"
+
+export SWL_WEBVIEW2_DEBUG_PORT="${SWL_WEBVIEW2_DEBUG_PORT:-9222}"
+check_debug_port() {
+    python3 -I - "$SWL_WEBVIEW2_DEBUG_PORT" <<'PY'
+import re
+import socket
+import sys
+
+value = sys.argv[1]
+if not re.fullmatch(r"[0-9]{1,5}", value) or not 1 <= int(value) <= 65535:
+    sys.exit("SWL_WEBVIEW2_DEBUG_PORT must be a port number between 1 and 65535")
+try:
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", int(value)))
+except OSError as error:
+    sys.exit(f"DevTools port {value} is unavailable on 127.0.0.1 ({error.strerror}). "
+             "Choose a free SWL_WEBVIEW2_DEBUG_PORT and retry.")
+PY
+}
+check_debug_port
 
 PY="$SWL_DATA/venv/bin/python"
 if [[ ! -x "$PY" ]] || ! "$PY" -c 'import websocket' 2>/dev/null; then
@@ -32,59 +55,144 @@ fi
 
 # The serial number: from a file, or prompted for into a private temporary file
 tmp_serial=""
+debug_policy_touched=0
+manager_pid=""
+driver_pid=""
+stop_manager() {
+    local tick
+    [[ -n "$manager_pid" ]] || return 0
+    if kill -0 "$manager_pid" 2>/dev/null; then
+        # A manager can exit between the process check and taskkill (status 128).
+        timeout --kill-after=1s 10s wine taskkill /f /t /im sldIM.exe >>"$SWL_LOGS/sldim.log" 2>&1 ||
+            [[ $? == 128 ]] || return 1
+        for ((tick=0; tick<20; tick++)); do
+            kill -0 "$manager_pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        kill -0 "$manager_pid" 2>/dev/null && return 1
+    fi
+    wait "$manager_pid" 2>/dev/null || true
+    manager_pid=""
+}
+cleanup() {
+    if [[ -n "$driver_pid" ]]; then
+        kill -TERM "$driver_pid" 2>/dev/null || true
+        wait "$driver_pid" 2>/dev/null || true
+    fi
+    stop_manager || swl_warn "the Installation Manager could not be closed (see $SWL_LOGS/sldim.log)"
+    if [[ -n "$tmp_serial" ]]; then rm -f -- "$tmp_serial"; fi
+    if [[ $debug_policy_touched == 1 ]]; then
+        SWL_WEBVIEW2_DEBUG_PORT= swl_webview2_args || swl_warn "could not restore the default WebView2 policy"
+    fi
+    flock -u "$prefix_lock"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if [[ -z "${SW_SERIAL_FILE:-}" ]]; then
     tmp_serial=$(mktemp); chmod 600 "$tmp_serial"
     read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " s; echo
     printf '%s\n' "$s" > "$tmp_serial"; unset s
     SW_SERIAL_FILE="$tmp_serial"
 fi
-trap 'if [[ -n "$tmp_serial" ]]; then rm -f "$tmp_serial"; fi; swl_webview2_args_default' EXIT
-swl_webview2_args_default() { SWL_WEBVIEW2_DEBUG_PORT= swl_webview2_args; }
 
 # 1. unpack the Installation Manager (a self-extracting zip: sldim/ + setup.exe)
-IMDIR="$SWL_DATA/im-$(sha256sum "$SETUP" | cut -c1-12)"
-if [[ ! -f "$IMDIR/sldim/sldIM.exe" ]]; then
+IMDIR="$SWL_DATA/im-$(sha256sum < "$SETUP" | cut -c1-12)"
+WV2="$WINEPREFIX/drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application"
+wv2_required=0
+compgen -G "$WV2/*/msedgewebview2.exe" >/dev/null || wv2_required=1
+wv2_name=MicrosoftEdgeWebView2RuntimeInstallerX64.exe
+im_bundle_ready() {
+    local dir="$1" entry
+    local required=(sldIM.exe)
+    if [[ $wv2_required == 1 ]]; then required+=("$wv2_name"); fi
+    for entry in "${required[@]}"; do
+        if [[ ! -f "$dir/sldim/$entry" || ! -s "$dir/sldim/$entry" ]]; then
+            swl_warn "$entry not found or empty in the extracted Installation Manager"
+            return 1
+        fi
+    done
+}
+if [[ ! -f "$IMDIR/.swl-unpacked" ]] || ! im_bundle_ready "$IMDIR" 2>/dev/null; then
     swl_log "unpacking $(basename "$SETUP")"
-    rm -rf "$IMDIR"; mkdir -p "$IMDIR"
-    7z x -y -o"$IMDIR" "$SETUP" >/dev/null || true      # 7z warns about the PE stub; files are fine
-    # zip entries use backslashes: move "sldim\x" to "sldim/x"
-    (cd "$IMDIR" && for f in sldim\\*; do [[ -e "$f" ]] && mv -- "$f" "sldim/${f#sldim\\}"; done)
-    [[ -f "$IMDIR/sldim/sldIM.exe" ]] || swl_die "sldIM.exe not found after unpacking $SETUP"
+    (
+        mkdir -p -- "$SWL_DATA"
+        unpacked=$(mktemp -d "$IMDIR.unpack.XXXXXXXX")
+        trap 'rm -rf -- "$unpacked"' EXIT
+        extract_rc=0
+        7z x -y -o"$unpacked" "$SETUP" >/dev/null || extract_rc=$?
+        case $extract_rc in
+            0|1) ;;  # 7z can warn about the PE stub.
+            *) swl_die "Could not unpack the Installation Manager (7z exit $extract_rc): $SETUP" ;;
+        esac
+        # Some zip entries use literal backslashes as path separators.
+        (
+            cd "$unpacked"
+            root=$(pwd -P)
+            for f in sldim\\*; do
+                [[ -e "$f" || -L "$f" ]] || continue
+                target="${f//\\//}"
+                case "/$target/" in
+                    */../*|*/./*) swl_die "invalid Installation Manager archive entry: $f" ;;
+                esac
+                parent=$(readlink -m -- "$(dirname -- "$target")")
+                [[ "$parent" == "$root" || "$parent" == "$root/"* ]] ||
+                    swl_die "invalid Installation Manager archive entry: $f"
+                dest="$parent/$(basename -- "$target")"
+                [[ ! -L "$f" && ! -e "$dest" && ! -L "$dest" ]] ||
+                    swl_die "invalid or duplicate Installation Manager archive entry: $f"
+                mkdir -p -- "$parent"
+                mv -T -- "$f" "$dest"
+            done
+        )
+        im_bundle_ready "$unpacked" || swl_die "Installation Manager extraction is incomplete: $SETUP"
+        touch -- "$unpacked/.swl-unpacked"
+        rm -rf -- "$IMDIR"
+        mv -T -- "$unpacked" "$IMDIR"
+    )
 fi
 
 # 2. WebView2 runtime: sldIM's whole UI is WebView2 (SOLIDWORKS' welcome dialog and sign-in too)
-WV2="$WINEPREFIX/drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application"
-if ! compgen -G "$WV2/*/msedgewebview2.exe" >/dev/null; then
+if [[ $wv2_required == 1 ]]; then
     swl_log "installing the WebView2 runtime bundled with the Installation Manager"
-    wine "$IMDIR/sldim/MicrosoftEdgeWebView2RuntimeInstallerX64.exe" /silent /install || true
+    wine "$IMDIR/sldim/$wv2_name" /silent /install || true
     compgen -G "$WV2/*/msedgewebview2.exe" >/dev/null || swl_die "WebView2 runtime installation failed"
 fi
 # installers leave "reboot pending" behind; sldIM warns about it. Wine's simulated reboot clears it.
+swl_prefix_busy && swl_die "close Windows programs in $WINEPREFIX before the simulated reboot"
 wine wineboot -r >/dev/null 2>&1 || true
 
 # 3. sldIM with a DevTools port on its WebView2
-export SWL_WEBVIEW2_DEBUG_PORT="${SWL_WEBVIEW2_DEBUG_PORT:-9222}"
-swl_webview2_args
+debug_policy_touched=1
+swl_webview2_args || swl_die "could not enable the WebView2 DevTools policy"
 mkdir -p "$SWL_LOGS"
-IMLOGS="$WINEPREFIX/drive_c/users/$USER/AppData/Roaming/SOLIDWORKS/Installation Logs"
+wine_user="$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"
+IMLOGS="$wine_user/AppData/Roaming/SOLIDWORKS/Installation Logs"
 # sldIM can crash part-way through a download under Wine; a new run resumes (finished files are
 # verified by checksum and kept), so try a few times.
 rc=3
 for attempt in 1 2 3 4; do
+    check_debug_port
     swl_log "starting the Installation Manager, attempt $attempt (log: $SWL_LOGS/sldim.log)"
-    (cd "$IMDIR/sldim" && WINEDEBUG=err+all,fixme-all wine sldIM.exe >>"$SWL_LOGS/sldim.log" 2>&1) &
+    (
+        cd "$IMDIR/sldim"
+        WINEDEBUG=err+all,fixme-all exec wine sldIM.exe >>"$SWL_LOGS/sldim.log" 2>&1
+    ) &
+    manager_pid=$!
     rc=0
     "$PY" -I "$SWL_REPO/scripts/sldim_driver.py" download --serial-file "$SW_SERIAL_FILE" \
-        --port "$SWL_WEBVIEW2_DEBUG_PORT" --im-log-dir "$IMLOGS" "$@" || rc=$?
+        --port "$SWL_WEBVIEW2_DEBUG_PORT" --im-log-dir "$IMLOGS" "$@" &
+    driver_pid=$!
+    wait "$driver_pid" || rc=$?
+    driver_pid=""
+    stop_manager || swl_die "could not close the Installation Manager (see $SWL_LOGS/sldim.log)"
     [[ $rc == 3 ]] || break
-    wineserver -k 2>/dev/null || true; sleep 2
 done
 case "$rc" in
-    0) # close sldIM; its downloads also went through Wine's IE cache, which nothing needs
-       wineserver -k 2>/dev/null || true
-       rm -rf "$WINEPREFIX/drive_c/users/$USER/AppData/Local/Microsoft/Windows/INetCache/"*
-       dl=$(ls -td "$WINEPREFIX/drive_c/users/$USER/Downloads/SOLIDWORKS Downloads/"*/ 2>/dev/null | head -1)
-       swl_log "download finished: ${dl:-see the Installation Manager}"
-       swl_log "next: scripts/03b-install-from-media.sh \"${dl%/}\"" ;;
+    0) # The download also went through Wine's IE cache. Leave the cache alone if an app is using it.
+       if ! swl_prefix_busy; then rm -rf -- "$wine_user/AppData/Local/Microsoft/Windows/INetCache/"*; fi
+       swl_log "download finished; use the media directory shown by the Installation Manager"
+       swl_log "next: ./install.sh --media DIR" ;;
     *) swl_die "Installation Manager step failed (see $SWL_LOGS/sldim.log and $IMLOGS)" ;;
 esac

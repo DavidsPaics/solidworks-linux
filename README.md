@@ -62,20 +62,37 @@ cd solidworks-linux
 What happens:
 
 1. `sudo` installs the build dependencies and tools (`scripts/00-install-deps.sh`). Pass
-   `--no-deps` to skip this.
+   `--no-deps` if the required packages are already installed. A new install then asks for your
+   serial number before building Wine.
 2. Wine is built with this project's patches into `~/.local/share/solidworks-linux`. Nothing is
    installed system-wide.
 3. A Wine prefix is created with .NET Framework 4.8, the Visual C++ runtime and MSXML.
-4. The script asks for your serial number, starts the SOLIDWORKS Installation Manager and fills in
-   its pages ("Download only", your serial). On the summary page, read the licence agreement in
+4. The script starts the SOLIDWORKS Installation Manager and fills in its pages ("Download only",
+   your serial). On the summary page, read the licence agreement in
    the Installation Manager window, tick "I accept" and press "Download Now". `--accept-eula`
    skips this stop if you accept the agreement. The download then runs by itself.
-5. SOLIDWORKS, eDrawings, VBA, Toolbox and the sign-in components are installed from the
-   downloaded files.
-6. A SOLIDWORKS entry is added to your application menu. It also opens `.sldprt`, `.sldasm` and
+5. Enter the folder for the downloaded SOLIDWORKS version. The installer lists complete media
+   folders it finds in the usual download locations. It installs SOLIDWORKS, eDrawings, VBA,
+   Toolbox and the sign-in components from the folder you select.
+6. The script applies Wine settings, sets up the licensing folder and configures fonts.
+7. A SOLIDWORKS entry is added to your application menu. It also opens `.sldprt`, `.sldasm` and
    `.slddrw` files.
 
-If a step fails, fix the cause and run the same command again. Finished steps are skipped.
+If a step fails, fix the cause and run the same command again. The installer reuses the built Wine,
+prepared prefix and selected media when they still match the installation.
+
+### Install from downloaded media
+
+If you already have the installation files, pass the media folder directly. This works with
+Installation Manager downloads (`swwi/data/solidworks.msi`) and offline media
+(`SOLIDWORKS/SolidWorks.Msi`, including under `64bit/`). You can also run this without a terminal.
+Set `SW_SERIAL_FILE` to a private file containing your serial number for a noninteractive install.
+
+```bash
+./install.sh --media "$HOME/Downloads/SOLIDWORKS Downloads/SOLIDWORKS 2026 SP05.4"
+```
+
+Pass the setup executable as well to remember this media folder for retries with that executable.
 
 ### First start
 
@@ -114,6 +131,12 @@ bin/solidworks --install-desktop
 bin/solidworks
 ```
 
+Set `SWL_WIN_USER` when copying if your Windows profile directory differs from your Linux username.
+For example, run `SWL_WIN_USER='Jane Doe' scripts/01-copy-from-windows.sh`. Prefix setup uses the
+profile recorded by the copy and refreshes the extracted registry when the copied hives change.
+For older copies with multiple profile directories, pass the matching `SWL_WIN_USER` to
+`scripts/04-populate-prefix.sh` or copy again.
+
 ## Uninstall
 
 Deactivate the licence first (*Help > Licenses > Deactivate*), then:
@@ -150,7 +173,7 @@ Problems and fixes: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 | `tests/` | API test of the modelling features, and tools for debugging and scripting |
 | `docs/` | [STATUS](docs/STATUS.md) (what works), [FIXES](docs/FIXES.md) (every change and why), [TROUBLESHOOTING](docs/TROUBLESHOOTING.md), [DEVELOPMENT](docs/DEVELOPMENT.md) (working on this project), [APPROACH](docs/APPROACH.md) (design choices) |
 
-Your serial number and registry data are kept only in `$SWL_DATA`, never in the repository.
+Keep your serial file and registry data private and outside the checkout.
 
 ## Credits
 

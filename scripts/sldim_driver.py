@@ -27,6 +27,8 @@ BTN_BACK_TO_SUMMARY = 5012
 LINK_DOWNLOAD_OPTIONS = 2
 CHK_LICENSE = 999
 CHK_BACKGROUND_DOWNLOADER = 796
+TEXT = "document.body ? document.body.innerText : ''"
+LICENSE_ACCEPTED = "document.getElementById('checkBox_%d')?.checked === true" % CHK_LICENSE
 
 
 def log(*a):
@@ -38,59 +40,78 @@ class IM:
         self.port = port
         self.page = None
 
-    def connect(self, timeout=120):
-        end = time.time() + timeout
-        while time.time() < end:
+    def close(self):
+        if self.page is not None:
+            self.page.close()
+            self.page = None
+
+    def connect(self, deadline):
+        while self.page is None:
             try:
-                self.page = cdp.Page(cdp.pick(self.port, r"content\.html"))
-                return
-            except (SystemExit, OSError, Exception):
-                time.sleep(2)
-        sys.exit("sldIM page not reachable on the DevTools port")
+                target = cdp.pick(self.port, r"content\.html", timeout=min(5, cdp.remaining(deadline)))
+                self.page = cdp.Page(target, port=self.port, timeout=min(5, cdp.remaining(deadline)))
+            except cdp.TRANSPORT_ERRORS:
+                time.sleep(min(2, cdp.remaining(deadline)))
 
-    def eval(self, js):
-        # sldIM replaces the page (and sometimes the WebView) on every step: reconnect on failure
-        for _ in range(5):
+    def read(self, js, *, deadline=None):
+        if deadline is None:
+            deadline = time.monotonic() + 30
+        # sldIM can replace the WebView between screens. Reconnect for reads only.
+        while True:
+            self.connect(deadline)
             try:
-                return self.page.eval(js)
-            except Exception:
-                time.sleep(2)
-                self.connect()
-        return self.page.eval(js)
+                return self.page.eval(js, deadline=min(deadline, time.monotonic() + 10))
+            except cdp.TRANSPORT_ERRORS:
+                self.close()
+                time.sleep(min(1, cdp.remaining(deadline)))
 
-    def text(self):
-        return self.eval("document.body ? document.body.innerText : ''") or ""
+    def action(self, js, *, navigates=False):
+        deadline = time.monotonic() + 15
+        self.connect(deadline)
+        try:
+            return self.page.eval(js, deadline=deadline)
+        except cdp.TRANSPORT_ERRORS:
+            self.close()
+            if not navigates:
+                raise
+            # A navigation may replace the page before it can reply. Let the following
+            # page check confirm the transition, without sending the action twice.
 
-    def heading(self):
-        t = [l.strip() for l in self.text().splitlines() if l.strip()]
-        return t[0] if t else ""
+    def text(self, *, deadline=None):
+        return self.read(TEXT, deadline=deadline) or ""
 
     def wait_heading(self, pattern, timeout=120):
-        end = time.time() + timeout
-        while time.time() < end:
-            h = self.heading()
-            if re.search(pattern, h, re.I):
-                return h
-            time.sleep(1)
-        sys.exit(f"timeout waiting for page /{pattern}/ (at '{self.heading()}')")
+        deadline = time.monotonic() + timeout
+        try:
+            while True:
+                title = heading(self.text(deadline=deadline))
+                if re.search(pattern, title, re.I):
+                    return title
+                time.sleep(min(1, cdp.remaining(deadline)))
+        except TimeoutError:
+            raise SystemExit(f"sldIM timed out waiting for page /{pattern}/") from None
 
     def button(self, n):
-        self.eval(f"OnHTML_BUTTON({n}); 1")
+        self.action(f"OnHTML_BUTTON({n}); 1", navigates=True)
         time.sleep(2)
 
     def link(self, n):
-        self.eval(f"OnHTML_LINK({n}); 1")
+        self.action(f"OnHTML_LINK({n}); 1", navigates=True)
         time.sleep(2)
 
     def radio(self, index):
-        self.eval(f"(function(){{var r=document.querySelectorAll('input[type=radio]')[{index}];"
-                  f"r.checked=true; OnHTML_RADIO(r,{index}); return 1}})()")
+        self.action(f"(function(){{var r=document.querySelectorAll('input[type=radio]')[{index}];"
+                    f"r.checked=true; OnHTML_RADIO(r,{index}); return 1}})()")
         time.sleep(2)
 
     def checkbox(self, n, state):
-        self.eval(f"(function(){{var c=document.getElementById('checkBox_{n}'); if(!c) return 0;"
-                  f"c.checked={'true' if state else 'false'}; OnHTML_CHECKBOX(c,{n}); return 1}})()")
+        self.action(f"(function(){{var c=document.getElementById('checkBox_{n}'); if(!c) return 0;"
+                    f"c.checked={'true' if state else 'false'}; OnHTML_CHECKBOX(c,{n}); return 1}})()")
         time.sleep(2)
+
+
+def heading(text):
+    return next((line.strip() for line in text.splitlines() if line.strip()), "")
 
 
 def dismiss_reboot_warning(port):
@@ -99,38 +120,40 @@ def dismiss_reboot_warning(port):
     try:
         for p in cdp.pages(port):
             if "HtmlDialog" in p.get("url", ""):
-                d = cdp.Page(p)
-                if re.search(r"reboot is pending", d.eval("document.body.innerText") or "", re.I):
-                    d.eval("document.getElementById('Button1').click(); 1")
-                    log("continued past the 'reboot pending' warning")
-                    time.sleep(3)
-    except Exception:
+                deadline = time.monotonic() + 5
+                with cdp.Page(p, port=port, timeout=5) as d:
+                    if re.search(r"reboot is pending", d.eval(TEXT, deadline=deadline) or "", re.I):
+                        d.eval("document.getElementById('Button1').click(); 1", deadline=deadline)
+                        log("continued past the 'reboot pending' warning")
+                        time.sleep(3)
+    except cdp.TRANSPORT_ERRORS + (RuntimeError,):
         pass
 
 
-def do_download(a):
-    im = IM(a.port)
-    im.connect()
+def do_download(a, im):
+    # Capture a baseline before connecting so earlier runs cannot prove this one finished.
+    a.log_baseline = log_baseline(a.im_log_dir)
+    im.connect(time.monotonic() + 120)
     dismiss_reboot_warning(a.port)
     h = im.wait_heading(r"Welcome|Serial Number|Summary", 180)
-    log("page:", h)
     if h.startswith("Welcome"):
         im.radio(0)                      # Install on this computer
         im.button(BTN_NEXT)
         h = im.wait_heading(r"Serial Number|Summary")
     if h.startswith("Serial Number"):
-        s = "".join(c for c in open(a.serial_file).read() if c.isalnum()).upper()
+        with open(a.serial_file) as file:
+            s = re.sub(r"[^a-zA-Z0-9]", "", file.read()).upper()
         if len(s) != 24:
             sys.exit("serial number file must hold 24 letters/digits")
         parts = json.dumps([s[i:i + 4] for i in range(0, 24, 4)])
-        im.eval("(function(p){for(var i=0;i<6;i++){var e=document.getElementById('EDIT'+i);"
-                "OnHTML_EDIT(e,i,98); e.value=p[i]; OnHTML_EDIT(e,i,99); OnHTML_EDIT(e,i,97);} return 1})(%s)" % parts)
+        im.action("(function(p){for(var i=0;i<6;i++){var e=document.getElementById('EDIT'+i);"
+                  "OnHTML_EDIT(e,i,98); e.value=p[i]; OnHTML_EDIT(e,i,99); OnHTML_EDIT(e,i,97);} return 1})(%s)" % parts)
         del s, parts
         im.button(BTN_NEXT)
         log("serial number entered; checking it with the server")
         h = im.wait_heading(r"Summary|System Check|warning", 300)
     if not h.startswith("Summary"):
-        log("unexpected page, text follows:\n" + im.text()[:2000])
+        log("unexpected page after checking the serial number; see the Installation Manager")
         sys.exit(1)
 
     if "Download only" not in im.text():
@@ -141,19 +164,22 @@ def do_download(a):
         im.button(BTN_BACK_TO_SUMMARY)
         im.wait_heading(r"Summary")
     t = im.text()
+    if "Download only" not in t:
+        log("could not select Download only; the download was not started")
+        return 1
     m = re.search(r"Estimated download size: ([^\n]+)", t)
-    log("summary:", "download only" if "Download only" in t else "?", "|", m.group(1) if m else "")
+    log("summary: download only", f"| {m.group(1)}" if m else "")
 
-    accepted = im.eval("(function(){var c=document.getElementById('checkBox_%d'); return c ? c.checked : false})()" % CHK_LICENSE)
+    accepted = im.read(LICENSE_ACCEPTED)
     if not accepted and not a.accept_eula:
         log("over to you: in the Installation Manager window, read the licence agreement, tick "
             "'I accept' and press 'Download Now' (or re-run with --accept-eula)")
         while True:                      # wait until the person starts the download
             time.sleep(3)
             try:
-                if not im.heading().startswith("Summary"):
+                if not heading(im.text()).startswith("Summary"):
                     break
-            except Exception:
+            except cdp.TRANSPORT_ERRORS:
                 if im_log_says_done(a):
                     return 0
                 log("Installation Manager closed before the download started")
@@ -162,46 +188,66 @@ def do_download(a):
         return watch(im, a)
     if not accepted:
         im.checkbox(CHK_LICENSE, True)
+        if not im.read(LICENSE_ACCEPTED):
+            log("could not confirm the licence checkbox; the download was not started")
+            return 1
     im.button(BTN_NEXT)                  # "Download Now" (same button id as Next)
-    log("download started")
-    return watch(im, a)
+    log("requested download")
+    return watch(im, a, start_deadline=time.monotonic() + 120)
+
+
+def log_baseline(directory):
+    """Record identities and lengths so prior runs' completion messages are ignored."""
+    result = {}
+    if not directory or not os.path.isdir(directory):
+        return result
+    for root, _, files in os.walk(directory):
+        for name in files:
+            if not name.startswith("sldIMLog_"):
+                continue
+            path = os.path.join(root, name)
+            try:
+                stat = os.stat(path)
+                result[path] = (stat.st_dev, stat.st_ino, stat.st_size)
+            except OSError:
+                pass
+    return result
 
 
 def im_log_says_done(a):
-    """sldIM's own log (UTF-16) records when every file is downloaded and verified."""
-    if not a.im_log_dir or not os.path.isdir(a.im_log_dir):
-        return False
-    logs = sorted((os.path.join(d, f) for d, _, fs in os.walk(a.im_log_dir) for f in fs if f.startswith("sldIMLog_")),
-                  key=os.path.getmtime)
-    if not logs:
-        return False
-    try:
-        t = open(logs[-1], "rb").read().decode("utf-16-le", "ignore")
-    except OSError:
-        return False
-    return "Successfully downloaded all files" in t[-200000:]
+    """Check only log bytes written after this driver started, bounded to a tail."""
+    current = log_baseline(a.im_log_dir)
+    for path, (dev, ino, size) in current.items():
+        old = a.log_baseline.get(path)
+        start = old[2] if old and old[:2] == (dev, ino) and size >= old[2] else 0
+        start = max(start, size - 200000)
+        start += start % 2  # UTF-16LE code-unit boundary; never include baseline bytes
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                text = f.read(200000).decode("utf-16-le", "ignore")
+        except OSError:
+            continue
+        if "Successfully downloaded all files" in text:
+            return True
+    return False
 
 
-def watch(im, a):
+def watch(im, a, *, start_deadline=None):
     last = ""
     while True:
         time.sleep(15)
         try:
             t = im.text()
-        except Exception:
+        except cdp.TRANSPORT_ERRORS:
             if im_log_says_done(a):
                 log("Installation Manager closed after downloading all files")
                 return 0
             log("Installation Manager is gone (crashed?) before the download finished")
             return 3
-        h = im.heading()
-        pct = re.findall(r"(\d+)\s*%", t)
-        line = f"{h} {pct[-1] + '%' if pct else ''}".strip()
-        if line != last:
-            log(line)
-            last = line
-        if re.search(r"internal error with the download", t):
-            # shown when a check runs while files are still arriving; the log is authoritative
+        h = heading(t)
+        if re.search(r"internal error with the download", t, re.I):
+            # This page can be transient while the download is still finishing.
             if im_log_says_done(a):
                 log("all files downloaded (the 'internal error' page is stale)")
                 return 0
@@ -210,8 +256,21 @@ def watch(im, a):
             log("finished")
             return 0
         if re.search(r"error|failed", h, re.I):
-            log("error page:\n" + t[:2000])
+            log("download failed; see the Installation Manager")
             return 1
+        if start_deadline is not None:
+            if h and not h.startswith("Summary"):
+                start_deadline = None
+            elif time.monotonic() >= start_deadline:
+                if im_log_says_done(a):
+                    return 0
+                log("Installation Manager stayed on Summary after Download Now")
+                return 1
+        pct = re.findall(r"(\d+)\s*%", t)
+        progress = pct[-1] + "%" if pct else "waiting for download progress"
+        if progress != last:
+            log(progress)
+            last = progress
 
 
 def main():
@@ -220,9 +279,20 @@ def main():
     ap.add_argument("--serial-file", required=True)
     ap.add_argument("--accept-eula", action="store_true")
     ap.add_argument("--port", type=int, default=9222)
-    ap.add_argument("--im-log-dir", help="folder searched for sldIMLog_*.txt (AppData/Roaming/SOLIDWORKS/Installation Logs)")
+    ap.add_argument("--im-log-dir", help="folder searched for current-run sldIMLog_*.txt completion messages")
     a = ap.parse_args()
-    sys.exit(do_download(a) or 0)
+    if not 1 <= a.port <= 65535:
+        ap.error("--port must be between 1 and 65535")
+    im = IM(a.port)
+    try:
+        sys.exit(do_download(a, im) or 0)
+    except cdp.TRANSPORT_ERRORS:
+        sys.exit("lost contact with the Installation Manager on the DevTools port")
+    except RuntimeError:
+        # A JavaScript error may contain page details or script arguments.
+        sys.exit("Installation Manager could not run a DevTools command")
+    finally:
+        im.close()
 
 
 if __name__ == "__main__":
