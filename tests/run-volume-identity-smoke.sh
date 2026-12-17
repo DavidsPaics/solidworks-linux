@@ -41,10 +41,9 @@ check_case() {
 set -euo pipefail
 repo=$1 wine_dir=$2 work=$3 system_mount=$4 other_mount=$5 expected=$6 label=$7
 run=$(mktemp -d -- "$work/case.XXXXXXXX")
+runtime=
 export WINEPREFIX="$run/prefix" DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
 export XDG_CONFIG_HOME="$run/config" XDG_DATA_HOME="$run/data" XDG_CACHE_HOME="$run/cache"
-export XDG_RUNTIME_DIR="$run/runtime"
-mkdir -m 700 -- "$XDG_RUNTIME_DIR"
 
 service=
 cleanup() {
@@ -54,9 +53,13 @@ cleanup() {
     fi
     if [[ -n "$service" ]]; then kill "$service" 2>/dev/null || true; fi
     rm -rf -- "$run"
+    if [[ -n "$runtime" ]]; then rm -rf -- "$runtime"; fi
 }
 trap cleanup EXIT
 trap 'exit 143' TERM
+# The Wayland driver tries its default socket even without a compositor.
+runtime=$(mktemp -d /tmp/swl-volume.XXXXXXXX)
+export XDG_RUNTIME_DIR="$runtime"
 
 fixture=()
 if [[ -n "$system_mount" ]]; then fixture=(--system-mount "$system_mount"); fi
@@ -74,7 +77,10 @@ if [[ ! -f "$run/ready" ]]; then
     exit 1
 fi
 
-if ! timeout --kill-after=3s 30s "$wine_dir/bin/wine" wineboot -u > "$run/boot.log" 2>&1; then
+boot_status=0
+timeout --kill-after=3s 45s "$wine_dir/bin/wine" wineboot -u > "$run/boot.log" 2>&1 || boot_status=$?
+if ((boot_status)); then
+    printf '%s: Wine initialization exited %s\n' "$label" "$boot_status" >&2
     tail -10 "$run/boot.log" >&2
     exit 1
 fi

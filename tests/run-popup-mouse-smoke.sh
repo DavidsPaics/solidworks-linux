@@ -94,7 +94,8 @@ click_popup() {
 check_case() {
     local arch=$1 scenario=$2 expected=$3 label=$4
     local log="$work/$arch-$scenario.log" app window i actual
-    "$wine" "$work/popup-$arch.exe" "$scenario" >"$log" 2>&1 &
+    : > "$log"
+    "$wine" "$work/popup-$arch.exe" "$scenario" >>"$log" 2>&1 &
     app=$!
     for ((i = 0; i < 160; i++)); do
         window=$(sed -n 's/^READY //p' "$log" | tr -d '\r')
