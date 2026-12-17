@@ -138,7 +138,7 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
   (`SHBrowseForFolderW`), folders opening in the Linux file manager, "Show in Folder"
   (`swfiledlg.c`, `swopenfolder.c`, `shell32_openfolder.c`, `shell32_browse.c`).
 - 3DEXPERIENCE sign-in (needed for the 3DEXPERIENCE goal): `InternetErrorDlg` without a Wine
-  password box for 401s without an auth scheme, `InternetSetCookieEx2`, `LdrpHandleTlsData`,
+  password box for 401s without an auth scheme, `LdrpHandleTlsData`,
   `RtlIsNameInExpression`, interactive launcher service, admin token for services, and typing into
   WebView2 pages (implicit `AttachThreadInput` between a parent window and a cross-thread child).
 - Fonts: `gasp` tables of the old core fonts (jagged text in WebView2 pages); Segoe UI Symbol.
@@ -162,6 +162,12 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
   rebuilds its cookie header for each redirect and proxy tunnel. The test uses loopback servers
   and trusts its generated root certificate only in a disposable prefix. It needs Python,
   OpenSSL, `ip`, unprivileged user namespaces, and both MinGW compilers.
+- `tests/run-structured-cookie-smoke.sh` checks the host-only support in `InternetSetCookieEx2`,
+  `InternetGetCookieEx2`, and `InternetFreeCookies`. It covers Secure and HttpOnly filtering,
+  path and subdomain isolation, and persistence across Wine restarts. The setter returns
+  `ERROR_NOT_SUPPORTED` for broader cookie domains and unsupported privacy contexts, including
+  third-party policies and explicit SameSite attributes. The test needs unprivileged user
+  namespaces and both MinGW compilers. 3DEXPERIENCE sign-in still needs a live check.
 
 - Windows partitions flagged dirty by Windows can only be mounted read-only:
   `udisksctl mount -b <dev> -o ro`. That is all the copy route needs. Refer to drives by label: NVMe
