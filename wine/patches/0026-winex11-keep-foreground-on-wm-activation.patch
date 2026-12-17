@@ -1,0 +1,43 @@
+Subject: winex11: Preserve foreground when X11 activates an auxiliary window
+
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -1819,6 +1819,17 @@
+     window_set_config( data, data->desired_state.rect, FALSE );
+ }
+
++static BOOL should_keep_foreground( HWND window, HWND foreground )
++{
++    DWORD ex_style = NtUserGetWindowLongW( window, GWL_EXSTYLE );
++
++    if (ex_style & WS_EX_NOACTIVATE) return TRUE;
++    return (ex_style & (WS_EX_TOOLWINDOW | WS_EX_APPWINDOW)) == WS_EX_TOOLWINDOW &&
++           NtUserGetWindowRelative( window, GW_OWNER ) == foreground &&
++           NtUserIsWindowEnabled( foreground ) &&
++           (NtUserGetWindowLongW( window, GWL_STYLE ) & WS_CAPTION) != WS_CAPTION;
++}
++
+ /***********************************************************************
+  *      GetWindowStateUpdates   (X11DRV.@)
+  */
+@@ -1847,8 +1858,17 @@
+         !window_has_pending_wm_state( old_foreground, NormalState ) && !window_is_reparenting( old_foreground ) &&
+         !thread_data->net_active_window_serial)
+     {
+-        *foreground = hwnd_from_window( thread_data->display, thread_data->current_state.net_active_window );
+-        if (*foreground == old_foreground) *foreground = 0;
++        HWND new_foreground = hwnd_from_window( thread_data->display, thread_data->current_state.net_active_window );
++
++        /* A WM can also activate an X window through _NET_ACTIVE_WINDOW after
++         * we declined WM_TAKE_FOCUS. Keep the existing foreground in that case. */
++        if (new_foreground && new_foreground != old_foreground)
++        {
++            if (should_keep_foreground( new_foreground, old_foreground ))
++                set_net_active_window( old_foreground, new_foreground );
++            else
++                *foreground = new_foreground;
++        }
+     }
+
+     if ((data = get_win_data( hwnd )))
