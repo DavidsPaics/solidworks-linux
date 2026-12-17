@@ -101,7 +101,8 @@ fi
 # 1. unpack the Installation Manager (a self-extracting zip: sldim/ + setup.exe)
 IMDIR="$SWL_DATA/im-$(sha256sum < "$SETUP" | cut -c1-12)"
 wv2_required=0
-swl_has_webview2_runtime || wv2_required=1
+# sldIM checks the installed Evergreen runtime even when its loader uses a fixed browser.
+swl_has_evergreen_webview2_runtime || wv2_required=1
 wv2_name=MicrosoftEdgeWebView2RuntimeInstallerX64.exe
 im_bundle_ready() {
     local dir="$1" entry
@@ -156,11 +157,13 @@ fi
 # 2. WebView2 runtime: sldIM's whole UI is WebView2 (SOLIDWORKS' welcome dialog and sign-in too)
 if [[ $wv2_required == 1 ]]; then
     swl_install_webview2_runtime "$IMDIR/sldim/$wv2_name" ||
-        swl_die "the Installation Manager needs WebView2 (see the WebView2 section in docs/TROUBLESHOOTING.md)"
+        swl_die "the Installation Manager needs Evergreen WebView2 (see docs/TROUBLESHOOTING.md for the media route)"
 fi
 # installers leave "reboot pending" behind; sldIM warns about it. Wine's simulated reboot clears it.
 swl_prefix_busy && swl_die "close Windows programs in $WINEPREFIX before the simulated reboot"
 wine wineboot -r >/dev/null 2>&1 || true
+# The manager can run its bundled updater again after the reboot.
+swl_start_webview2_scheduler
 
 # 3. sldIM with a DevTools port on its WebView2
 debug_policy_touched=1

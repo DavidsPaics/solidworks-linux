@@ -214,19 +214,26 @@ printf 'compiled\n' >> "$SWL_DATA/viewer-builds"
         tools = root / "tools"
         tools.mkdir()
         wine = tools / "wine"
-        wine.write_text("#!/bin/sh\nexec sleep 30\n")
+        wine.write_text('''#!/bin/sh
+printf '%s\n' "$*" >> "$TEST_CALLS"
+[ "$1" != sc ] || exit 1
+exec sleep 30
+''')
         wine.chmod(0o755)
+        calls = root / "calls"
         env = os.environ | {
             "PATH": f"{tools}:/usr/bin:/bin", "WINEPREFIX": str(root / "test prefix"),
-            "SWL_GPU": "all", "SWL_WEBVIEW2_INSTALL_TIMEOUT": "0.1s",
+            "SWL_GPU": "all", "SWL_WEBVIEW2_INSTALL_TIMEOUT": "0.1s", "TEST_CALLS": str(calls),
         }
         env.pop("swl_fixed_webview2", None)
         result = subprocess.run(
-            ["bash", "-ec", "source lib/common.sh; swl_install_webview2_runtime fixture.exe"],
+            ["bash", "-ec", 'source lib/common.sh; swl_fixed_webview2="$WINEPREFIX"; '
+                            'swl_install_webview2_runtime fixture.exe'],
             cwd=REPO, env=env, capture_output=True, text=True, timeout=5,
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("WebView2 runtime was not found after the installer exited (124)", result.stderr)
+        self.assertEqual(calls.read_text().splitlines(), ["sc start Schedule", "fixture.exe /silent /install"])
 
     def test_same_second_launches_keep_separate_logs_with_an_external_prefix(self):
         with tempfile.TemporaryDirectory() as tmp:

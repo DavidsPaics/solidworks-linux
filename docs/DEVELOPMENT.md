@@ -112,6 +112,10 @@ and an unpacked runtime containing `msedgewebview2.exe`. To exercise the loader 
 with an existing SOLIDWORKS installation, set `SWL_TEST_WEBVIEW2_LOADER` to its `WebView2Loader.dll`.
 The test needs x86_64 MinGW, Xvfb, xauth, Openbox, xdotool, and Linux user and network namespaces.
 
+The eDrawings first-run dialog can load its local page and still leave a blank browser area on
+X11 and KWin XWayland. Its browser host responds to an asynchronous Win32 redraw after the
+renderer appears. The viewer command requests that redraw in the eDrawings process it launches.
+
 ### Startup with long hostnames
 
 SOLIDWORKS can pause at “Loading registry…” while Linux searches for Wine’s truncated NetBIOS

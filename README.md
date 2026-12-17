@@ -164,6 +164,7 @@ The downloaded installation files are in `~/Downloads/SOLIDWORKS Downloads/`.
 | `SWL_GPU=nvidia` | on a laptop with an integrated GPU and an NVIDIA GPU, draw on the NVIDIA GPU. By default the integrated GPU is used so the NVIDIA GPU can sleep |
 | `SWL_DPI=144` | set the UI scale (default: your desktop's `Xft.dpi`) |
 | `SWL_DEBUG=1` | write a detailed Wine log to `$SWL_DATA/logs` |
+| `SWL_WEBVIEW2_DIR` | use an unpacked x64 WebView2 runtime directory containing `msedgewebview2.exe` |
 
 Problems and fixes: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 

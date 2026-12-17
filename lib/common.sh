@@ -331,8 +331,7 @@ swl_prepare_webview2_runtime() {
     fi
 }
 
-swl_has_webview2_runtime() {
-    [[ -z "${swl_fixed_webview2:-}" ]] || return 0
+swl_has_evergreen_webview2_runtime() {
     local location executable
     for location in "$WINEPREFIX/drive_c/Program Files (x86)" "$WINEPREFIX/drive_c/Program Files" \
                     "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/AppData/Local"; do
@@ -343,18 +342,28 @@ swl_has_webview2_runtime() {
     return 1
 }
 
+swl_has_webview2_runtime() {
+    [[ -n "${swl_fixed_webview2:-}" ]] || swl_has_evergreen_webview2_runtime
+}
+
+swl_start_webview2_scheduler() {
+    # The Evergreen updater registers a scheduled task. Start Wine's service first.
+    WINEDEBUG=-all timeout --kill-after=3s 10s wine sc start Schedule >/dev/null 2>&1 || true
+}
+
 swl_install_webview2_runtime() {
     local installer="$1" status=0 i
     swl_log "installing the WebView2 runtime"
+    swl_start_webview2_scheduler
     timeout --kill-after=10s "${SWL_WEBVIEW2_INSTALL_TIMEOUT:-300s}" wine "$installer" /silent /install || status=$?
     if ((status == 0)); then
         # The updater may finish publishing the runtime after the launcher exits.
         for ((i = 0; i < 20; i++)); do
-            swl_has_webview2_runtime && return 0
+            swl_has_evergreen_webview2_runtime && return 0
             sleep .5
         done
     fi
-    swl_has_webview2_runtime && return 0
+    swl_has_evergreen_webview2_runtime && return 0
     swl_warn "WebView2 runtime was not found after the installer exited ($status)"
     return 1
 }

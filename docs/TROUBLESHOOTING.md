@@ -43,8 +43,11 @@ SWL_WEBVIEW2_DIR="/path/to/WebView2 runtime" ./install.sh --media "/path/to/medi
 ```
 
 Setup remembers the folder in the Wine prefix for future launches. For an existing installation,
-you can also set `SWL_WEBVIEW2_DIR` when running `bin/solidworks`. Setup gives the bundled Evergreen
-installer five minutes by default. Change its limit with `SWL_WEBVIEW2_INSTALL_TIMEOUT`.
+you can also set `SWL_WEBVIEW2_DIR` when running `bin/solidworks`. The Installation Manager's
+download route checks for an installed Evergreen runtime even when it uses a fixed browser.
+If the Evergreen installer stalls, use an existing media folder with `install.sh --media` and
+the fixed runtime. Setup gives the bundled Evergreen installer five minutes by default.
+Change its limit with `SWL_WEBVIEW2_INSTALL_TIMEOUT`.
 
 ## RealView greyed out / "graphics card not supported"
 
