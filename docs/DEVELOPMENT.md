@@ -76,7 +76,9 @@ A ~50 ms click on a CommandManager (ribbon) button sometimes does nothing; a nor
   was override-redirect was not checked.
 - Run `tests/xi2watch.py 10` with `python-xlib` installed and make a fast click with the tooltip
   showing. Compare the X timestamps of the press and release with the `+mousebtn` trace. The
-  sampled top-level window shows what was under the pointer when the trace read the event.
+  trace includes the XInput device IDs and samples the window path beneath the pointer. The path
+  can show both the window manager's frame and the client window. It describes the pointer when the
+  trace read the event, and is marked incomplete if the pointer moves during sampling.
   Inspect winex11 routing if only the X trace records the click, or KWin and XWayland if neither does.
 - `+relay` slows SOLIDWORKS so much that the bug disappears.
 - The mouse capture sometimes stays stuck on `swCmdMgr`; possibly the same cause.
