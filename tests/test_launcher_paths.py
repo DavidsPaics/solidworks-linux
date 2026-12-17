@@ -82,6 +82,7 @@ swl_sync_dpi
 swl_use_wine() { :; }
 swl_check_screen_layout() { echo layout >> "$ORDER"; }
 swl_sync_dpi() { echo dpi >> "$ORDER"; }
+swl_prepare_webview2_runtime() { :; }
 swl_gl_identity() { :; }
 swl_realview() { :; }
 swl_sw_settings() { :; }
@@ -121,6 +122,118 @@ swl_die() { echo "$*" >&2; exit 1; }
             self.assertEqual(order.read_text().splitlines(), ["layout", "dpi", "winepath"])
             self.assertEqual(trace.read_text().splitlines()[1:],
                              [f"WIN:{part}", "--flag", "C:\\other.sldprt"])
+
+    def test_fixed_webview2_runtime_survives_setup_and_reaches_the_launcher(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        prefix = root / "prefix"
+        app = prefix / "drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS"
+        app.mkdir(parents=True)
+        (app / "SLDWORKS.exe").touch()
+        runtime = root / "fixed browser runtime"
+        runtime.mkdir()
+        (runtime / "msedgewebview2.exe").write_bytes(b"fixture browser")
+
+        winebin = root / "wine/bin"
+        winebin.mkdir(parents=True)
+        for name, body in {
+            "wine": r'printf "%s\n" "${WEBVIEW2_BROWSER_EXECUTABLE_FOLDER:-default}" "$@"',
+            "winepath": r'printf "WIN:%s\n" "$2"',
+            "xrandr": "exit 1",
+            "xrdb": "exit 1",
+            "x86_64-w64-mingw32-gcc": r'''
+[[ ${FAIL_COMPILER:-0} == 0 ]] || exit 1
+while [[ "$1" != -o ]]; do shift; done
+printf 'viewer helper fixture\n' > "$2"
+printf 'compiled\n' >> "$SWL_DATA/viewer-builds"
+''',
+        }.items():
+            path = winebin / name
+            path.write_text("#!/usr/bin/env bash\n" + body + "\n")
+            path.chmod(0o755)
+        env = os.environ | {
+            "PATH": "/usr/bin:/bin", "WINEPREFIX": str(prefix), "SWL_DATA": str(root / "data"),
+            "SWL_WINE_DIR": str(winebin.parent), "SWL_GPU": "all", "SWL_DPI": "",
+            "SWL_GL_IDENTITY": "0", "SWL_REALVIEW": "0", "SWL_PERF_PIPELINE": "1",
+        }
+        for key in ("SWL_WEBVIEW2_DIR", "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"):
+            env.pop(key, None)
+
+        subprocess.run(["bash", "-ec", "source lib/common.sh; swl_use_wine; swl_prepare_webview2_runtime 1"],
+                       cwd=REPO, env=env | {"SWL_WEBVIEW2_DIR": str(runtime)}, check=True, timeout=10)
+        selection = prefix / ".swl-webview2-directory"
+        self.assertEqual(selection.read_bytes(), os.fsencode(runtime) + b"\0")
+
+        launch = [REPO / "bin/solidworks"]
+        log = root / "data/logs/solidworks-latest.log"
+        subprocess.run(launch, env=env, check=True, capture_output=True, timeout=10)
+        core = r"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\SLDWORKS.exe"
+        self.assertEqual(log.read_text().splitlines(), [f"WIN:{runtime}", core])
+
+        model = root / "part with spaces.SLDPRT"
+        model.touch()
+        viewer = launch + ["--edrawings", model]
+        viewer_log = root / "data/logs/edrawings-latest.log"
+        missing_viewer = subprocess.run(viewer, env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(missing_viewer.returncode, 1)
+        self.assertIn("eDrawings not found", missing_viewer.stderr)
+        legacy = prefix / "drive_c/Program Files/SOLIDWORKS Corp/eDrawings/eDrawings.exe"
+        legacy.parent.mkdir(parents=True)
+        legacy.touch()
+        direct = subprocess.run(viewer, env=env | {"FAIL_COMPILER": "1"}, check=True, capture_output=True,
+                                text=True, timeout=10)
+        self.assertIn("could not build the eDrawings startup repaint helper", direct.stderr)
+        self.assertEqual(viewer_log.read_text().splitlines(),
+                         [f"WIN:{runtime}", r"C:\Program Files\SOLIDWORKS Corp\eDrawings\eDrawings.exe", f"WIN:{model}"])
+
+        helper = root / "data/tools/edrawings-startup.exe"
+        for install_dir in (r"Program Files\SOLIDWORKS Corp\eDrawings", r"Program Files\Common Files\eDrawings2026"):
+            exe = prefix / "drive_c" / install_dir.replace("\\", "/") / "eDrawings.exe"
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.touch()
+            subprocess.run(viewer, env=env, check=True, capture_output=True, timeout=10)
+            expected_exe = rf"C:\{install_dir}\eDrawings.exe"
+            self.assertEqual(viewer_log.read_text().splitlines(),
+                             [f"WIN:{runtime}", str(helper), expected_exe, f"WIN:{model}"])
+        self.assertEqual((root / "data/viewer-builds").read_text(), "compiled\n")
+        self.assertEqual(list(helper.parent.iterdir()), [helper])
+        self.assertEqual(log.read_text().splitlines(), [f"WIN:{runtime}", core])
+
+        invalid = subprocess.run(launch, env=env | {"SWL_WEBVIEW2_DIR": str(root / "missing")},
+                                 capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("WebView2 runtime executable not found", invalid.stderr)
+        self.assertEqual(selection.read_bytes(), os.fsencode(runtime) + b"\0")
+
+        (runtime / "msedgewebview2.exe").unlink()
+        missing = subprocess.run(launch, env=env, check=True, capture_output=True, text=True, timeout=10)
+        self.assertIn("saved WebView2 runtime directory is unavailable", missing.stderr)
+        self.assertEqual(log.read_text().splitlines(), ["default", core])
+
+    def test_webview2_install_timeout_reports_the_missing_runtime(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        tools = root / "tools"
+        tools.mkdir()
+        wine = tools / "wine"
+        wine.write_text('''#!/bin/sh
+printf '%s\n' "$*" >> "$TEST_CALLS"
+[ "$1" != sc ] || exit 1
+exec sleep 30
+''')
+        wine.chmod(0o755)
+        calls = root / "calls"
+        env = os.environ | {
+            "PATH": f"{tools}:/usr/bin:/bin", "WINEPREFIX": str(root / "test prefix"),
+            "SWL_GPU": "all", "SWL_WEBVIEW2_INSTALL_TIMEOUT": "0.1s", "TEST_CALLS": str(calls),
+        }
+        env.pop("swl_fixed_webview2", None)
+        result = subprocess.run(
+            ["bash", "-ec", 'source lib/common.sh; swl_fixed_webview2="$WINEPREFIX"; '
+                            'swl_install_webview2_runtime fixture.exe'],
+            cwd=REPO, env=env, capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("WebView2 runtime was not found after the installer exited (124)", result.stderr)
+        self.assertEqual(calls.read_text().splitlines(), ["sc start Schedule", "fixture.exe /silent /install"])
 
     def test_same_second_launches_keep_separate_logs_with_an_external_prefix(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -165,6 +278,7 @@ swl_die() { echo "$*" >&2; exit 1; }
                                     capture_output=True, text=True)
             self.assertIn("could not update", result.stderr)
             self.assertEqual(list(latest.iterdir()), [])
+
 
 
 if __name__ == "__main__":
