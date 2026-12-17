@@ -1,0 +1,43 @@
+Subject: server: Move mouse capture with its owning input queue
+
+diff --git a/server/queue.c b/server/queue.c
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -389,7 +389,7 @@
+ static void assign_thread_input( struct msg_queue *queue, struct thread_input *new_input )
+ {
+     struct thread_input *old_input = queue->input;
+-    user_handle_t new_focus = 0, new_active = 0;
++    user_handle_t new_focus = 0, new_active = 0, new_capture = 0;
+     bool move_foreground;
+     struct thread *owner;
+
+@@ -405,6 +405,11 @@
+         new_active = owner->queue == queue ? old_input->shared->active : 0;
+         release_object( owner );
+     }
++    if (old_input->shared->capture && (owner = get_window_thread( old_input->shared->capture )))
++    {
++        new_capture = owner->queue == queue ? old_input->shared->capture : 0;
++        release_object( owner );
++    }
+     move_foreground = new_active && old_input->desktop->foreground_input == old_input;
+
+     SHARED_WRITE_BEGIN( old_input->shared, input_shm_t )
+@@ -427,6 +432,16 @@
+                 new_shared->foreground = 1;
+                 new_input->user_time = max( old_input->user_time, new_input->user_time );
+             }
++            if (new_capture)
++            {
++                if (!new_shared->capture || move_foreground)
++                {
++                    new_shared->capture = new_capture;
++                    new_shared->menu_owner = old_shared->menu_owner;
++                    new_shared->move_size = old_shared->move_size;
++                }
++                old_shared->capture = old_shared->menu_owner = old_shared->move_size = 0;
++            }
+
+             new_shared->cursor_count += queue->cursor_count;
+             old_shared->cursor_count -= queue->cursor_count;

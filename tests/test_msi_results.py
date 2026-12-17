@@ -1,5 +1,6 @@
 """Exercise the media installer with a disposable prefix and mocked Wine."""
 
+import fcntl
 import os
 from pathlib import Path
 import subprocess
@@ -38,6 +39,7 @@ class MsiResultTests(unittest.TestCase):
             "WINEPREFIX": str(prefix),
         }
         self.env.pop("SW_SERIAL_FILE", None)
+        self.env.pop("SWL_MEDIA_INSTALL_LOCKED", None)
         scripts = {
             "cp": r'''
 if [[ ${MSI_COPY_FAIL:-0} == 1 && ${@: -2:1} == */eDrawings.msi ]]; then
@@ -47,6 +49,10 @@ fi
 exec /usr/bin/cp "$@"
 ''',
             "msiinfo": r'''
+if [[ $3 == InstallExecuteSequence ]]; then
+    printf 'Action\tCondition\tSequence\ns72\tS255\ti2\nInstallExecuteSequence\tAction\n'
+    if [[ ${COPY_SPATIAL:-0} == 1 ]]; then printf 'CopySpatialIOP\tNOT REMOVE\t6543\n'; fi
+fi
 if [[ $3 == Feature ]]; then
     if [[ $2 == */eDrawings/eDrawings.msi ]]; then
         case ${DRAWING_FEATURES:-valid} in
@@ -67,11 +73,17 @@ printf '%s\n' "$2"
             "wine": r'''
 [[ $1 == msiexec && $5 == /norestart && $6 == '/l*v' ]]
 [[ $(stat -c '%a' "$(dirname "$7")") == 700 ]]
+for fd in /proc/$$/fd/*; do [[ ! "$fd" -ef "$WINEPREFIX" ]]; done
 result=1
 rc=${MSI_EXIT:-0}
 if [[ $3 == */eDrawings/eDrawings.msi ]]; then rc=${EDRAWINGS_EXIT:-$rc}; fi
 if [[ $rc == 67 ]]; then result=0; fi
-printf 'Action ended 01:02:03: INSTALL. Return value %s.\n' "$result" > "$7"
+{
+    if [[ $rc == 67 && ${3,,} == */solidworks.msi ]]; then
+        printf 'Action ended 01:02:03: CopySpatialIOP. Return value 0.\n'
+    fi
+    printf 'Action ended 01:02:03: INSTALL. Return value %s.\n' "$result"
+} > "$7"
 printf 'SOLIDWORKSSERIALNUMBER=test-only\n' >> "$7"
 exit "$rc"
 ''',
@@ -96,7 +108,26 @@ exit "$rc"
         self.assertEqual(self.exe.read_text(), "existing executable")
         summary = self.logs / "msi-SOLIDWORKS.log.summary"
         self.assertEqual(list(self.logs.iterdir()), [summary])
-        self.assertEqual(summary.read_text(), "Action ended 01:02:03: INSTALL. Return value 0.\n")
+        self.assertEqual(summary.read_text(),
+                         "Action ended 01:02:03: CopySpatialIOP. Return value 0.\n"
+                         "Action ended 01:02:03: INSTALL. Return value 0.\n")
+
+    def test_core_preflight_rejects_missing_spatial_archive(self):
+        self.env["COPY_SPATIAL"] = "1"
+        output = self.run_installer("core", status=1)
+        self.assertIn("Missing, empty or unreadable Spatial interoperability archive", output)
+        self.assertFalse(self.logs.exists())
+
+    def test_existing_prefix_lock_blocks_staging_and_installation(self):
+        fd = os.open(self.env["WINEPREFIX"], os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            output = self.run_installer("core", status=1)
+        finally:
+            os.close(fd)
+        self.assertIn("another operation is using", output)
+        self.assertFalse((self.data / "msiwork").exists())
+        self.assertFalse(self.logs.exists())
 
     def test_success_and_reboot_success_keep_private_logs_on_request(self):
         self.env["SWL_KEEP_MSI_LOG"] = "1"

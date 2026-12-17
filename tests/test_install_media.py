@@ -48,6 +48,11 @@ class InstallMediaTests(unittest.TestCase):
         self.home = self.root / "home"
         self.bin = self.root / "bin"
         self.script(self.bin / "msiinfo", r"""
+if [[ $3 == InstallExecuteSequence ]]; then
+    printf 'Action\tCondition\tSequence\ns72\tS255\ti2\nInstallExecuteSequence\tAction\n'
+    if [[ ${COPY_SPATIAL:-0} == 1 ]]; then printf 'CopySpatialIOP\tNOT REMOVE\t6543\n'; fi
+    exit 0
+fi
 cab=$(cat "$2")
 printf 'DiskId\tLastSequence\tDiskPrompt\tCabinet\n'
 printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
@@ -137,6 +142,16 @@ printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
         self.assertIn("Missing or unreadable cabinet", error)
         self.assertIn("core.cab", error)
         self.assertIn("media is incomplete or unreadable", error)
+
+    def test_missing_spatial_archive_blocks_installation_before_serial_prompt(self):
+        folder = self.root / "Downloaded media"
+        msi = self.media(folder, "swwi/data/solidworks.msi")
+        self.env["COPY_SPATIAL"] = "1"
+        self.env.pop("SW_SERIAL_FILE")
+        steps, error = self.run_install("--media", folder, status=1)
+        self.assertEqual(steps, [])
+        self.assertIn("Missing, empty or unreadable Spatial interoperability archive", error)
+        self.assertIn(str(msi.with_name("spatialiop.zip")), error)
 
     def test_cabinet_matching_ignores_case_and_treats_brackets_literally(self):
         folder = self.root / "Downloaded media"

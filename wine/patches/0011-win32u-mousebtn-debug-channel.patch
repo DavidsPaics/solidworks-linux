@@ -1,4 +1,4 @@
-Subject: win32u: Add a 'mousebtn' debug channel tracing mouse button dispatch and capture changes (diagnostics only)
+Subject: Trace core X11 and Win32 mouse button events on the mousebtn channel
 
 diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
 index b6abebb..051fea8 100644
@@ -41,3 +41,27 @@ diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
      if (ret)
      {
          user_driver->pSetCapture( NtUserGetAncestor( hwnd, GA_ROOT ), gui_flags, NtUserGetAncestor( previous, GA_ROOT ) );
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -47,6 +47,7 @@
+
+ WINE_DEFAULT_DEBUG_CHANNEL(event);
+ WINE_DECLARE_DEBUG_CHANNEL(xdnd);
++WINE_DECLARE_DEBUG_CHANNEL(mousebtn);
+
+ #define DndNotDnd       -1    /* OffiX drag&drop */
+ #define DndUnknown      0
+@@ -344,6 +345,12 @@
+         hwnd = 0;  /* not for a registered window */
+     if (!hwnd && event->xany.window == root_window) hwnd = NtUserGetDesktopWindow();
+
++    if (event->type == ButtonPress || event->type == ButtonRelease)
++        TRACE_(mousebtn)( "X %s button %u X time %lu ms hwnd %p/%lx pt %d,%d state %#x\n",
++                          dbgstr_event( event->type ), event->xbutton.button, event->xbutton.time,
++                          hwnd, event->xbutton.window, event->xbutton.x_root, event->xbutton.y_root,
++                          event->xbutton.state );
++
+     TRACE( "%lu %s for hwnd/window %p/%lx\n",
+            event->xany.serial, dbgstr_event( event->type ), hwnd, event->xany.window );
+     thread_data = x11drv_thread_data();

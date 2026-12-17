@@ -18,14 +18,17 @@ Const swInputDimValOnCreate = 10, swAutoNormalToSketchMode = 477
 Const PI2 = 6.283185307179586
 
 Dim sw, tmplPart, tmplAsm, tmplDrw, outDir, fso, logf, nPass, nFail, oldInputDim, oldNormalToSketch
-Dim restoreInputDim, restoreNormalToSketch
+Dim restoreInputDim, restoreNormalToSketch, connected
+Dim sweepDocs(), documentCount
+documentCount = 0
 
 Sub RunSweep()
-    Set sw = CreateObject("SldWorks.Application")
+    Set sw = GetObject(, "SldWorks.Application")
+    connected = True
     Set fso = CreateObject("Scripting.FileSystemObject")
     outDir = WScript.Arguments(0)
     If Not fso.FolderExists(outDir) Then fso.CreateFolder outDir
-    Set logf = fso.CreateTextFile(outDir & "\sweep-results.txt", True)
+    Set logf = fso.CreateTextFile(outDir & "\sweep-results.txt", False)
     tmplPart = sw.GetUserPreferenceStringValue(swDefaultTemplatePart)
     tmplAsm = sw.GetUserPreferenceStringValue(swDefaultTemplateAssembly)
     tmplDrw = sw.GetUserPreferenceStringValue(swDefaultTemplateDrawing)
@@ -90,14 +93,62 @@ Function IsObj(o)
 End Function
 
 Function NewPart()
-    Set NewPart = sw.NewDocument(tmplPart, 0, 0, 0)
+    Set NewPart = NewSweepDocument(tmplPart, 0, 0, 0)
+End Function
+
+Function NewSweepDocument(template, paperSize, width, height)
+    Dim d
+    Set d = sw.NewDocument(template, paperSize, width, height)
+    If IsObj(d) Then
+        ReDim Preserve sweepDocs(documentCount)
+        Set sweepDocs(documentCount) = d
+        documentCount = documentCount + 1
+    End If
+    Set NewSweepDocument = d
 End Function
 
 Sub CloseDoc(d)
-    On Error Resume Next
-    If IsObj(d) Then sw.CloseDoc d.GetTitle
-    Err.Clear
+    Dim i
+    If Not IsObj(d) Then Exit Sub
+    For i = documentCount - 1 To 0 Step -1
+        If d Is sweepDocs(i) Then
+            If TryCloseDoc(d) Then Set sweepDocs(i) = Nothing
+            Exit Sub
+        End If
+    Next
 End Sub
+
+Function TryCloseDoc(d)
+    Dim title, detail
+    TryCloseDoc = False
+    On Error Resume Next
+    title = d.GetTitle()
+    detail = ErrText()
+    If Len(Trim(title & "")) = 0 Then
+        If detail <> "" Then detail = " " & detail
+        WScript.Echo "Could not read the title of a sweep document" & detail
+        Exit Function
+    End If
+    ' An empty name would close the active document, which may belong to the user.
+    sw.CloseDoc title
+    detail = ErrText()
+    If detail <> "" Then
+        WScript.Echo "Could not close sweep document " & title & " " & detail
+        Exit Function
+    End If
+    TryCloseDoc = True
+End Function
+
+Function CloseRemainingDocs()
+    Dim i
+    CloseRemainingDocs = True
+    For i = documentCount - 1 To 0 Step -1
+        If IsObj(sweepDocs(i)) Then
+            If Not TryCloseDoc(sweepDocs(i)) Then CloseRemainingDocs = False
+            Set sweepDocs(i) = Nothing
+        End If
+    Next
+End Function
 
 Function SelPlane(d, nm, append, mark)
     SelPlane = d.Extension.SelectByID2(nm, "PLANE", 0, 0, 0, append, mark, Nothing, 0)
@@ -444,24 +495,28 @@ End Sub
 ' ---------------------------------------------------------------- documents and exports
 Function SaveTo(d, path, opts)
     Dim rc
+    If fso.FileExists(path) Then
+        Err.Raise vbObjectError + 2, "feature_sweep", "Output already exists: " & path
+    End If
     rc = -1
     rc = d.SaveAs3(path, 0, opts)
     SaveTo = (rc = 0) And fso.FileExists(path)
 End Function
 
 Sub TestDocuments()
-    Dim d, partPath, drw, asm, comp, ext, ok
+    Dim d, partPath, drw, asm, comp, ext, ok, saved
     On Error Resume Next
     Set d = NewPart() : MakeBox d
     partPath = outDir & "\sweep-box.SLDPRT"
-    If fso.FileExists(partPath) Then fso.DeleteFile partPath
-    Report "save: SLDPRT", SaveTo(d, partPath, 1), ErrText()
+    saved = False : saved = SaveTo(d, partPath, 1)
+    Report "save: SLDPRT", saved, ErrText()
     For Each ext In Array("STEP", "IGS", "X_T", "X_B", "STL", "3MF", "SAT", "EPRT", "PDF")
         Report "export: " & ext, SaveTo(d, outDir & "\sweep-box." & LCase(ext), 3), ErrText()
     Next
+    If Not saved Then CloseDoc d : Exit Sub
     ' keep the part open: drawings and assemblies reference it
 
-    Set drw = Nothing : Set drw = sw.NewDocument(tmplDrw, 12, 0.42, 0.297)
+    Set drw = Nothing : Set drw = NewSweepDocument(tmplDrw, 12, 0.42, 0.297)
     Report "drawing: new", IsObj(drw), ErrText()
     ok = False : ok = drw.Create3rdAngleViews2(partPath)
     Report "drawing: standard 3 views", ok, ErrText()
@@ -471,7 +526,7 @@ Sub TestDocuments()
     Next
     CloseDoc drw
 
-    Set asm = Nothing : Set asm = sw.NewDocument(tmplAsm, 0, 0, 0)
+    Set asm = Nothing : Set asm = NewSweepDocument(tmplAsm, 0, 0, 0)
     Report "assembly: new", IsObj(asm), ErrText()
     Set comp = Nothing : Set comp = asm.AddComponent5(partPath, 0, "", False, "", 0, 0, 0)
     Report "assembly: insert component", IsObj(comp), ErrText()
@@ -483,12 +538,13 @@ Sub TestDocuments()
     CloseDoc d
 End Sub
 
-Dim sweepError, restored
+Dim sweepError, restored, documentsClosed
 On Error Resume Next
 RunSweep
 sweepError = ErrText()
 On Error GoTo 0
 
+documentsClosed = CloseRemainingDocs()
 restored = True
 If restoreInputDim Then
     If Not RestoreToggle(swInputDimValOnCreate, oldInputDim, "dimension input") Then restored = False
@@ -496,7 +552,8 @@ End If
 If restoreNormalToSketch Then
     If Not RestoreToggle(swAutoNormalToSketchMode, oldNormalToSketch, "automatic sketch view rotation") Then restored = False
 End If
-If sweepError <> "" Or Not restored Then
+If sweepError <> "" Or Not documentsClosed Or Not restored Then
+    If Not connected Then WScript.Echo "Start SOLIDWORKS in this Wine prefix and wait for its main window. The sweep requires Wine patch 0019."
     If sweepError <> "" Then WScript.Echo "API sweep stopped " & sweepError
     If IsObj(logf) Then logf.Close
     WScript.Quit 2

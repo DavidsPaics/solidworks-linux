@@ -1,0 +1,71 @@
+Subject: server: Keep the caret with its owning input queue
+
+diff --git a/server/queue.c b/server/queue.c
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -385,31 +385,30 @@
+     if (!input_shm->keystate_lock) sync_input_keystate( input );
+ }
+
++/* Return the window only if its owner is moving to the new input group. */
++static user_handle_t owned_input_window( struct msg_queue *queue, user_handle_t window )
++{
++    struct thread *owner;
++
++    if (!window || !(owner = get_window_thread( window ))) return 0;
++    if (owner->queue != queue) window = 0;
++    release_object( owner );
++    return window;
++}
++
+ /* change the thread input data of a given thread */
+ static void assign_thread_input( struct msg_queue *queue, struct thread_input *new_input )
+ {
+     struct thread_input *old_input = queue->input;
+-    user_handle_t new_focus = 0, new_active = 0, new_capture = 0;
++    user_handle_t new_focus, new_active, new_capture, new_caret;
+     bool move_foreground;
+-    struct thread *owner;
+
+     if (old_input == new_input) return;
+
+-    if (old_input->shared->focus && (owner = get_window_thread( old_input->shared->focus )))
+-    {
+-        new_focus = owner->queue == queue ? old_input->shared->focus : 0;
+-        release_object( owner );
+-    }
+-    if (old_input->shared->active && (owner = get_window_thread( old_input->shared->active )))
+-    {
+-        new_active = owner->queue == queue ? old_input->shared->active : 0;
+-        release_object( owner );
+-    }
+-    if (old_input->shared->capture && (owner = get_window_thread( old_input->shared->capture )))
+-    {
+-        new_capture = owner->queue == queue ? old_input->shared->capture : 0;
+-        release_object( owner );
+-    }
++    new_focus = owned_input_window( queue, old_input->shared->focus );
++    new_active = owned_input_window( queue, old_input->shared->active );
++    new_capture = owned_input_window( queue, old_input->shared->capture );
++    new_caret = owned_input_window( queue, old_input->shared->caret );
+     move_foreground = new_active && old_input->desktop->foreground_input == old_input;
+
+     SHARED_WRITE_BEGIN( old_input->shared, input_shm_t )
+@@ -442,6 +441,17 @@
+                 }
+                 old_shared->capture = old_shared->menu_owner = old_shared->move_size = 0;
+             }
++            if (new_caret)
++            {
++                if (!new_shared->caret || move_foreground)
++                {
++                    new_shared->caret = new_caret;
++                    new_shared->caret_rect = old_shared->caret_rect;
++                    new_input->caret_hide = old_input->caret_hide;
++                    new_input->caret_state = old_input->caret_state;
++                }
++                set_caret_window( old_input, old_shared, 0 );
++            }
+
+             new_shared->cursor_count += queue->cursor_count;
+             old_shared->cursor_count -= queue->cursor_count;

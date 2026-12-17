@@ -14,7 +14,7 @@ Option Explicit
 Dim PI2, sw, d, t, f, autoNormal, inputDims
 PI2 = 8 * Atn(1)
 If WScript.Arguments.Count > 0 Then If WScript.Arguments(0) = "truncated" Then PI2 = 6.283185307
-Set sw = CreateObject("SldWorks.Application")
+Set sw = GetObject(, "SldWorks.Application")
 autoNormal = sw.GetUserPreferenceToggle(477)   ' swAutoNormalToSketchMode: would turn the view
 inputDims = sw.GetUserPreferenceToggle(10)     ' swInputDimValOnCreate: would open dimension boxes
 sw.SetUserPreferenceToggle 477, False

@@ -23,6 +23,18 @@
 # registrations fail under Wine; licensing setup is completed by scripts/04 anyway).
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
+[[ -d "$WINEPREFIX/drive_c/windows" ]] || swl_die "no prefix at $WINEPREFIX (run scripts/03-setup-prefix.sh)"
+
+# Share the prefix lock with the media downloader and API sweep. Let flock hold it
+# so long-lived Wine services never inherit the lock descriptor.
+if [[ "${SWL_MEDIA_INSTALL_LOCKED:-0}" != 1 ]]; then
+    status=0
+    SWL_MEDIA_INSTALL_LOCKED=1 flock -n -E 42 --close "$WINEPREFIX" "$0" "$@" || status=$?
+    [[ $status != 42 ]] || swl_die "another operation is using $WINEPREFIX"
+    exit "$status"
+fi
+unset SWL_MEDIA_INSTALL_LOCKED
+
 swl_use_wine
 export WINEDEBUG="${WINEDEBUG:--all}"
 command -v msibuild >/dev/null || swl_die "msitools (msibuild) is required"
@@ -34,7 +46,6 @@ shift
 MEDIA="$(swl_media_root "$MEDIA")"
 CORE_MSI=$(swl_core_msi "$MEDIA") ||
     swl_die "no SOLIDWORKS MSI under $MEDIA (swwi/data/solidworks.msi or SOLIDWORKS/SolidWorks.Msi)"
-[[ -d "$WINEPREFIX/drive_c/windows" ]] || swl_die "no prefix at $WINEPREFIX (run scripts/03-setup-prefix.sh)"
 
 # product -> candidate MSI paths relative to the media folder (first one found is used)
 declare -A MSIS=(
@@ -80,6 +91,7 @@ swl_log "products: ${PRODUCTS[*]}"
 want_serial=0
 for p in "${PRODUCTS[@]}"; do [[ $p == core ]] && want_serial=1; done
 if [[ $want_serial == 1 ]]; then
+    swl_check_spatial_media "$MEDIA/$CORE_MSI" || swl_die "SOLIDWORKS media is incomplete: $MEDIA"
     if [[ -n "${SW_SERIAL_FILE:-}" ]]; then SW_SERIAL=$(tr -cd 'A-Za-z0-9' < "$SW_SERIAL_FILE")
     elif [[ -z "${SW_SERIAL:-}" ]]; then
         read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " SW_SERIAL; echo
@@ -151,7 +163,7 @@ run_msi() (  # run_msi <msi windows path> <name> [properties...]
     # Wine writes ASCII logs, Windows' msiexec UTF-16 ones.
     local text=cat
     [[ "$(head -c2 "$raw_log" 2>/dev/null | od -An -tx1 | tr -d ' ')" == fffe ]] && text="iconv -f utf-16 -t utf-8"
-    $text "$raw_log" 2>/dev/null | grep -aiE "Product: |Installation (success|failed)|return value 3|returned actual error|_FAILED|^Action ended .*: INSTALL\. Return value " \
+    $text "$raw_log" 2>/dev/null | grep -aiE 'Product: |Installation (success|failed)|return value 3|returned actual error|_FAILED|^Action ended [0-9:]+: ([a-z0-9_.-]+\. Return value 0\.|INSTALL\. Return value [0-9]+\.)' \
         > "$log_dir/summary" || true
     mv -f -- "$log_dir/summary" "$log.summary"
     if [[ "${SWL_KEEP_MSI_LOG:-0}" == 1 && -f "$raw_log" ]]; then

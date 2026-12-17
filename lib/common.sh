@@ -101,16 +101,36 @@ swl_core_msi() {
     return 1
 }
 
+# Some packages copy this archive in a custom action, outside the MSI Media table.
+swl_check_spatial_media() {
+    local msi="$1" archive="${1%/*}/spatialiop.zip" action
+    [[ -f "$archive" && -r "$archive" && -s "$archive" ]] && return 0
+    if ! action=$(msiinfo export "$msi" InstallExecuteSequence |
+        awk -F'\t' 'NR > 3 && $1 == "CopySpatialIOP" && $2 !~ /^[[:space:]]*0[[:space:]]*$/ { print $1 }'); then
+        swl_warn "Could not read the MSI InstallExecuteSequence table: $msi"
+        return 1
+    fi
+    [[ -z "$action" ]] && return 0
+    swl_warn "Missing, empty or unreadable Spatial interoperability archive: $archive"
+    return 1
+}
+
 swl_ignore_root_drive_for_rg() {
     local devices="$WINEPREFIX/dosdevices" ignore="$WINEPREFIX/dosdevices/.ignore"
+    local mapping rule
     [[ -d "$devices" && ! -L "$devices" && ! -L "$ignore" ]] || return 0
-    if [[ -e "$ignore" ]]; then
-        [[ -f "$ignore" ]] || return 0
-        grep -Fxq '/z:' "$ignore" && return 0
-    fi
-    # Keep Wine's Z: drive for external files while preventing recursive rg searches
-    # from following it into the host filesystem. Preserve existing ignore rules.
-    printf '\n/z:\n' >> "$ignore" || swl_warn "could not add ripgrep protection to $ignore"
+    [[ ! -e "$ignore" || -f "$ignore" ]] || return 0
+    # Z: is Wine's default host mapping. Protect any other drive mapped to / as well.
+    for mapping in "$devices"/z: "$devices"/[a-zA-Z]:; do
+        [[ ${mapping##*/} == z: || ( -L "$mapping" && "$mapping" -ef / ) ]] || continue
+        rule="/${mapping##*/}"
+        if [[ ! -f "$ignore" ]] || ! grep -Fxq -- "$rule" "$ignore"; then
+            printf '\n%s\n' "$rule" >> "$ignore" || {
+                swl_warn "could not add ripgrep protection to $ignore"
+                return 0
+            }
+        fi
+    done
 }
 
 # .NET 4.0 through 4.8 share the same CLR path. Check Microsoft's minimum
@@ -158,8 +178,9 @@ swl_find_windows() {
 # manager's title bar. So the value is read from user.reg without starting Wine, and after a
 # change the wineserver is restarted when only background services are running.
 swl_wineserver_running() {
-    local device inode dir
-    read -r device inode < <(stat -Lc '%d %i' -- "$WINEPREFIX" 2>/dev/null) || return 1
+    local identity device inode dir
+    identity=$(stat -Lc '%d %i' -- "$WINEPREFIX" 2>/dev/null) || return 1
+    read -r device inode <<< "$identity"
     dir="/tmp/.wine-$(id -u)/server-$(printf '%x-%x' "$device" "$inode")"
     [[ -S "$dir/socket" ]] && fuser -s "$dir/lock" 2>/dev/null
 }
@@ -187,15 +208,26 @@ swl_prefix_busy() {
     return 1
 }
 
+# X11 queries can block while the compositor or XWayland is starting or restarting.
+swl_display_probe() {
+    timeout --kill-after=1s 5s "$@" 2>/dev/null
+}
+
 # The wineserver keeps the screen layout it saw when it started, and the background services keep it
 # running after SOLIDWORKS closes. After a monitor change, or a suspend that changed XWayland's screen
 # size, SOLIDWORKS would start with the old layout: half off screen, partly black, clicks landing in
-# the wrong place. So the layout is recorded whenever a wineserver starts, and a running one is
-# restarted first when the layout has changed, unless a program is running in the prefix.
+# the wrong place. Record the layout separately for each prefix, and restart its wineserver
+# when the layout has changed, unless a program is running in the prefix.
 swl_check_screen_layout() {
     command -v xrandr >/dev/null || return 0
-    local now saved="$SWL_DATA/screen-layout"
-    now=$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 {print $3, $4}') || return 0
+    local monitors now status=0 saved="$WINEPREFIX/.swl-screen-layout"
+    monitors=$(swl_display_probe xrandr --listmonitors) || status=$?
+    case $status in
+        0) ;;
+        124|137) swl_die "xrandr did not complete within 5 seconds while querying the X display" ;;
+        *) return 0 ;;
+    esac
+    now=$(awk 'NR > 1 {print $3, $4}' <<< "$monitors")
     [[ -n "$now" ]] || return 0
     if swl_wineserver_running && [[ -f "$saved" && "$(cat "$saved")" != "$now" ]]; then
         if swl_prefix_busy; then
@@ -210,9 +242,10 @@ swl_check_screen_layout() {
 }
 
 swl_sync_dpi() {
-    local dpi="${SWL_DPI:-}" cur
+    local dpi="${SWL_DPI:-}" cur resources
     if [[ -z "$dpi" ]]; then
-        dpi=$(xrdb -query 2>/dev/null | awk '/^Xft.dpi:/{printf "%d", $2}') || return 0
+        resources=$(swl_display_probe xrdb -query) || return 0
+        dpi=$(awk '/^Xft.dpi:/{printf "%d", $2}' <<< "$resources")
     fi
     [[ "$dpi" =~ ^[0-9]+$ ]] || return 0
     cur=$(awk '/^\[Control Panel\\\\Desktop\]/{s=1;next} /^\[/{s=0} s && /^"LogPixels"=dword:/{sub(/.*dword:/,""); print; exit}' \
@@ -233,35 +266,46 @@ swl_sync_dpi() {
 # Present the GPU to SOLIDWORKS with the vendor/renderer strings the vendor's Windows driver uses
 # (Mesa: "AMD" / "AMD Radeon RX 9060 XT (radeonsi, gfx1200, ...)"; Windows: "ATI Technologies Inc." /
 # "AMD Radeon RX 9060 XT"). SOLIDWORKS keys its graphics allow-list and RealView on these strings.
-# Needs patch 0010 (WINE_GL_VENDOR/WINE_GL_RENDERER). SWL_GL_IDENTITY=0 disables it.
+# Needs patch 0010 (WINE_GL_VENDOR/WINE_GL_RENDERER). SWL_GL_IDENTITY=0 disables automatic overrides.
 swl_gl_identity() {
-    [[ "${SWL_GL_IDENTITY:-1}" == 1 ]] || return 0
-    [[ -n "${WINE_GL_RENDERER:-}" ]] && return 0
-    command -v glxinfo >/dev/null || { swl_warn "glxinfo (mesa-utils) not found: GPU identity not set"; return 0; }
-    local info r ident stamp="$WINEPREFIX/.swl-gl-identity"
-    info=$(glxinfo -B 2>/dev/null) || return 0
-    r=$(sed -n 's/^OpenGL renderer string: //p' <<<"$info")
-    case "$r" in
-        *radeonsi*|*Radeon*|AMD*)
-            # AMD's Windows driver reports e.g. "4.6.261008 Compatibility Profile Context 26.10.1.261008"
-            # (Adrenalin 26.10.1). SOLIDWORKS matches the "4.6.<build>" part against its allow-list
-            # ("4.6.0" from older drivers does not qualify). SWL_AMD_GL_VERSION to change it.
-            export WINE_GL_VENDOR="ATI Technologies Inc." WINE_GL_RENDERER="${r%% (*}" SWL_RV_FAMILY=R420
-            export WINE_GL_VERSION="${SWL_AMD_GL_VERSION:-4.6.261008 Compatibility Profile Context 26.10.1.261008}" ;;
-        *Intel*)
-            r="${r#Mesa }"; export WINE_GL_VENDOR="Intel" WINE_GL_RENDERER="${r%% (*}" SWL_RV_FAMILY=Other ;;
-        *)
-            # Native drivers need no override, but a prefix may have cached an earlier GPU.
-            [[ -f "$stamp" && -n "$r" ]] || return 0
-            local vendor version
+    local auto=${SWL_GL_IDENTITY:-1} stamp="$WINEPREFIX/.swl-gl-identity"
+    local info renderer='' vendor='' version='' ident
+    local overrides="${WINE_GL_RENDERER:-}${WINE_GL_VENDOR:-}${WINE_GL_VERSION:-}"
+    [[ "$auto" == 1 || -f "$stamp" || -n "$overrides" ]] || return 0
+
+    if [[ -z "${WINE_GL_RENDERER:-}" || -z "${WINE_GL_VENDOR:-}" || -z "${WINE_GL_VERSION:-}" ]]; then
+        if command -v glxinfo >/dev/null && info=$(swl_display_probe glxinfo -B); then
+            renderer=$(sed -n 's/^OpenGL renderer string: //p' <<<"$info")
             vendor=$(sed -n 's/^OpenGL vendor string: //p' <<<"$info")
             version=$(sed -n 's/^OpenGL version string: //p' <<<"$info")
-            ident="${WINE_GL_VENDOR:-$vendor}|$r|${WINE_GL_VERSION:-$version}" ;;
-    esac
-    if [[ -n "${WINE_GL_RENDERER:-}" ]]; then
-        swl_log "GPU identity for SOLIDWORKS: $WINE_GL_VENDOR / $WINE_GL_RENDERER${WINE_GL_VERSION:+ / $WINE_GL_VERSION}"
-        ident="$WINE_GL_VENDOR|$WINE_GL_RENDERER|${WINE_GL_VERSION:-}"
+        elif [[ "$auto" == 1 && -z "${WINE_GL_RENDERER:-}" ]] && ! command -v glxinfo >/dev/null; then
+            swl_warn "glxinfo (mesa-utils) not found: GPU identity not set"
+        fi
     fi
+    if [[ "$auto" == 1 && -z "${WINE_GL_RENDERER:-}" ]]; then
+        case "$renderer" in
+            *radeonsi*|*Radeon*|AMD*)
+                # SOLIDWORKS matches the "4.6.<build>" part of AMD's Windows version against
+                # its allow-list. The default matches Adrenalin 26.10.1.
+                export WINE_GL_VENDOR="ATI Technologies Inc." WINE_GL_RENDERER="${renderer%% (*}" SWL_RV_FAMILY=R420
+                export WINE_GL_VERSION="${SWL_AMD_GL_VERSION:-4.6.261008 Compatibility Profile Context 26.10.1.261008}" ;;
+            *Intel*)
+                local intel_renderer=${renderer#Mesa }
+                export WINE_GL_VENDOR="Intel" WINE_GL_RENDERER="${intel_renderer%% (*}" SWL_RV_FAMILY=Other ;;
+        esac
+    fi
+    overrides="${WINE_GL_RENDERER:-}${WINE_GL_VENDOR:-}${WINE_GL_VERSION:-}"
+    # A prefix using the native GPU for the first time has no override to invalidate.
+    [[ -f "$stamp" || -n "$overrides" ]] || return 0
+    renderer=${WINE_GL_RENDERER:-$renderer}
+    [[ -n "$renderer" ]] || return 0
+    vendor=${WINE_GL_VENDOR:-$vendor}
+    version=${WINE_GL_VERSION:-$version}
+    if [[ -n "$overrides" ]]; then
+        swl_log "GPU identity for SOLIDWORKS: $vendor / $renderer${version:+ / $version}"
+    fi
+    ident="$vendor|$renderer|$version"
+
     # SOLIDWORKS caches its graphics validation in AllowList\Current and only redoes it when the
     # vendor or renderer change: clear it whenever the identity we present changes.
     if [[ "$(cat "$stamp" 2>/dev/null)" != "$ident" ]]; then
