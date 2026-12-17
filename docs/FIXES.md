@@ -27,6 +27,8 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0017 | winex11 | The mouse-gesture wheel (right-click drag in the graphics area) has a black square around it and a black centre | SOLIDWORKS copies the screen behind the wheel (`BitBlt` from `GetDC(NULL)`) before drawing it. The XWayland root window reads as black. Wine reconstructs the requested rectangle from visible top-level X windows, bottom to top, blending layered ARGB windows with the pixels underneath. Wayland-native window contents are unavailable through the X11 driver. Non-XWayland displays use the regular screen read |
 | 0018 | win32u | A maximized window with a client-drawn caption stays in place when dragged from the caption | After the pointer crosses the drag threshold, restore the normal window under the same point on the caption and continue the move. Escape restores the original maximized placement. |
 | 0019 | vbscript | VBScript API tools cannot attach with `GetObject(, "SldWorks.Application")` | Resolve the ProgID and look up the object in COM's running object table. A missing object reports an error without starting SOLIDWORKS. |
+| 0020 | server | Focus can remain shared after an intermediary UI thread exits | Split disconnected input groups when an attachment ends. Preserve focus sharing between threads still connected by other attachments. |
+| 0021 | server | Focus can remain shared with a child window's old parent after reparenting or destruction | Give each cross-thread child window its own input attachment. Release it when the parent changes or the window ends, preserving any explicit attachment between the threads. |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 

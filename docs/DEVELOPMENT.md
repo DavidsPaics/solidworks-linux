@@ -77,7 +77,9 @@ The X11 mode needs Xvfb, `xvfb-run`, and `xauth`. It checks that `winrecover.exe
 off-screen modal dialog and its disabled owner back onto the display. It also checks minimized,
 maximized, and unresponsive windows. The clipboard test verifies that sent messages keep flowing
 while `OpenClipboard` waits for Wine's bridge, that the wait expires after two seconds, and that
-another application's clipboard lock gives an immediate failure.
+another application's clipboard lock gives an immediate failure. The input attachment test checks
+that cross-thread child windows share focus for their lifetime, that reparenting moves the
+attachment, and that detaching or exiting one thread preserves any remaining input group.
 
 The XWayland mode needs Xwayland and Weston with its headless backend, Pixman renderer, and kiosk
 shell. It checks `GetPixel` and `BitBlt` with overlapping opaque, translucent, transparent, and

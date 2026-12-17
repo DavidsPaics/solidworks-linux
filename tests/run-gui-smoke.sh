@@ -90,10 +90,13 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -o winrecover.exe "$repo/tests/native/winrecover.c" -luser32
     x86_64-w64-mingw32-gcc -O2 -o test_winrecover.exe "$repo/tests/native/test_winrecover.c" -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o cliphold.exe "$repo/tests/native/cliphold.c" -luser32
+    x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o test_input_attachment.exe \
+        "$repo/tests/native/test_input_attachment.c" -luser32
     timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
         set -e
         "$1" ./test_winrecover.exe
         "$1" ./cliphold.exe
+        timeout --kill-after=3s 30s "$1" ./test_input_attachment.exe
     ' bash "$wine"
 else
     # Initialize without a display so Wine's first-run windows never reach the kiosk shell.

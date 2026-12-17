@@ -1,0 +1,249 @@
+Subject: server: Split attached input queues only when disconnected.
+
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -146,6 +146,7 @@
+     struct thread_input   *input;           /* thread input descriptor */
+     struct hook_table     *hooks;           /* hook table */
+     int                    keystate_lock;   /* owns an input keystate lock */
++    bool                   input_visited;   /* scratch flag while splitting thread input */
+     queue_shm_t           *shared;          /* queue in session shared memory */
+ };
+
+@@ -287,6 +288,7 @@
+         queue->input           = (struct thread_input *)grab_object( input );
+         queue->hooks           = NULL;
+         queue->keystate_lock   = 0;
++        queue->input_visited   = false;
+         list_init( &queue->send_result );
+         list_init( &queue->callback_result );
+         list_init( &queue->pending_timers );
+@@ -1288,13 +1290,86 @@
+              queue_shm->wake_bits, queue_shm->wake_mask );
+ }
+
++/* Detaching one edge can split the input graph into at most two components. */
++static void split_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to )
++{
++    struct thread_input *old_input = queue_from->input, *new_input = NULL;
++    struct attachment *attach, *next;
++    bool changed;
++
++    /* Another direct edge is common when several windows attach the same queues. */
++    LIST_FOR_EACH_ENTRY( attach, &old_input->attachments, struct attachment, entry )
++    {
++        if ((attach->queue_from == queue_from && attach->queue_to == queue_to) ||
++            (attach->queue_to == queue_from && attach->queue_from == queue_to)) return;
++    }
++
++    queue_from->input_visited = true;
++    do
++    {
++        changed = false;
++        LIST_FOR_EACH_ENTRY( attach, &old_input->attachments, struct attachment, entry )
++        {
++            if (attach->queue_from->input_visited == attach->queue_to->input_visited) continue;
++            attach->queue_from->input_visited = attach->queue_to->input_visited = true;
++            changed = true;
++        }
++    } while (changed && !queue_to->input_visited);
++
++    if (!queue_to->input_visited) new_input = create_thread_input( old_input->desktop );
++    if (new_input)
++    {
++        /* Move the component's edges before clearing any marks used by the walk. */
++        LIST_FOR_EACH_ENTRY_SAFE( attach, next, &old_input->attachments, struct attachment, entry )
++        {
++            if (!attach->queue_from->input_visited) continue;
++            list_remove( &attach->entry );
++            list_add_tail( &new_input->attachments, &attach->entry );
++            assign_thread_input( attach->queue_from, new_input );
++            assign_thread_input( attach->queue_to, new_input );
++        }
++        assign_thread_input( queue_from, new_input );
++        LIST_FOR_EACH_ENTRY( attach, &new_input->attachments, struct attachment, entry )
++            attach->queue_from->input_visited = attach->queue_to->input_visited = false;
++        release_object( new_input );
++    }
++    else
++    {
++        LIST_FOR_EACH_ENTRY( attach, &old_input->attachments, struct attachment, entry )
++            attach->queue_from->input_visited = attach->queue_to->input_visited = false;
++    }
++    queue_from->input_visited = false;
++}
++
++static void remove_queue_attachments( struct msg_queue *queue )
++{
++    struct attachment *attach;
++    struct msg_queue *other;
++
++    /* Splitting can move the next entry to another input, so start again after a removal. */
++    for (;;)
++    {
++        other = NULL;
++        LIST_FOR_EACH_ENTRY( attach, &queue->input->attachments, struct attachment, entry )
++        {
++            if (attach->queue_from == queue) other = attach->queue_to;
++            else if (attach->queue_to == queue) other = attach->queue_from;
++            else continue;
++            list_remove( &attach->entry );
++            free( attach );
++            break;
++        }
++        if (!other) return;
++        split_thread_input( other, queue );
++    }
++}
++
+ static void msg_queue_destroy( struct object *obj )
+ {
+     struct msg_queue *queue = (struct msg_queue *)obj;
+     struct list *ptr;
+     struct hotkey *hotkey, *hotkey2;
+     input_shm_t *input_shm = queue->input->shared;
+-    struct attachment *attach, *next;
+     int i;
+
+     cleanup_results( queue );
+@@ -1309,12 +1384,7 @@
+         }
+     }
+
+-    LIST_FOR_EACH_ENTRY_SAFE( attach, next, &queue->input->attachments, struct attachment, entry )
+-    {
+-        if (attach->queue_from != queue && attach->queue_to != queue) continue;
+-        list_remove( &attach->entry );
+-        free( attach );
+-    }
++    remove_queue_attachments( queue );
+
+     while ((ptr = list_head( &queue->pending_timers )))
+     {
+@@ -1433,51 +1503,53 @@
+ /* attach two thread input data structures */
+ void attach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to )
+ {
+-    struct thread_input *old_input, *new_input = queue_to->input;
++    struct thread_input *old_input = queue_from->input, *new_input = queue_to->input;
+     struct attachment *attach;
+
+     if (!(attach = mem_alloc( sizeof(*attach) ))) return;
+     attach->queue_from = queue_from;
+     attach->queue_to = queue_to;
+-
+-    old_input = (struct thread_input *)grab_object( queue_from->input );
+     list_add_tail( &old_input->attachments, &attach->entry );
+
++    if (old_input == new_input) return;
++
++    grab_object( old_input );
+     LIST_FOR_EACH_ENTRY( attach, &old_input->attachments, struct attachment, entry )
+     {
+         assign_thread_input( attach->queue_from, new_input );
+         assign_thread_input( attach->queue_to, new_input );
+     }
+-    if (old_input != new_input) list_move_tail( &new_input->attachments, &old_input->attachments );
+-
++    list_move_tail( &new_input->attachments, &old_input->attachments );
+     release_object( old_input );
+ }
+
+ /* detach two thread input data structures */
+-void detach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to, struct desktop *desktop )
++void detach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to )
+ {
+-    struct thread_input *old_input = queue_from->input, *new_input;
+-    struct attachment *attach, *next;
+-    int count = 0;
++    struct attachment *attach;
+
+-    LIST_FOR_EACH_ENTRY_SAFE( attach, next, &old_input->attachments, struct attachment, entry )
++    LIST_FOR_EACH_ENTRY( attach, &queue_from->input->attachments, struct attachment, entry )
+     {
+-        if (attach->queue_from != queue_from && (!queue_to || attach->queue_from != queue_to)) continue;
+-        if (attach->queue_to != queue_from && (!queue_to || attach->queue_to != queue_to)) continue;
+-        if (count++ && queue_to) break;
++        if ((attach->queue_from != queue_from || attach->queue_to != queue_to) &&
++            (attach->queue_to != queue_from || attach->queue_from != queue_to)) continue;
+         list_remove( &attach->entry );
+         free( attach );
++        split_thread_input( queue_from, queue_to );
++        return;
+     }
+-    if (queue_to)
+-    {
+-        if (!count) set_error( STATUS_INVALID_PARAMETER );
+-        if (!count || count > 1) return;
+-    }
+-    /* TODO: detaching a thread may create two separate thread input graphs */
++    set_error( STATUS_INVALID_PARAMETER );
++}
++
++/* move a queue to a different desktop without moving any of its attachments */
++bool move_thread_input( struct msg_queue *queue, struct desktop *desktop )
++{
++    struct thread_input *new_input;
+
+-    if (!(new_input = create_thread_input( desktop ))) return;
+-    assign_thread_input( queue_from, new_input );
++    if (!(new_input = create_thread_input( desktop ))) return false;
++    remove_queue_attachments( queue );
++    assign_thread_input( queue, new_input );
+     release_object( new_input );
++    return true;
+ }
+
+
+@@ -3698,7 +3770,7 @@
+     else if (!thread_to->queue || !thread_from->queue) set_error( STATUS_INVALID_PARAMETER );
+     else if (thread_from == thread_to) set_error( STATUS_ACCESS_DENIED );
+     else if (req->attach) attach_thread_input( thread_from->queue, thread_to->queue );
+-    else detach_thread_input( thread_from->queue, thread_to->queue, desktop_from );
++    else detach_thread_input( thread_from->queue, thread_to->queue );
+
+ failed:
+     if (desktop_to) release_object( desktop_to );
+--- a/server/user.h
++++ b/server/user.h
+@@ -120,7 +120,8 @@
+ extern void queue_cleanup_window( struct thread *thread, user_handle_t win );
+ extern int init_thread_queue( struct thread *thread );
+ extern void attach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to );
+-extern void detach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to, struct desktop *desktop );
++extern void detach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to );
++extern bool move_thread_input( struct msg_queue *queue, struct desktop *desktop );
+ extern void set_clip_rectangle( struct desktop *desktop, const struct rectangle *rect,
+                                 unsigned int flags, int reset );
+ extern void update_cursor_pos( struct desktop *desktop );
+--- a/server/window.c
++++ b/server/window.c
+@@ -482,7 +482,7 @@
+
+     /* if parent belongs to a different thread and the window isn't top-level, attach / detach the two threads */
+     if (attach) attach_thread_input( thread->queue, parent->queue );
+-    else detach_thread_input( thread->queue, parent->queue, win->desktop );
++    else detach_thread_input( thread->queue, parent->queue );
+ }
+
+ /* change the parent of a window (or unlink the window if the new parent is NULL) */
+--- a/server/winstation.c
++++ b/server/winstation.c
+@@ -843,7 +843,7 @@
+     /* when changing desktop, we can't have any users on the current one */
+     if (old_desktop != new_desktop && current->desktop_users > 0)
+         set_error( STATUS_DEVICE_BUSY );
+-    else
++    else if (old_desktop == new_desktop || !current->queue || move_thread_input( current->queue, new_desktop ))
+     {
+         current->desktop = req->handle;  /* FIXME: should we close the old one? */
+         if (old_desktop != new_desktop)
+@@ -857,8 +857,6 @@
+     if (!current->process->desktop)
+         set_process_default_desktop( current->process, new_desktop, req->handle );
+
+-    if (old_desktop != new_desktop && current->queue) detach_thread_input( current->queue, NULL, new_desktop );
+-
+     if (old_desktop) release_object( old_desktop );
+     release_object( new_desktop );
+     release_object( winstation );
