@@ -3,7 +3,7 @@ Subject: win32u: Hit-test below stacked transparent owned popups
 diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
 --- a/dlls/win32u/message.c
 +++ b/dlls/win32u/message.c
-@@ -2595,6 +2595,31 @@
+@@ -2595,6 +2595,37 @@
      return pointer_flags;
  }
 
@@ -24,7 +24,13 @@ diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
 +        {
 +            if (!is_current_thread_window( *next ) ||
 +                (*next != owner && get_window_relative( *next, GW_OWNER ) != owner)) break;
-+            if ((target = window_from_point( *next, pt, hittest, TRUE )) || *next == owner) break;
++            if ((target = window_from_point( *next, pt, hittest, TRUE ))) break;
++            if (*next == owner)
++            {
++                /* The owner can itself be a transparent popup. */
++                owner = get_window_relative( owner, GW_OWNER );
++                if (!owner || !is_current_thread_window( owner )) break;
++            }
 +        }
 +    }
 +
@@ -35,7 +41,7 @@ diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
  /***********************************************************************
   *          process_mouse_message
   *
-@@ -2628,14 +2653,7 @@
+@@ -2628,14 +2659,7 @@
          HWND orig = msg->hwnd;
 
          msg->hwnd = window_from_point( msg->hwnd, msg->pt, &hittest, TRUE );

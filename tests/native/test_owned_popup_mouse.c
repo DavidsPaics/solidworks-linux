@@ -83,13 +83,14 @@ int main(int argc, char **argv)
     UINT_PTR xwindow;
     MSG message;
     int status;
-    BOOL single, opaque, foreign;
+    BOOL single, opaque, foreign, nested;
 
     if (argc != 2) return 1;
     single = !strcmp(argv[1], "single");
     opaque = !strcmp(argv[1], "opaque");
     foreign = !strcmp(argv[1], "foreign");
-    if (!single && !opaque && !foreign && strcmp(argv[1], "stacked")) return 1;
+    nested = !strcmp(argv[1], "nested");
+    if (!single && !opaque && !foreign && !nested && strcmp(argv[1], "stacked")) return 1;
 
     setvbuf(stdout, NULL, _IONBF, 0);
     cls.lpfnWndProc = window_proc;
@@ -121,7 +122,7 @@ int main(int argc, char **argv)
                            opaque ? &lower_opaque : &lower_transparent);
     if (!single && !lower) return 1;
 
-    top = show_popup(instance, L"SWL mouse top popup", owner, 160, 110, 250, 140, &top_role);
+    top = show_popup(instance, L"SWL mouse top popup", nested ? lower : owner, 160, 110, 250, 140, &top_role);
     if (!top || !SetWindowPos(top, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) ||
         GetWindow(top, GW_HWNDNEXT) != (single ? owner : lower)) return 1;
     xwindow = (UINT_PTR)GetPropW(top, L"__wine_x11_whole_window");

@@ -83,8 +83,9 @@ A ~50 ms click on a CommandManager (ribbon) button sometimes does nothing; a nor
 
 Patch 0027 fixes a reproducible Wine input failure with stacked popups. X11 can deliver both
 button events to a popup that returns `HTTRANSPARENT`. Wine used to try only the immediately
-lower window, and only if it was the owner. It now hit-tests the owner's popup stack in
-Z-order on the same thread. The SOLIDWORKS ribbon still needs an end-to-end check.
+lower window, and only if it was the owner. Wine now hit-tests each owner's popup stack in
+Z-order on the same thread, including when a transparent popup owns another popup. The
+SOLIDWORKS ribbon still needs an end-to-end check.
 
 `tests/xi2watch.py` adds the XInput device IDs and a window path showing the window manager's frame
 and nested client windows. The path describes the pointer when the trace read the event. The trace

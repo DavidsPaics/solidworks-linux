@@ -109,7 +109,7 @@ check_case() {
     fi
     click_popup 250 40 "$window"
     case "$scenario" in
-        stacked|opaque) click_popup 355 240 "$window" ;;
+        stacked|nested|opaque) click_popup 355 240 "$window" ;;
     esac
     wait "$app"
     actual=$(sed -n 's/^CLICK //p' "$log" | tr -d '\r')
@@ -130,6 +130,7 @@ for arch in x86_64 i686; do
     fi
     check_case "$arch" single "$button" 'Single transparent popup passes the click to the button'
     check_case "$arch" stacked "$button"$'\n'"$button" 'Stacked transparent popups pass both clicks to the button'
+    check_case "$arch" nested "$button"$'\n'"$button" 'Nested popup owners pass both clicks to the button'
     check_case "$arch" opaque "$lower"$'\n'"$button" 'An opaque popup receives the click only where it overlaps'
     check_case "$arch" foreign '' 'Hit testing stops at a popup on another thread'
 done
