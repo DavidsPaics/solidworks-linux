@@ -141,5 +141,11 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
   numbering changes between boots.
 - Student licences refuse to run in a VM, which is why this project uses Wine.
 - Deactivate the licence before rebuilding an activated prefix.
+
+## Testing window-manager focus
+
+`tests/run-wm-focus-smoke.sh` checks focus handoffs under private Xvfb and Openbox. It uses
+`xvfb-run`, `xauth`, `xdotool`, `xprop`, `x86_64-w64-mingw32-gcc`, and the patched Wine build.
+Set `SWL_WINE_DIR` to use a build outside the usual install directory.
 - Under Wine, `LoadAddIn` on an add-in that is already loaded unloads it (Windows returns 2), and
   the first `LoadAddIn` right after startup can fail.
