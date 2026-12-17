@@ -184,6 +184,17 @@ chmod +x "$prefix/bin/wine"
         self.assertFalse(first_added.exists())
         self.assertEqual(second_added.read_text(), "new file for version 2\n")
 
+        objects = root / "build/libs/fixture"
+        objects.mkdir(parents=True)
+        incomplete = objects / "interrupted.o"
+        complete = objects / "complete.o"
+        incomplete.touch()
+        complete.write_bytes(b"fixture object data")
+        object_time = complete.stat().st_mtime_ns
+        run()
+        self.assertFalse(incomplete.exists())
+        self.assertEqual(complete.stat().st_mtime_ns, object_time)
+
 
 if __name__ == "__main__":
     unittest.main()

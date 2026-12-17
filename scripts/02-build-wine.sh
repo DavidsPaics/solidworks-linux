@@ -162,6 +162,11 @@ build_progress() {
 }
 
 log="$SWL_LOGS/wine-build.log"
+# An interrupted compiler can leave an empty object with a recent timestamp.
+for dir in dlls libs loader programs server tools; do
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    find "$dir" -xdev -type f -name '*.o' -empty -delete
+done
 swl_log "counting build steps"
 total=$(make -n 2>/dev/null | grep -vcE '^([[:space:]]|make|Wine build complete|$)' || true)
 swl_log "building: $total steps (full log: $log)"
