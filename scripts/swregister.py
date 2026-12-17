@@ -212,6 +212,7 @@ def register_components(jobs, tool):
             rc = (run_registration([WINE, tool, "--register-tlb", windows_path], quiet=False)
                   if tool else "helper unavailable")
         elif kind == "regsvr32":
+            args = args.strip()
             rc = run_registration([WINE, "regsvr32", "/s"] + ([args] if args else []) + [windows_path])
         else:
             rc = run_registration([WINE, REGASM, "/codebase", "/silent", windows_path])
@@ -311,6 +312,14 @@ def addin_entries():
             if servers is None:
                 servers = registered_servers()
             clsid = servers.get(ntpath.normcase(dll))
+            if not clsid:
+                # The core MSI registers the Toolbox server relative to INSTALLDIR.
+                clsid = servers.get(ntpath.normcase(rel))
+                if clsid:
+                    server_key = rf"HKLM\Software\Classes\CLSID\{clsid}\InprocServer32"
+                    if not reg_add(server_key, None, dll):
+                        fail += 1
+                        continue
         if not clsid:
             print(f"no class registered for {title} ({rel})", file=sys.stderr)
             fail += 1

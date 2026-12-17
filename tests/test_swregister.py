@@ -112,6 +112,15 @@ class RegistrationTests(unittest.TestCase):
         run.assert_called_once_with([self.register["WINE"], tool, "--components", product, required, optional],
                                     capture_output=True, check=True, encoding="utf-8", timeout=60)
 
+    def test_regsvr32_ignores_blank_msi_arguments(self):
+        path = r"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\fixture.dll"
+        register = self.register["register_components"]
+        with (patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run,
+              contextlib.redirect_stdout(io.StringIO())):
+            self.assertEqual(register([(1, "regsvr32", "fixture.dll", path, " \t ")], None), (1, 0, 0))
+        run.assert_called_once_with([self.register["WINE"], "regsvr32", "/s", path],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+
     def test_motion_uses_the_live_64_bit_class_at_its_installed_path(self):
         root = r"HKEY_LOCAL_MACHINE\Software\Classes\CLSID"
         duplicate = "{00000000-AA00-4FFF-8000-72434F487331}"
@@ -132,6 +141,27 @@ class RegistrationTests(unittest.TestCase):
         self.assertEqual(commands[0][1:], ["reg", "query", root, "/s", "/ve", "/reg:64"])
         self.assertIn(installed, commands[-1])
         self.assertTrue(all(duplicate not in " ".join(command) for command in commands))
+
+    def test_repairs_the_msi_relative_toolbox_server_path(self):
+        root = r"HKEY_LOCAL_MACHINE\Software\Classes\CLSID"
+        clsid = "{ED783340-D5DB-11D4-BD5A-00C04F019809}"
+        result = subprocess.CompletedProcess([], 0, stdout=(
+            f"{root}\\{clsid}\\InprocServer32\n"
+            r"    (Default)    REG_SZ    .\toolbox\swbrowser.dll" "\n"
+        ))
+        entries = self.register["addin_entries"]
+        toolbox = self.register["ADDINS"][2]
+        with (patch.dict(entries.__globals__, {"ADDINS": [toolbox]}),
+              patch("os.path.exists", return_value=True),
+              patch("subprocess.run", return_value=result) as run,
+              contextlib.redirect_stdout(io.StringIO())):
+            self.assertEqual(entries(), (1, 0))
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(commands[1][1:], [
+            "reg", "add", rf"HKLM\Software\Classes\CLSID\{clsid}\InprocServer32", "/ve", "/t", "REG_SZ",
+            "/d", r"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\Toolbox\SwBrowser.dll", "/f",
+        ])
+        self.assertIn(clsid, commands[-1])
 
     def test_failed_addin_registry_write_is_reported_without_skipping_other_addins(self):
         simulation, motion, _ = self.register["ADDINS"]
