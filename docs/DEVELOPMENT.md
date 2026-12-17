@@ -122,8 +122,7 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
 - The desktop's own file dialogs for Open/Save (`IFileDialog`) and the folder picker
   (`SHBrowseForFolderW`), folders opening in the Linux file manager, "Show in Folder"
   (`swfiledlg.c`, `swopenfolder.c`, `shell32_openfolder.c`, `shell32_browse.c`).
-- 3DEXPERIENCE sign-in (needed for the 3DEXPERIENCE goal): `InternetErrorDlg` without a Wine
-  password box for 401s without an auth scheme, `InternetSetCookieEx2`, `LdrpHandleTlsData`,
+- 3DEXPERIENCE sign-in (needed for the 3DEXPERIENCE goal): `InternetSetCookieEx2`, `LdrpHandleTlsData`,
   `RtlIsNameInExpression`, interactive launcher service, admin token for services, and typing into
   WebView2 pages (implicit `AttachThreadInput` between a parent window and a cross-thread child).
 - Fonts: `gasp` tables of the old core fonts (jagged text in WebView2 pages); Segoe UI Symbol.
@@ -142,10 +141,16 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
 - Student licences refuse to run in a VM, which is why this project uses Wine.
 - Deactivate the licence before rebuilding an activated prefix.
 
-## Testing window-manager focus
+## Testing X11 focus and WinINet dialogs
 
-`tests/run-wm-focus-smoke.sh` checks focus handoffs under private Xvfb and Openbox. It uses
-`xvfb-run`, `xauth`, `xdotool`, `xprop`, `x86_64-w64-mingw32-gcc`, and the patched Wine build.
-Set `SWL_WINE_DIR` to use a build outside the usual install directory.
+`0025-wininet-skip-password-dialog-without-challenge.patch` prevents Wine from asking for a
+password when a 401 or 407 response contains no authentication challenge. `InternetErrorDlg`
+preserves the original error and HTTP status in this case.
+
+`tests/run-x11-ui-smoke.sh` checks focus handoffs and password prompts under private Xvfb and
+Openbox. The WinINet tests use a loopback HTTP server to verify 401 and 407 handling in both
+64-bit and 32-bit applications. The runner needs `xvfb-run`, `xauth`, `xdotool`, `xprop`, the
+x86_64 and i686 MinGW GCC compilers, and the patched Wine build. Set `SWL_WINE_DIR` to use a
+build outside the usual install directory.
 - Under Wine, `LoadAddIn` on an add-in that is already loaded unloads it (Windows returns 2), and
   the first `LoadAddIn` right after startup can fail.
