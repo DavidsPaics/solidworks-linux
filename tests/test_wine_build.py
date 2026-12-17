@@ -62,6 +62,12 @@ fi
             self.assertEqual(result.returncode, expected, result.stderr)
             return result.stderr
 
+        z_drive = root / "z:"
+        z_drive.symlink_to("/", target_is_directory=True)
+        for key in ("SWL_WINE_SRC", "SWL_WINE_BUILD", "SWL_WINE_DIR"):
+            self.assertIn("below the filesystem root", run(1, **{key: str(z_drive)}))
+        self.assertFalse(trace.exists())
+
         run()
         original = root / "install-original"
         self.assertEqual(trace.read_text().splitlines(), [str(original)])

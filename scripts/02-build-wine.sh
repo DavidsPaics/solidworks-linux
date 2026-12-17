@@ -14,6 +14,9 @@ SWL_WINE_SRC=$(realpath -m -- "$SWL_WINE_SRC")
 SWL_WINE_BUILD=$(realpath -m -- "$SWL_WINE_BUILD")
 SWL_WINE_DIR=$(realpath -m -- "$SWL_WINE_DIR")
 WINEPREFIX=$(realpath -m -- "$WINEPREFIX")
+if [[ "$SWL_WINE_SRC" == / || "$SWL_WINE_BUILD" == / || "$SWL_WINE_DIR" == / ]]; then
+    swl_die "choose Wine source, build, and install directories below the filesystem root"
+fi
 mkdir -p "$SWL_DATA" "$SWL_LOGS"
 
 if [[ ! -d "$SWL_WINE_SRC/.git" ]]; then
