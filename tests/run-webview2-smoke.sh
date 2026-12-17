@@ -36,6 +36,8 @@ export WINEPREFIX="$work/prefix" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$work/no-sys
 export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/xdg-data" XDG_CACHE_HOME="$work/cache"
 export XDG_RUNTIME_DIR="$work/runtime"
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES='mscoree,mshtml=d;winemenubuilder.exe=d'
+# Mesa cache writes can outlive the browser process during teardown.
+export MESA_SHADER_CACHE_DISABLE=true
 
 app_dir="$WINEPREFIX/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS"
 mkdir -p -m 700 -- "$XDG_RUNTIME_DIR" "$app_dir"
@@ -60,10 +62,14 @@ ip link set lo up
 
 openbox >"$work/openbox.log" 2>&1 &
 wm=$!
+app=
 cleanup() {
+    if [[ -n "$app" ]]; then kill "$app" 2>/dev/null || true; fi
     timeout --kill-after=2s 5s "$SWL_WINE_DIR/bin/wineserver" -k >/dev/null 2>&1 || true
     timeout --kill-after=2s 5s "$SWL_WINE_DIR/bin/wineserver" -w >/dev/null 2>&1 || true
+    if [[ -n "$app" ]]; then wait "$app" 2>/dev/null || true; fi
     kill "$wm" 2>/dev/null || true
+    wait "$wm" 2>/dev/null || true
 }
 trap cleanup EXIT
 trap 'exit 143' TERM
@@ -112,6 +118,9 @@ fi
 xdotool mousemove --window "$window" 110 43 click 1
 sleep .15
 xdotool type --clearmodifiers wine-webview
-if ! wait "$app"; then tail -16 "$log" >&2; exit 1; fi
+status=0
+wait "$app" || status=$?
+app=
+if ((status)); then tail -16 "$log" >&2; exit "$status"; fi
 grep -E 'WebView2 runtime |RENDERING_PASSED|RESIZE_PASSED|KEYBOARD_PASSED' "$log"
 PROBE
