@@ -31,6 +31,20 @@ DPI and restarts the server once only background services are running. Set an ex
 - Check what SOLIDWORKS sees with `tests/native/glinfo.c`: with the launcher's GPU identity, AMD shows
   `ATI Technologies Inc.` and a `4.6.<build> Compatibility Profile Context …` version.
 
+## The Installation Manager or sign-in needs WebView2
+
+The launchers can use an unpacked x64 Fixed Version Runtime when the bundled WebView2 installer
+stalls or the media has no runtime. Set `SWL_WEBVIEW2_DIR` to the Linux directory that contains
+`msedgewebview2.exe`. [Microsoft's WebView2 Runtime downloads](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download)
+
+```bash
+SWL_WEBVIEW2_DIR="/path/to/WebView2 runtime" ./install.sh --media "/path/to/media"
+```
+
+Setup remembers the folder in the Wine prefix for future launches. For an existing installation,
+you can also set `SWL_WEBVIEW2_DIR` when running `bin/solidworks`. Setup gives the bundled Evergreen
+installer five minutes by default. Change its limit with `SWL_WEBVIEW2_INSTALL_TIMEOUT`.
+
 ## RealView greyed out / "graphics card not supported"
 
 SOLIDWORKS caches its graphics validation in `HKCU\Software\SolidWorks\AllowList\Current`. The launcher

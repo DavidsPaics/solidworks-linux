@@ -60,6 +60,7 @@ fi
 mkdir -p -- "$SWL_DATA" "$SWL_LOGS"
 swl_check_screen_layout
 swl_sync_dpi
+swl_prepare_webview2_runtime
 
 args=()
 for a in "$@"; do

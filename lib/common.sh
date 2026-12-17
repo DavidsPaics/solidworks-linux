@@ -298,6 +298,67 @@ swl_sw_settings() {
     fi
 }
 
+# A fixed runtime bypasses the Evergreen updater. Remember an explicitly supplied Linux directory
+# during setup so later launches through the desktop entry can find it too.
+swl_prepare_webview2_runtime() {
+    local remember="${1:-0}" selected="${SWL_WEBVIEW2_DIR:-}" path converted record
+    local selection="$WINEPREFIX/.swl-webview2-directory"
+    swl_fixed_webview2=
+    if [[ -z "$selected" && -f "$selection" ]]; then
+        IFS= read -r -d '' selected < "$selection" || selected=
+    fi
+    [[ -n "$selected" ]] || return 0
+
+    if ! path=$(realpath -e -- "$selected" 2>/dev/null) || [[ ! -f "$path/msedgewebview2.exe" ||
+        ! -r "$path/msedgewebview2.exe" || ! -s "$path/msedgewebview2.exe" ]]; then
+        if [[ -n "${SWL_WEBVIEW2_DIR:-}" ]]; then
+            swl_die "WebView2 runtime executable not found in SWL_WEBVIEW2_DIR: $selected"
+        fi
+        swl_warn "saved WebView2 runtime directory is unavailable: $selected"
+        return 0
+    fi
+    converted=$(winepath -w "$path") && [[ -n "$converted" ]] ||
+        swl_die "could not convert the WebView2 runtime directory for Wine: $path"
+    export WEBVIEW2_BROWSER_EXECUTABLE_FOLDER="$converted"
+    swl_fixed_webview2="$path"
+
+    if [[ "$remember" == 1 && -n "${SWL_WEBVIEW2_DIR:-}" ]]; then
+        record=$(mktemp -- "$selection.XXXXXXXX") || swl_die "could not save the WebView2 runtime directory"
+        if ! { printf '%s\0' "$path" > "$record" && mv -fT -- "$record" "$selection"; }; then
+            rm -f -- "$record"
+            swl_die "could not save the WebView2 runtime directory"
+        fi
+    fi
+}
+
+swl_has_webview2_runtime() {
+    [[ -z "${swl_fixed_webview2:-}" ]] || return 0
+    local location executable
+    for location in "$WINEPREFIX/drive_c/Program Files (x86)" "$WINEPREFIX/drive_c/Program Files" \
+                    "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/AppData/Local"; do
+        for executable in "$location/Microsoft/EdgeWebView/Application/"*/msedgewebview2.exe; do
+            if [[ -f "$executable" && -r "$executable" && -s "$executable" ]]; then return 0; fi
+        done
+    done
+    return 1
+}
+
+swl_install_webview2_runtime() {
+    local installer="$1" status=0 i
+    swl_log "installing the WebView2 runtime"
+    timeout --kill-after=10s "${SWL_WEBVIEW2_INSTALL_TIMEOUT:-300s}" wine "$installer" /silent /install || status=$?
+    if ((status == 0)); then
+        # The updater may finish publishing the runtime after the launcher exits.
+        for ((i = 0; i < 20; i++)); do
+            swl_has_webview2_runtime && return 0
+            sleep .5
+        done
+    fi
+    swl_has_webview2_runtime && return 0
+    swl_warn "WebView2 runtime was not found after the installer exited ($status)"
+    return 1
+}
+
 # WebView2 browser arguments (machine policy; SOLIDWORKS' WebView2Loader ignores the environment
 # variable). With SWL_WEBVIEW2_DEBUG_PORT set, WebView2 pages also get a Chrome DevTools port on
 # 127.0.0.1 so scripts can drive them without the mouse (tests/cdp.py). Without it the default

@@ -27,7 +27,7 @@ class DownloadMediaTests(unittest.TestCase):
         webview = prefix / "drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application/1.0"
         webview.mkdir(parents=True)
         self.webview = webview / "msedgewebview2.exe"
-        self.webview.touch()
+        self.webview.write_bytes(b"fixture browser executable")
         tools = root / "wine/bin"
         self.script(tools / "wine", ":")
         self.script(tools / "wineserver", ":")

@@ -82,6 +82,7 @@ swl_sync_dpi
 swl_use_wine() { :; }
 swl_check_screen_layout() { echo layout >> "$ORDER"; }
 swl_sync_dpi() { echo dpi >> "$ORDER"; }
+swl_prepare_webview2_runtime() { :; }
 swl_gl_identity() { :; }
 swl_realview() { :; }
 swl_sw_settings() { :; }
@@ -165,6 +166,75 @@ swl_die() { echo "$*" >&2; exit 1; }
                                     capture_output=True, text=True)
             self.assertIn("could not update", result.stderr)
             self.assertEqual(list(latest.iterdir()), [])
+
+    def test_fixed_webview2_runtime_survives_setup_and_reaches_the_launcher(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        prefix = root / "prefix"
+        app = prefix / "drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS"
+        app.mkdir(parents=True)
+        (app / "SLDWORKS.exe").touch()
+        runtime = root / "fixed browser runtime"
+        runtime.mkdir()
+        (runtime / "msedgewebview2.exe").write_bytes(b"fixture browser")
+
+        winebin = root / "wine/bin"
+        winebin.mkdir(parents=True)
+        for name, body in {
+            "wine": r'printf "%s\n" "${WEBVIEW2_BROWSER_EXECUTABLE_FOLDER:-default}"',
+            "winepath": r'printf "WIN:%s\n" "$2"',
+            "xrandr": "exit 1",
+            "xrdb": "exit 1",
+        }.items():
+            path = winebin / name
+            path.write_text("#!/usr/bin/env bash\n" + body + "\n")
+            path.chmod(0o755)
+        env = os.environ | {
+            "PATH": "/usr/bin:/bin", "WINEPREFIX": str(prefix), "SWL_DATA": str(root / "data"),
+            "SWL_WINE_DIR": str(winebin.parent), "SWL_GPU": "all", "SWL_DPI": "",
+            "SWL_GL_IDENTITY": "0", "SWL_REALVIEW": "0", "SWL_PERF_PIPELINE": "1",
+        }
+        for key in ("SWL_WEBVIEW2_DIR", "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"):
+            env.pop(key, None)
+
+        subprocess.run(["bash", "-ec", "source lib/common.sh; swl_use_wine; swl_prepare_webview2_runtime 1"],
+                       cwd=REPO, env=env | {"SWL_WEBVIEW2_DIR": str(runtime)}, check=True, timeout=10)
+        selection = prefix / ".swl-webview2-directory"
+        self.assertEqual(selection.read_bytes(), os.fsencode(runtime) + b"\0")
+
+        launch = [REPO / "bin/solidworks"]
+        log = root / "data/logs/solidworks-latest.log"
+        subprocess.run(launch, env=env, check=True, capture_output=True, timeout=10)
+        self.assertEqual(log.read_text(), f"WIN:{runtime}\n")
+
+        invalid = subprocess.run(launch, env=env | {"SWL_WEBVIEW2_DIR": str(root / "missing")},
+                                 capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("WebView2 runtime executable not found", invalid.stderr)
+        self.assertEqual(selection.read_bytes(), os.fsencode(runtime) + b"\0")
+
+        (runtime / "msedgewebview2.exe").unlink()
+        missing = subprocess.run(launch, env=env, check=True, capture_output=True, text=True, timeout=10)
+        self.assertIn("saved WebView2 runtime directory is unavailable", missing.stderr)
+        self.assertEqual(log.read_text(), "default\n")
+
+    def test_webview2_install_timeout_reports_the_missing_runtime(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        tools = root / "tools"
+        tools.mkdir()
+        wine = tools / "wine"
+        wine.write_text("#!/bin/sh\nexec sleep 30\n")
+        wine.chmod(0o755)
+        env = os.environ | {
+            "PATH": f"{tools}:/usr/bin:/bin", "WINEPREFIX": str(root / "test prefix"),
+            "SWL_GPU": "all", "SWL_WEBVIEW2_INSTALL_TIMEOUT": "0.1s",
+        }
+        env.pop("swl_fixed_webview2", None)
+        result = subprocess.run(
+            ["bash", "-ec", "source lib/common.sh; swl_install_webview2_runtime fixture.exe"],
+            cwd=REPO, env=env, capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("WebView2 runtime was not found after the installer exited (124)", result.stderr)
 
 
 if __name__ == "__main__":

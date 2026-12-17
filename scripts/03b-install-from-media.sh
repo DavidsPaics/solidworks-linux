@@ -76,6 +76,7 @@ else
     for p in "${DEFAULT_PRODUCTS[@]}"; do [[ -n "$(find_msi "$p")" ]] && PRODUCTS+=("$p"); done
 fi
 swl_log "products: ${PRODUCTS[*]}"
+swl_prepare_webview2_runtime 1
 
 want_serial=0
 for p in "${PRODUCTS[@]}"; do [[ $p == core ]] && want_serial=1; done
@@ -179,10 +180,13 @@ if [[ -f "$MEDIA/Microsoft_C++_2022_Redistributable_(x64)/vc_redist.x64.exe" ]];
     wine "$(winepath -w "$MEDIA/Microsoft_C++_2022_Redistributable_(x64)/vc_redist.x64.exe")" /install /quiet /norestart || true
 fi
 # WebView2 runtime (welcome dialog, sign-in, 3DEXPERIENCE pages), bundled with the Installation Manager
-WV2="$C/Program Files (x86)/Microsoft/EdgeWebView/Application"
-if ! compgen -G "$WV2/*/msedgewebview2.exe" >/dev/null && [[ -f "$MEDIA/sldim/MicrosoftEdgeWebView2RuntimeInstallerX64.exe" ]]; then
-    swl_log "WebView2 runtime"
-    wine "$MEDIA/sldim/MicrosoftEdgeWebView2RuntimeInstallerX64.exe" /silent /install || true
+if ! swl_has_webview2_runtime; then
+    runtime_installer="$MEDIA/sldim/MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+    if [[ -f "$runtime_installer" ]]; then
+        swl_install_webview2_runtime "$runtime_installer" || true
+    elif [[ $want_serial == 1 ]]; then
+        swl_warn "WebView2 is unavailable. The welcome window and sign-in need a runtime (see docs/TROUBLESHOOTING.md)."
+    fi
 fi
 
 install_features() {  # install_features <msi windows path> <staged msi> <name> [properties...]
