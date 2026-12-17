@@ -172,6 +172,10 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
   `ERROR_NOT_SUPPORTED` for broader cookie domains and unsupported privacy contexts, including
   third-party policies and explicit SameSite attributes. The test needs unprivileged user
   namespaces and both MinGW compilers. 3DEXPERIENCE sign-in still needs a live check.
+- The patched Wine used by the launchers skips automatic Gecko and Mono download dialogs. Wine
+  still checks available local packages. Set `WINE_NO_ADDON_PROMPTS=0` for a command that should
+  allow those prompts. `tests/run-addon-prompt-smoke.sh` checks both settings for each Wine
+  architecture using a private Xvfb display and disconnected network namespace.
 
 - Windows partitions flagged dirty by Windows can only be mounted read-only:
   `udisksctl mount -b <dev> -o ro`. That is all the copy route needs. Refer to drives by label: NVMe

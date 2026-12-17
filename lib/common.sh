@@ -130,6 +130,7 @@ swl_use_wine() {
     if [[ -x "$SWL_WINE_DIR/bin/wine" ]]; then
         export PATH="$SWL_WINE_DIR/bin:$PATH"
         export WINE="$SWL_WINE_DIR/bin/wine" WINESERVER="$SWL_WINE_DIR/bin/wineserver"
+        export WINE_NO_ADDON_PROMPTS="${WINE_NO_ADDON_PROMPTS:-1}"
     elif [[ "${SWL_ALLOW_SYSTEM_WINE:-0}" == 1 ]]; then
         swl_warn "patched Wine not built; using system Wine (UI bugs expected)"
         export WINE="$(command -v wine)" WINESERVER="$(command -v wineserver)"
