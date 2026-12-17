@@ -35,17 +35,29 @@ class RegistrationTests(unittest.TestCase):
                          "Registration Probe.dll")
 
     def test_valid_package_without_registration_tables_has_no_jobs(self):
-        result = subprocess.CompletedProcess([], 0, stdout="File\nFeature\n")
+        result = subprocess.CompletedProcess([], 0, stdout=b"File\nFeature\n")
         with patch("subprocess.run", return_value=result) as run:
             self.assertEqual(self.register["registration_jobs"]("viewer.msi", None, None), [])
         run.assert_called_once_with(["msiinfo", "tables", "viewer.msi"],
-                                    check=True, capture_output=True, text=True)
+                                    check=True, capture_output=True)
+
+    def test_property_table_preserves_line_feeds_inside_crlf_rows(self):
+        exported = (b"Property\tValue\r\ns72\tL0\r\nProperty\tProperty\r\n"
+                    b"ProductDescription\tfirst line\nsecond line\r\nProductCode\tproduct-id\r\n")
+        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout=exported)) as run:
+            rows = self.register["table"]("fixture.msi", "Property", "Property", "Value")
+        self.assertEqual(rows, [
+            {"Property": "ProductDescription", "Value": "first line\nsecond line"},
+            {"Property": "ProductCode", "Value": "product-id"},
+        ])
+        run.assert_called_once_with(["msiinfo", "export", "fixture.msi", "Property"],
+                                    check=True, capture_output=True)
 
     def test_unreadable_package_is_reported_without_skipping_other_packages(self):
         def msiinfo(args, **kwargs):
             if args[2] == "broken.msi":
-                raise subprocess.CalledProcessError(1, args, stderr="unable to open package\n")
-            return subprocess.CompletedProcess(args, 0, stdout="Feature\n")
+                raise subprocess.CalledProcessError(1, args, stderr=b"unable to open package\n")
+            return subprocess.CompletedProcess(args, 0, stdout=b"Feature\n")
 
         stdout, stderr = io.StringIO(), io.StringIO()
         with (patch("subprocess.run", side_effect=msiinfo) as run,
@@ -59,8 +71,8 @@ class RegistrationTests(unittest.TestCase):
         self.assertEqual([call.args[0][2] for call in run.call_args_list], ["broken.msi", "viewer.msi"])
 
     def test_present_registration_table_requires_component_column(self):
-        listing = subprocess.CompletedProcess([], 0, stdout="SWRegSvr\n")
-        export = subprocess.CompletedProcess([], 0, stdout="Order\ni2\nSWRegSvr\tOrder\n1\n")
+        listing = subprocess.CompletedProcess([], 0, stdout=b"SWRegSvr\n")
+        export = subprocess.CompletedProcess([], 0, stdout=b"Order\ni2\nSWRegSvr\tOrder\n1\n")
         with patch("subprocess.run", side_effect=[listing, export]):
             with self.assertRaisesRegex(RuntimeError, "SWRegSvr table missing columns Component_"):
                 self.register["registration_jobs"]("invalid.msi", None, None)

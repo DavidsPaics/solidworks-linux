@@ -73,17 +73,20 @@ def installed_component_paths(tool, product, components):
 def read_msi(msi, command, *args):
     try:
         return subprocess.run(
-            ["msiinfo", command, msi, *args], check=True, capture_output=True, text=True
-        ).stdout
+            ["msiinfo", command, msi, *args], check=True, capture_output=True
+        ).stdout.decode("utf-8")
     except subprocess.CalledProcessError as exc:
         operation = " ".join((command, *args))
-        detail = exc.stderr.strip()
+        detail = (exc.stderr or b"").decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"msiinfo {operation} failed ({exc.returncode})"
                            + (f": {detail}" if detail else "")) from exc
 
 
 def table(msi, name, *required):
-    lines = read_msi(msi, "export", name).rstrip("\n").split("\n")
+    exported = read_msi(msi, "export", name)
+    # msiinfo uses CRLF between rows, but a text field can contain bare line feeds.
+    row_end = "\r\n" if exported.partition("\n")[0].endswith("\r") else "\n"
+    lines = exported.removesuffix(row_end).split(row_end)
     if len(lines) < 3:
         raise RuntimeError(f"incomplete {name} table")
     cols = lines[0].split("\t")
