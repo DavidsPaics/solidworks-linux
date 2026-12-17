@@ -110,6 +110,7 @@ int main(void)
     struct worker first = {0}, second = {0};
     DWORD current = GetCurrentThreadId();
     HWND parent = make_window(WS_OVERLAPPEDWINDOW | WS_VISIBLE, NULL);
+    GUITHREADINFO detached = { .cbSize = sizeof(detached) };
     int failures = 0;
 
 #define REQUIRE(test) do { if (!(test)) { fprintf(stderr, "Setup failed: %s (%lu)\n", \
@@ -122,15 +123,24 @@ int main(void)
     REQUIRE(SetForegroundWindow(parent) && GetForegroundWindow() == parent);
     SetFocus(parent);
     REQUIRE(shares_focus(0, parent));
+    SetCapture(parent);
+    REQUIRE(GetCapture() == parent);
     REQUIRE(AttachThreadInput(current, first.id, TRUE));
     CHECK(GetForegroundWindow() == parent && shares_focus(0, parent),
           "foreground and focus survive attaching their thread");
+    CHECK(GetCapture() == parent, "capture follows the foreground thread on attach");
+    if (GetCapture() == parent) ReleaseCapture();
 
     REQUIRE(SetForegroundWindow(parent) && GetForegroundWindow() == parent);
     SetFocus(parent);
+    SetCapture(parent);
+    REQUIRE(GetCapture() == parent);
     REQUIRE(AttachThreadInput(current, first.id, FALSE));
     CHECK(GetForegroundWindow() == parent && shares_focus(0, parent),
           "foreground and focus survive detaching their thread");
+    REQUIRE(GetGUIThreadInfo(first.id, &detached));
+    CHECK(GetCapture() == parent && !detached.hwndCapture, "capture leaves the old input group on detach");
+    if (GetCapture() == parent) ReleaseCapture();
 
     REQUIRE(command(&first, FOCUS, NULL));
     CHECK(!shares_focus(current, first.window), "independent queues");

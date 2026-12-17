@@ -81,6 +81,7 @@ another application's clipboard lock gives an immediate failure. The input attac
 that cross-thread child windows share focus for their lifetime, that reparenting moves the
 attachment, and that detaching or exiting one thread preserves any remaining input group.
 It also checks that the foreground window and its keyboard focus survive an attachment change.
+Mouse capture follows its window when the input group changes, and the old group releases it.
 
 The XWayland mode needs Xwayland and Weston with its headless backend, Pixman renderer, and kiosk
 shell. It checks `GetPixel` and `BitBlt` with overlapping opaque, translucent, transparent, and
