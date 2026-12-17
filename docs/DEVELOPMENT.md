@@ -140,6 +140,8 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
   numbering changes between boots.
 - Student licences refuse to run in a VM, which is why this project uses Wine.
 - Deactivate the licence before rebuilding an activated prefix.
+- Under Wine, `LoadAddIn` on an add-in that is already loaded unloads it (Windows returns 2), and
+  the first `LoadAddIn` right after startup can fail.
 
 ## Testing X11 focus and WinINet dialogs
 
@@ -147,10 +149,8 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
 password when a 401 or 407 response contains no authentication challenge. `InternetErrorDlg`
 preserves the original error and HTTP status in this case.
 
-`tests/run-x11-ui-smoke.sh` checks focus handoffs and password prompts under private Xvfb and
-Openbox. The WinINet tests use a loopback HTTP server to verify 401 and 407 handling in both
-64-bit and 32-bit applications. The runner needs `xvfb-run`, `xauth`, `xdotool`, `xprop`, the
-x86_64 and i686 MinGW GCC compilers, and the patched Wine build. Set `SWL_WINE_DIR` to use a
-build outside the usual install directory.
-- Under Wine, `LoadAddIn` on an add-in that is already loaded unloads it (Windows returns 2), and
-  the first `LoadAddIn` right after startup can fail.
+`tests/run-x11-ui-smoke.sh` checks focus handoffs, keyboard input to the foreground window,
+and password prompts under private Xvfb and Openbox. The WinINet tests use a loopback HTTP
+server to verify 401 and 407 handling in both 64-bit and 32-bit applications. The runner needs
+`xvfb-run`, `xauth`, `xdotool`, `xprop`, the x86_64 and i686 MinGW GCC compilers, and the patched
+Wine build. Set `SWL_WINE_DIR` to use a build outside the usual install directory.

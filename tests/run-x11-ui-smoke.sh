@@ -49,7 +49,7 @@ for ((i = 0; i < 50; i++)); do
 done
 if ((i == 50)); then echo 'Openbox did not become ready' >&2; exit 1; fi
 
-"$wine" "$work/focus.exe" >"$work/wine.log" 2>&1 &
+"$wine" "$work/focus.exe" >"$work/focus-keys.log" 2>"$work/wine.log" &
 focus=$!
 window() {
     timeout 15s xdotool search --sync --onlyvisible --name "^SWL focus $1$"
@@ -59,26 +59,39 @@ popup=$(window popup)
 borderless=$(window borderless)
 passive=$(window passive)
 
+key_count=0
 expect_focus() {
-    local id=$1 expected=$2 label=$3 i
+    local id=$1 expected=$2 expected_name=$3 label=$4 received i
     xdotool windowactivate "$id"
     if [[ "$id" != "$expected" ]]; then sleep .4; fi
     for ((i = 0; i < 30; i++)); do
-        if [[ $(xdotool getwindowfocus 2>/dev/null || true) == "$expected" ]]; then
-            echo "$label: pass"
-            return 0
-        fi
+        if [[ $(xdotool getwindowfocus 2>/dev/null || true) == "$expected" ]]; then break; fi
         sleep .1
     done
-    echo "$label: expected X focus on $expected" >&2
-    return 1
+    if ((i == 30)); then
+        echo "$label: expected X focus on $expected" >&2
+        return 1
+    fi
+
+    xdotool key F9
+    key_count=$((key_count + 1))
+    for ((i = 0; i < 30; i++)); do
+        received=$(sed -n "${key_count}p" "$work/focus-keys.log")
+        if [[ -n "$received" ]]; then break; fi
+        sleep .1
+    done
+    if [[ ${received%$'\r'} != "SWL focus $expected_name" ]]; then
+        echo "$label: expected a keypress in the Win32 foreground window $expected_name" >&2
+        return 1
+    fi
+    echo "$label: pass"
 }
 
-expect_focus "$owner" "$owner" 'Captioned application accepts focus'
-expect_focus "$popup" "$owner" 'Owned popup preserves focus'
-expect_focus "$borderless" "$borderless" 'Borderless application accepts focus'
-expect_focus "$passive" "$borderless" 'No-activate application preserves focus'
-expect_focus "$owner" "$owner" 'Focus returns to the captioned application'
+expect_focus "$owner" "$owner" owner 'Captioned application accepts focus'
+expect_focus "$popup" "$owner" owner 'Owned popup preserves focus'
+expect_focus "$borderless" "$borderless" borderless 'Borderless application accepts focus'
+expect_focus "$passive" "$borderless" borderless 'No-activate application preserves focus'
+expect_focus "$owner" "$owner" owner 'Focus returns to the captioned application'
 
 kill "$focus"
 wait "$focus" || true

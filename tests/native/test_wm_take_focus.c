@@ -2,20 +2,39 @@
 #include <windows.h>
 #include <stdio.h>
 
+static LRESULT CALLBACK focus_window_proc(HWND window, UINT message, WPARAM key, LPARAM param)
+{
+    if (message == WM_KEYDOWN && key == VK_F9)
+    {
+        char title[32];
+
+        if (GetForegroundWindow() == window && GetWindowTextA(window, title, sizeof(title)))
+            puts(title);
+        else
+            puts("Key reached a window outside the foreground");
+        return 0;
+    }
+    return DefWindowProcW(window, message, key, param);
+}
+
 int main(void)
 {
+    const WNDCLASSW cls = { .lpfnWndProc = focus_window_proc, .lpszClassName = L"SWLFocusProbe",
+                             .hInstance = GetModuleHandleW(NULL) };
     HWND owner, popup, app, passive;
     MSG message;
     int status;
 
-    owner = CreateWindowW(L"STATIC", L"SWL focus owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                          40, 50, 320, 220, NULL, NULL, NULL, NULL);
-    popup = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"SWL focus popup",
-                            WS_POPUP | WS_THICKFRAME, 70, 100, 160, 90, owner, NULL, NULL, NULL);
-    app = CreateWindowExW(WS_EX_APPWINDOW, L"STATIC", L"SWL focus borderless",
-                          WS_POPUP | WS_THICKFRAME, 420, 50, 320, 220, NULL, NULL, NULL, NULL);
-    passive = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"SWL focus passive",
-                              WS_POPUP | WS_THICKFRAME, 420, 340, 320, 220, NULL, NULL, NULL, NULL);
+    setvbuf(stdout, NULL, _IONBF, 0);
+    if (!RegisterClassW(&cls)) return 1;
+    owner = CreateWindowW(cls.lpszClassName, L"SWL focus owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                          40, 50, 320, 220, NULL, NULL, cls.hInstance, NULL);
+    popup = CreateWindowExW(WS_EX_TOOLWINDOW, cls.lpszClassName, L"SWL focus popup",
+                            WS_POPUP | WS_THICKFRAME, 70, 100, 160, 90, owner, NULL, cls.hInstance, NULL);
+    app = CreateWindowExW(WS_EX_APPWINDOW, cls.lpszClassName, L"SWL focus borderless",
+                          WS_POPUP | WS_THICKFRAME, 420, 50, 320, 220, NULL, NULL, cls.hInstance, NULL);
+    passive = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOACTIVATE, cls.lpszClassName, L"SWL focus passive",
+                              WS_POPUP | WS_THICKFRAME, 420, 340, 320, 220, NULL, NULL, cls.hInstance, NULL);
     if (!owner || !popup || !app || !passive)
     {
         fprintf(stderr, "Could not create an X11 focus test window\n");

@@ -133,10 +133,13 @@ int main(void)
         {"401 with empty challenge", "WWW-Authenticate:\r\n", 401, ERROR_SUCCESS, FALSE},
         {"401 with whitespace-only challenge", "WWW-Authenticate: \t \r\n", 401, ERROR_SUCCESS, FALSE},
         {"401 with empty challenge list", "WWW-Authenticate: , ,\r\n", 401, ERROR_SUCCESS, FALSE},
+        {"401 with proxy challenge", "Proxy-Authenticate: Basic realm=\"Test\"\r\n", 401, ERROR_SUCCESS, FALSE},
         {"401 with Basic challenge", "WWW-Authenticate: Basic realm=\"Test\"\r\n", 401, ERROR_SUCCESS, TRUE},
         {"401 with later Basic challenge", "WWW-Authenticate:\r\nWWW-Authenticate: Basic realm=\"Test\"\r\n",
          401, ERROR_SUCCESS, TRUE},
         {"407 without challenge", "", 407, ERROR_SUCCESS, FALSE},
+        {"407 with empty challenge", "Proxy-Authenticate:\r\n", 407, ERROR_SUCCESS, FALSE},
+        {"407 with origin challenge", "WWW-Authenticate: Basic realm=\"Test\"\r\n", 407, ERROR_SUCCESS, FALSE},
         {"407 with Basic challenge", "Proxy-Authenticate: Basic realm=\"Test\"\r\n", 407, ERROR_SUCCESS, TRUE},
         {"Explicit password error without challenge", "", 401, ERROR_INTERNET_INCORRECT_PASSWORD, FALSE},
     };
