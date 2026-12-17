@@ -2,6 +2,7 @@
 
 Logs: every launch of `bin/solidworks` writes its own `$SWL_DATA/logs/solidworks-<date>-<time>-<id>.log`
 (`solidworks-latest.log` links to the newest). `SWL_DEBUG=1 bin/solidworks` adds `+seh,+loaddll`.
+`bin/solidworks --edrawings` writes its viewer logs separately (`edrawings-latest.log`).
 Build and setup logs are in the same folder. `$SWL_DATA` defaults to `~/.local/share/solidworks-linux`.
 
 ## Windows vanish or sit off-screen after the monitors slept or were unplugged

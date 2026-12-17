@@ -116,6 +116,14 @@ downloaded but must be installed separately:
 scripts/03b-install-from-media.sh ~/Downloads/"SOLIDWORKS Downloads"/"SOLIDWORKS 2026 SP05.4" flow plastics
 ```
 
+### View a part or drawing in eDrawings
+
+Open the installed eDrawings Viewer through the same Wine prefix and WebView2 configuration.
+
+```bash
+bin/solidworks --edrawings "$HOME/Documents/part.SLDPRT"
+```
+
 ## Install by copying from a Windows partition
 
 If SOLIDWORKS is installed and activated on a Windows partition of the same computer:
