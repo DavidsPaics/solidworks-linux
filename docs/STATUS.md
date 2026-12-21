@@ -31,10 +31,15 @@ Linux container.
 
 ## API feature sweep
 
-`tests/api/feature_sweep.vbs` drives the running SOLIDWORKS through COM. Run it with
-`tests/run-api-sweep.sh [output parent]`. Each run prints the path to its own directory with
-`sweep-results.txt` and the saved and exported files. The runner exits with status 1 when checks
-fail and 2 when the sweep cannot complete. On the installer-route install (2026-12-09, Intel),
+`tests/api/feature_sweep.vbs` drives the running SOLIDWORKS through COM. Build Wine with patch
+0019, start SOLIDWORKS with `bin/solidworks`, and wait for its main window before running
+`tests/run-api-sweep.sh [output parent]` in the same Wine prefix. Each run prints the path to its own directory with
+`sweep-results.txt` and the saved and exported files. Only one sweep can run per Wine prefix
+because it temporarily changes application preferences. Media installation and Installation Manager
+downloads use the same prefix lock. The runner exits with status 1 when
+checks fail and 2 when the sweep cannot complete. On error the sweep attempts to close its test
+documents and restore the original preferences. Use a fresh output directory when invoking the
+script directly. Existing reports and export files are preserved. On the installer-route install (2026-12-09, Intel),
 all 59 checks passed.
 
 Passing:
@@ -82,6 +87,10 @@ contents. Tools from that investigation: `tests/dotnet/booltest.cs` (Parasolid b
 and 32-bit for x86-only assemblies), type libraries (the MSI registered them for win32 only), and the
 add-in entries SOLIDWORKS normally gets from the Installation Manager (Simulation, Motion, Toolbox
 Library). 104 of 115 registrations succeed; log in `$SWL_DATA/logs/swregister.log`.
+For Motion and Toolbox Library, the registration script matches the installed DLL's full path in
+Wine's live 64-bit COM registry. If an installed add-in has no matching COM class or a registry
+write fails, the script reports the failed entry and continues with the remaining add-ins. The
+installer logs a warning and completes the installation.
 
 | Add-in | Install | In SOLIDWORKS |
 |---|---|---|

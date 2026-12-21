@@ -1,0 +1,136 @@
+Subject: vbscript: Support GetObject with an omitted path and a ProgID.
+
+diff --git a/dlls/vbscript/global.c b/dlls/vbscript/global.c
+index ce2d1af..b363dc1 100644
+--- a/dlls/vbscript/global.c
++++ b/dlls/vbscript/global.c
+@@ -2843,16 +2843,15 @@ static HRESULT Global_CreateObject(BuiltinDisp *This, VARIANT *arg, unsigned arg
+ 
+ static HRESULT Global_GetObject(BuiltinDisp *This, VARIANT *args, unsigned args_cnt, VARIANT *res)
+ {
+-    IBindCtx *bind_ctx;
++    BOOL active_class = args_cnt == 2 && V_VT(args) == VT_ERROR
++        && V_ERROR(args) == DISP_E_PARAMNOTFOUND && V_VT(args+1) == VT_BSTR;
+     IUnknown *obj_unk;
+     IDispatch *disp;
+-    ULONG eaten = 0;
+-    IMoniker *mon;
+     HRESULT hres;
+ 
+     TRACE("%s %s\n", args_cnt ? debugstr_variant(args) : "", args_cnt > 1 ? debugstr_variant(args+1) : "");
+ 
+-    if(args_cnt != 1 || V_VT(args) != VT_BSTR) {
++    if(!active_class && (args_cnt != 1 || V_VT(args) != VT_BSTR)) {
+         FIXME("unsupported args\n");
+         return E_NOTIMPL;
+     }
+@@ -2862,20 +2861,34 @@ static HRESULT Global_GetObject(BuiltinDisp *This, VARIANT *args, unsigned args_
+         return VB_E_CANNOT_CREATE_OBJ;
+     }
+ 
+-    hres = CreateBindCtx(0, &bind_ctx);
+-    if(FAILED(hres))
+-        return hres;
++    if(active_class) {
++        CLSID clsid;
+ 
+-    hres = MkParseDisplayName(bind_ctx, V_BSTR(args), &eaten, &mon);
+-    if(SUCCEEDED(hres)) {
+-        hres = IMoniker_BindToObject(mon, bind_ctx, NULL, &IID_IUnknown, (void**)&obj_unk);
+-        IMoniker_Release(mon);
++        hres = CLSIDFromProgID(V_BSTR(args+1), &clsid);
++        if(SUCCEEDED(hres))
++            hres = GetActiveObject(&clsid, NULL, &obj_unk);
++        if(FAILED(hres))
++            return VB_E_CANNOT_CREATE_OBJ;
+     }else {
+-        hres = MK_E_SYNTAX;
++        ULONG eaten = 0;
++        IBindCtx *bind_ctx;
++        IMoniker *mon;
++
++        hres = CreateBindCtx(0, &bind_ctx);
++        if(FAILED(hres))
++            return hres;
++
++        hres = MkParseDisplayName(bind_ctx, V_BSTR(args), &eaten, &mon);
++        if(SUCCEEDED(hres)) {
++            hres = IMoniker_BindToObject(mon, bind_ctx, NULL, &IID_IUnknown, (void**)&obj_unk);
++            IMoniker_Release(mon);
++        }else {
++            hres = MK_E_SYNTAX;
++        }
++        IBindCtx_Release(bind_ctx);
++        if(FAILED(hres))
++            return hres;
+     }
+-    IBindCtx_Release(bind_ctx);
+-    if(FAILED(hres))
+-        return hres;
+ 
+     hres = set_object_site(This->ctx, obj_unk);
+     if(FAILED(hres)) {
+@@ -2884,6 +2897,7 @@ static HRESULT Global_GetObject(BuiltinDisp *This, VARIANT *args, unsigned args_
+     }
+ 
+     hres = IUnknown_QueryInterface(obj_unk, &IID_IDispatch, (void**)&disp);
++    IUnknown_Release(obj_unk);
+     if(SUCCEEDED(hres)) {
+         if(res) {
+             V_VT(res) = VT_DISPATCH;
+diff --git a/dlls/vbscript/tests/createobj.c b/dlls/vbscript/tests/createobj.c
+index 7065b5b..ca16f65 100644
+--- a/dlls/vbscript/tests/createobj.c
++++ b/dlls/vbscript/tests/createobj.c
+@@ -1004,6 +1004,43 @@ static void test_GetObject(void)
+     IActiveScriptParse_Release(parser);
+ }
+ 
++static void test_GetActiveObject(void)
++{
++    static const WCHAR script[] = L"Call GetObject(, \"Wine.Test\").reportSuccess()";
++    IActiveScriptParse *parser;
++    DWORD cookie;
++    HRESULT hres;
++
++    parser = create_script(FALSE);
++    hres = parse_script_e(parser, script);
++    ok(hres == VB_E_CANNOT_CREATE_OBJ, "hres = %08lx\n", hres);
++    IActiveScriptParse_Release(parser);
++
++    hres = RegisterActiveObject((IUnknown *)&testObj, &CLSID_TestObj, ACTIVEOBJECT_STRONG, &cookie);
++    ok(hres == S_OK, "RegisterActiveObject failed: %08lx\n", hres);
++    if(FAILED(hres))
++        return;
++
++    parser = create_script(TRUE);
++    hres = parse_script_e(parser, script);
++    ok(hres == VB_E_CANNOT_CREATE_OBJ, "hres = %08lx\n", hres);
++    IActiveScriptParse_Release(parser);
++
++    parser = create_script(FALSE);
++    SET_EXPECT(QI_IObjectWithSite);
++    SET_EXPECT(SetSite);
++    SET_EXPECT(reportSuccess);
++    hres = parse_script_e(parser, script);
++    ok(hres == S_OK, "hres = %08lx\n", hres);
++    CHECK_CALLED(QI_IObjectWithSite);
++    CHECK_CALLED(SetSite);
++    CHECK_CALLED(reportSuccess);
++    IActiveScriptParse_Release(parser);
++
++    hres = RevokeActiveObject(cookie, NULL);
++    ok(hres == S_OK, "RevokeActiveObject failed: %08lx\n", hres);
++}
++
+ static BOOL init_key(const char *key_name, const char *def_value, BOOL init)
+ {
+     HKEY hkey;
+@@ -1074,6 +1111,7 @@ START_TEST(createobj)
+         if(register_activex()) {
+             test_CreateObject();
+             test_GetObject();
++            test_GetActiveObject();
+             init_registry(FALSE);
+         }else {
+             skip("Could not register ActiveX object.\n");

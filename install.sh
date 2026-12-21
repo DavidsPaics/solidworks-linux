@@ -51,7 +51,7 @@ fi
 
 step() { printf '\n\033[1;32m==> %s\033[0m\n' "$*" >&2; }
 
-media_complete() {  # every external cabinet listed in the SOLIDWORKS MSI is readable
+media_complete() {  # check the core MSI's external cabinets and Spatial archive
     local dir msi d cabinets cab file
     local -A available=()
     dir=$(swl_media_root "$1") || return 1
@@ -74,7 +74,7 @@ media_complete() {  # every external cabinet listed in the SOLIDWORKS MSI is rea
             return 1
         fi
     done <<< "$cabinets"
-    return 0
+    swl_check_spatial_media "$dir/$msi"
 }
 
 if [[ $DEPS == 1 ]]; then

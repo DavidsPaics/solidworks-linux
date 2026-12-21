@@ -1,0 +1,202 @@
+Subject: win32u: Restore maximized windows when dragging a client-drawn caption
+
+diff --git a/dlls/win32u/defwnd.c b/dlls/win32u/defwnd.c
+--- a/dlls/win32u/defwnd.c
++++ b/dlls/win32u/defwnd.c
+@@ -674,6 +674,58 @@
+     return hit == HTBOTTOM || hit == HTBOTTOMLEFT || hit == HTBOTTOMRIGHT;
+ }
+ 
++static BOOL get_captured_move_message( HWND hwnd, MSG *msg )
++{
++    while (get_capture() == hwnd)
++    {
++        if (NtUserPeekMessage( msg, 0, 0, 0, PM_REMOVE ))
++        {
++            if (msg->message == WM_QUIT)
++            {
++                NtUserPostQuitMessage( msg->wParam );
++                break;
++            }
++            /* PeekMessage can dispatch a sent message which releases capture. */
++            if (get_capture() == hwnd) return TRUE;
++            NtUserTranslateMessage( msg, 0 );
++            NtUserDispatchMessage( msg );
++            break;
++        }
++        if (get_capture() != hwnd || NtUserMsgWaitForMultipleObjectsEx( 0, NULL, INFINITE,
++                QS_ALLINPUT, MWMO_INPUTAVAILABLE ) == WAIT_FAILED) break;
++    }
++    return FALSE;
++}
++
++/* A caption press can also be a click or the start of a double click. */
++static BOOL wait_for_caption_drag( HWND hwnd, POINT start, POINT *point )
++{
++    int dx = max( get_system_metrics( SM_CXDRAG ), 1 );
++    int dy = max( get_system_metrics( SM_CYDRAG ), 1 );
++    MSG msg;
++
++    if (!(NtUserGetKeyState( VK_LBUTTON ) & 0x8000) || get_capture()) return FALSE;
++    NtUserSetCapture( hwnd );
++    while (get_captured_move_message( hwnd, &msg ))
++    {
++        if (msg.message == WM_LBUTTONUP ||
++            (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE)) break;
++        if (msg.message == WM_MOUSEMOVE && msg.hwnd == hwnd)
++        {
++            if (abs( msg.pt.x - start.x ) >= dx || abs( msg.pt.y - start.y ) >= dy)
++            {
++                *point = msg.pt;
++                return TRUE;
++            }
++            continue;
++        }
++        NtUserTranslateMessage( &msg, 0 );
++        NtUserDispatchMessage( &msg );
++    }
++    if (get_capture() == hwnd) NtUserReleaseCapture();
++    return FALSE;
++}
++
+ /***********************************************************************
+  *           sys_command_size_move
+  *
+@@ -683,6 +735,7 @@
+ {
+     DWORD msg_pos = NtUserGetMessagePos();
+     BOOL thickframe, drag_full_windows = TRUE, moved = FALSE;
++    BOOL restored = FALSE, restore_maximized = FALSE;
+     RECT sizing_rect, mouse_rect, orig_rect;
+     UINT hittest = wparam & 0x0f;
+     UINT syscommand = wparam & 0xfff0;
+@@ -692,15 +745,50 @@
+     UINT dpi;
+     HWND parent;
+     HDC hdc;
+-    MSG msg;
++    MSG msg = {0};
+ 
+-    if (is_zoomed( hwnd ) || !is_window_visible( hwnd )) return;
++    if (!is_window_visible( hwnd )) return;
+ 
+     thickframe = (style & WS_THICKFRAME) && !((style & (WS_DLGFRAME | WS_BORDER)) == WS_DLGFRAME);
+ 
+     pt.x = (short)LOWORD(msg_pos);
+     pt.y = (short)HIWORD(msg_pos);
+     capture_point = pt;
++    if (is_zoomed( hwnd ))
++    {
++        RECT maximized_rect, client_rect;
++        int x, y, width, height, offset;
++
++        if (wparam != (SC_MOVE | HTCAPTION) || (style & WS_CHILD) || !thickframe ||
++            !(style & WS_MAXIMIZEBOX)) return;
++        /* Native captions are handled by the window manager. Here the app
++         * returned HTCAPTION for a point inside its own client area. */
++        dpi = get_thread_dpi();
++        if (!get_client_rect_rel( hwnd, COORDS_SCREEN, &client_rect, dpi ) ||
++            !PtInRect( &client_rect, pt ) || !get_window_rect( hwnd, &maximized_rect, dpi )) return;
++        width = maximized_rect.right - maximized_rect.left;
++        if (width <= 0 || !wait_for_caption_drag( hwnd, pt, &capture_point )) return;
++
++        send_message( hwnd, WM_SYSCOMMAND, SC_RESTORE, 0 );
++        if (is_zoomed( hwnd ) || !is_window_visible( hwnd ) || get_capture() != hwnd ||
++            !get_window_rect( hwnd, &orig_rect, dpi ))
++        {
++            if (get_capture() == hwnd) NtUserReleaseCapture();
++            return;
++        }
++        offset = min( max( pt.x - maximized_rect.left, 0 ), width - 1 );
++        x = capture_point.x - (LONGLONG)offset * (orig_rect.right - orig_rect.left) / width;
++        height = max( orig_rect.bottom - orig_rect.top, 1 );
++        y = capture_point.y - min( max( pt.y - maximized_rect.top, 0 ), height - 1 );
++        if (!NtUserSetWindowPos( hwnd, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE ) ||
++            get_capture() != hwnd)
++        {
++            if (get_capture() == hwnd) NtUserReleaseCapture();
++            return;
++        }
++        pt = capture_point;
++        restored = TRUE;
++    }
+     NtUserClipCursor( NULL );
+ 
+     TRACE( "hwnd %p command %04x, hittest %d, pos %d,%d\n",
+@@ -729,8 +817,12 @@
+ 
+     minmax = get_min_max_info( hwnd );
+     dpi = get_thread_dpi();
+-    get_window_rect_rel( hwnd, COORDS_PARENT, &sizing_rect, dpi );
+-    orig_rect = sizing_rect;
++    if (!get_window_rect_rel( hwnd, COORDS_PARENT, &sizing_rect, dpi ) && restored)
++    {
++        if (get_capture() == hwnd) NtUserReleaseCapture();
++        return;
++    }
++    if (!restored) orig_rect = sizing_rect;
+     if (style & WS_CHILD)
+     {
+         parent = get_parent( hwnd );
+@@ -784,19 +876,27 @@
+     NtUserRedrawWindow( hwnd, NULL, 0, RDW_UPDATENOW | RDW_ALLCHILDREN );
+ 
+     send_message( hwnd, WM_ENTERSIZEMOVE, 0, 0 );
+-    set_capture_window( hwnd, GUI_INMOVESIZE, NULL );
++    if (!restored || get_capture() == hwnd) set_capture_window( hwnd, GUI_INMOVESIZE, NULL );
+ 
+     for (;;)
+     {
+         int dx = 0, dy = 0;
+ 
+-        if (!NtUserGetMessage( &msg, 0, 0, 0 )) break;
++        if (restored)
++        {
++            if (!get_captured_move_message( hwnd, &msg )) break;
++        }
++        else if (!NtUserGetMessage( &msg, 0, 0, 0 )) break;
+         if (NtUserCallMsgFilter( &msg, MSGF_SIZE )) continue;
++        if (restored && get_capture() != hwnd) break;
+ 
+         /* Exit on button-up, Return, or Esc */
+         if (msg.message == WM_LBUTTONUP ||
+             (msg.message == WM_KEYDOWN && (msg.wParam == VK_RETURN || msg.wParam == VK_ESCAPE)))
++        {
++            restore_maximized = restored && msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE;
+             break;
++        }
+ 
+         if (msg.message != WM_KEYDOWN && msg.message != WM_MOUSEMOVE)
+         {
+@@ -881,6 +981,7 @@
+                 }
+                 else
+                     send_message( hwnd, WM_MOVING, 0, (LPARAM)&sizing_rect );
++                if (restored && get_capture() != hwnd) break;
+ 
+                 if (!drag_full_windows)
+                     draw_moving_frame( parent, hdc, &sizing_rect, thickframe );
+@@ -899,7 +1000,7 @@
+     if (moved && !drag_full_windows)
+         draw_moving_frame( parent, hdc, &sizing_rect, thickframe );
+ 
+-    set_capture_window( 0, GUI_INMOVESIZE, NULL );
++    if (!restored || get_capture() == hwnd) set_capture_window( 0, GUI_INMOVESIZE, NULL );
+     NtUserReleaseDC( parent, hdc );
+     if (parent) map_window_points( 0, parent, (POINT *)&sizing_rect, 2, get_thread_dpi() );
+ 
+@@ -910,7 +1011,13 @@
+     send_message( hwnd, WM_SETVISIBLE, !is_iconic(hwnd), 0 );
+ 
+     /* window moved or resized */
+-    if (moved)
++    if (restore_maximized)
++    {
++        NtUserSetWindowPos( hwnd, 0, orig_rect.left, orig_rect.top, 0, 0,
++                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
++        send_message( hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0 );
++    }
++    else if (moved && !restored)
+     {
+         /* if the moving/resizing isn't canceled call SetWindowPos
+          * with the new position or the new size of the window

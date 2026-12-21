@@ -9,50 +9,84 @@ registrations itself, in the tables' order.
 
   swregister.py <msi> [<msi> ...]      (run with the SOLIDWORKS Wine environment: bin/sw-wine python3 ...)
 
-Files are found by name under the prefix's Program Files folders; when a name occurs more than once the
-candidate whose folders match the MSI's Directory table best wins. Prints one line per registration.
+Windows Installer supplies the installed paths for registered component IDs. Packages without
+component information use the MSI Directory table to look up installed files by name. Prints one
+line per registration.
 """
+import ntpath
 import os, re, subprocess, sys, tempfile
 from collections import defaultdict
 from contextlib import ExitStack
+from functools import cache
 
 PREFIX = os.environ["WINEPREFIX"]
 WINE = os.environ.get("WINE", "wine")
 REGASM = r"C:\windows\Microsoft.NET\Framework64\v4.0.30319\RegAsm.exe"
 REGASM32 = r"C:\windows\Microsoft.NET\Framework\v4.0.30319\RegAsm.exe"   # x86-only assemblies (CAM's TechDB)
 ROOTS = ["Program Files", "Program Files (x86)", "SOLIDWORKS Data", "ProgramData"]
+GUID = re.compile(r"\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}", re.IGNORECASE)
 
 
-def build_tlb_tool(resources):
-    source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tlbregister.c")
+def build_registration_tool(resources):
+    source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "swregister-helper.c")
     try:
         # Use the prefix's C: drive so the helper can run without a Z: mapping.
         work = resources.enter_context(tempfile.TemporaryDirectory(
-            dir=os.path.join(PREFIX, "drive_c"), prefix=".swl-tlb-"
+            dir=os.path.join(PREFIX, "drive_c"), prefix=".swl-register-"
         ))
-        out = os.path.join(work, "tlbregister.exe")
+        out = os.path.join(work, "swregister-helper.exe")
         subprocess.run(["x86_64-w64-mingw32-gcc", "-municode", "-O2", "-o", out,
-                        source, "-loleaut32", "-lole32"], check=True, timeout=60)
+                        source, "-lmsi", "-loleaut32", "-lole32"], check=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
-        print(f"cannot build the type-library registration helper: {exc}", file=sys.stderr)
+        print(f"cannot build the Windows registration helper: {exc}", file=sys.stderr)
         return None
     return winpath(out)
+
+
+def installed_component_paths(tool, product, components):
+    if not tool:
+        raise RuntimeError("component lookup requires the Windows registration helper")
+
+    paths = {}
+    # Keep each call comfortably below the Win32 command line length limit.
+    for start in range(0, len(components), 200):
+        batch = components[start:start + 200]
+        try:
+            result = subprocess.run([WINE, tool, "--components", product, *batch],
+                                    capture_output=True, check=True, encoding="utf-8", timeout=60)
+        except subprocess.CalledProcessError as exc:
+            detail = exc.stderr.strip()
+            raise RuntimeError(f"Windows Installer component lookup failed ({exc.returncode})"
+                               + (f": {detail}" if detail else "")) from exc
+        except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+            raise RuntimeError(f"Windows Installer component lookup failed: {exc}") from exc
+        for line in result.stdout.split("\n"):
+            if not line:
+                continue
+            component, separator, path = line.partition("\t")
+            if not separator or component not in batch or not ntpath.isabs(path):
+                raise RuntimeError("unexpected Windows Installer component lookup result")
+            paths[component] = path
+    return paths
 
 
 def read_msi(msi, command, *args):
     try:
         return subprocess.run(
-            ["msiinfo", command, msi, *args], check=True, capture_output=True, text=True
-        ).stdout
+            ["msiinfo", command, msi, *args], check=True, capture_output=True
+        ).stdout.decode("utf-8")
     except subprocess.CalledProcessError as exc:
         operation = " ".join((command, *args))
-        detail = exc.stderr.strip()
+        detail = (exc.stderr or b"").decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"msiinfo {operation} failed ({exc.returncode})"
                            + (f": {detail}" if detail else "")) from exc
 
 
 def table(msi, name, *required):
-    lines = read_msi(msi, "export", name).rstrip("\n").split("\n")
+    exported = read_msi(msi, "export", name)
+    # msiinfo uses CRLF between rows, but a text field can contain bare line feeds.
+    row_end = "\r\n" if exported.partition("\n")[0].endswith("\r") else "\n"
+    lines = exported.removesuffix(row_end).split(row_end)
     if len(lines) < 3:
         raise RuntimeError(f"incomplete {name} table")
     cols = lines[0].split("\t")
@@ -115,7 +149,13 @@ def winpath(p):
     return "C:\\" + rel.replace("/", "\\")
 
 
-def registration_jobs(msi, idx):
+def component_guid(value):
+    if value and not GUID.fullmatch(value):
+        raise ValueError(f"invalid Windows Installer GUID {value!r}")
+    return value.upper()
+
+
+def registration_jobs(msi, legacy_files, get_tool):
     available = set(read_msi(msi, "tables").splitlines())
     registrations = []
     for kind, name in (("regsvr32", "SWRegSvr"), ("regasm", "SWRegAsm"), ("regtlb", "SWRegTlb")):
@@ -126,13 +166,28 @@ def registration_jobs(msi, idx):
     comps = {r["Component"]: r for r in table(msi, "Component", "Component", "KeyPath", "Directory_")}
     files = {r["File"]: r for r in table(msi, "File", "File", "FileName")}
     dirs = {r["Directory"]: r for r in table(msi, "Directory", "Directory", "DefaultDir")}
-    jobs = []
+    product = ""
+    if "Property" in available:
+        props = {r["Property"]: r["Value"] for r in table(msi, "Property", "Property", "Value")}
+        product = component_guid(props.get("ProductCode", ""))
+
+    entries = []
     for kind, row in registrations:
         comp = comps.get(row["Component_"])
         if not comp or comp["KeyPath"] not in files:
             continue
         name = long_name(files[comp["KeyPath"]]["FileName"])
-        path = pick(idx.get(name.lower(), []), dir_chain(dirs, comp["Directory_"]))
+        entries.append((kind, row, name, comp["Directory_"], component_guid(comp.get("ComponentId", ""))))
+
+    components = list(dict.fromkeys(component for _, _, _, _, component in entries if component))
+    installed = installed_component_paths(get_tool(), product, components) if product and components else {}
+    jobs = []
+    for kind, row, name, directory, component in entries:
+        if product and component:
+            path = installed.get(component)
+        else:
+            local = pick(legacy_files().get(name.lower(), []), dir_chain(dirs, directory))
+            path = winpath(local) if local else None
         order = int(row.get("Order") or 0)
         jobs.append((order, kind, name, path, row.get("Arguments", "")))
     return jobs
@@ -146,17 +201,18 @@ def run_registration(cmd, *, quiet=True):
         return "timeout"
 
 
-def register_components(jobs, tlb):
+def register_components(jobs, tool):
     ok = fail = missing = 0
-    for _, kind, name, path, args in sorted(jobs, key=lambda j: j[0]):
-        if not path:
+    for _, kind, name, windows_path, args in sorted(jobs, key=lambda j: j[0]):
+        if not windows_path:
             print(f"missing   {name}")
             missing += 1
             continue
-        windows_path = winpath(path)
         if kind == "regtlb":
-            rc = run_registration([WINE, tlb, windows_path], quiet=False) if tlb else "helper unavailable"
+            rc = (run_registration([WINE, tool, "--register-tlb", windows_path], quiet=False)
+                  if tool else "helper unavailable")
         elif kind == "regsvr32":
+            args = args.strip()
             rc = run_registration([WINE, "regsvr32", "/s"] + ([args] if args else []) + [windows_path])
         else:
             rc = run_registration([WINE, REGASM, "/codebase", "/silent", windows_path])
@@ -175,22 +231,27 @@ def main():
     # the DLL search path, as the installer's SWRegistration does
     sw = r"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS"
     os.environ["WINEPATH"] = sw + (";" + os.environ["WINEPATH"] if os.environ.get("WINEPATH") else "")
-    idx = index_files()
+    legacy_files = cache(index_files)
     jobs = []
-    unreadable = 0
-    for msi in sys.argv[1:]:
-        try:
-            jobs.extend(registration_jobs(msi, idx))
-        except (OSError, RuntimeError, ValueError) as exc:
-            print(f"cannot read registration tables from {msi}: {exc}", file=sys.stderr)
-            unreadable += 1
-    needs_tlb = any(kind == "regtlb" and path for _, kind, _, path, _ in jobs)
+    failed_packages = 0
     with ExitStack() as resources:
-        tlb = build_tlb_tool(resources) if needs_tlb else None
-        ok, fail, missing = register_components(jobs, tlb)
-    addin_entries()
-    print(f"registered {ok}, failed {fail}, not installed {missing}, unreadable packages {unreadable}")
-    return 1 if unreadable or (needs_tlb and not tlb) else 0
+        @cache
+        def get_tool():
+            return build_registration_tool(resources)
+
+        for msi in sys.argv[1:]:
+            try:
+                jobs.extend(registration_jobs(msi, legacy_files, get_tool))
+            except (OSError, RuntimeError, ValueError) as exc:
+                print(f"cannot prepare registrations from {msi}: {exc}", file=sys.stderr)
+                failed_packages += 1
+        needs_tlb = any(kind == "regtlb" and path for _, kind, _, path, _ in jobs)
+        tool = get_tool() if needs_tlb else None
+        ok, fail, missing = register_components(jobs, tool)
+    addins, failed_addins = addin_entries()
+    print(f"registered {ok}, failed {fail}, not installed {missing}, failed packages {failed_packages}, "
+          f"add-ins {addins}, failed add-ins {failed_addins}")
+    return 1 if failed_packages or failed_addins or (needs_tlb and not tool) else 0
 
 
 # Add-ins whose Tools > Add-Ins entry SOLIDWORKS' installer writes from values it is given (OEM registry
@@ -207,42 +268,73 @@ ADDINS = [
 def reg_add(key, value, data, typ="REG_SZ"):
     args = [WINE, "reg", "add", key] + (["/ve"] if value is None else ["/v", value]) + \
            ["/t", typ, "/d", str(data), "/f"]
-    if subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
-        print(f"reg add failed: {key} {value}")
+    rc = run_registration(args)
+    if rc != 0:
+        print(f"reg add failed ({rc}): {key} {value}", file=sys.stderr)
+    return rc == 0
 
 
-def clsid_of(dll):
-    """CLSID whose InprocServer32 is this DLL, from the prefix's system.reg"""
+def registered_servers():
+    """Map installed DLL paths to their CLSIDs in the live 64-bit registry."""
+    root = r"HKEY_LOCAL_MACHINE\Software\Classes\CLSID"
     try:
-        text = open(os.path.join(PREFIX, "system.reg"), encoding="utf-8", errors="replace").read()
-    except OSError:
-        return None
-    name = re.escape(dll.split("\\")[-1])
-    m = re.search(r"\[Software\\\\Classes\\\\CLSID\\\\(\{[0-9A-Fa-f-]+\})\\\\InprocServer32\][^\[]*?@=\"[^\"]*\\\\" + name + r"\"", text, re.I)
-    return m.group(1) if m else None
+        result = subprocess.run([WINE, "reg", "query", root, "/s", "/ve", "/reg:64"],
+                                check=True, capture_output=True, text=True, errors="replace", timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"cannot query 64-bit in-process COM servers: {exc}", file=sys.stderr)
+        return {}
+    inproc = re.compile(re.escape(root) + r"\\(\{[0-9A-F-]{36}\})\\InprocServer32\n"
+                        r"[ \t]+[^\n]+?[ \t]+REG_SZ[ \t]+([^\n]+)", re.IGNORECASE)
+    servers = {}
+    for clsid, dll in inproc.findall(result.stdout):
+        dll = dll.strip().strip('"').removeprefix("\\\\?\\")
+        servers.setdefault(ntpath.normcase(ntpath.normpath(dll)), clsid)
+    return servers
 
 
 def addin_entries():
     sw = r"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS"
+    servers = None
+    ok = fail = 0
     for title, rel, clsid in ADDINS:
         dll = sw + "\\" + rel
         if not os.path.exists(os.path.join(PREFIX, "drive_c", "Program Files", "SOLIDWORKS Corp", "SOLIDWORKS", *rel.split("\\"))):
             continue
         if clsid:
-            reg_add(r"HKLM\Software\Classes\CLSID" + "\\" + clsid, None, title)
-            reg_add(r"HKLM\Software\Classes\CLSID" + "\\" + clsid + r"\InprocServer32", None, dll)
-            reg_add(r"HKLM\Software\Classes\CLSID" + "\\" + clsid + r"\InprocServer32", "ThreadingModel", "Apartment")
+            key = r"HKLM\Software\Classes\CLSID" + "\\" + clsid
+            server_key = key + r"\InprocServer32"
+            if not (reg_add(key, None, title)
+                    and reg_add(server_key, None, dll)
+                    and reg_add(server_key, "ThreadingModel", "Apartment")):
+                fail += 1
+                continue
         else:
-            clsid = clsid_of(rel)
+            if servers is None:
+                servers = registered_servers()
+            clsid = servers.get(ntpath.normcase(dll))
+            if not clsid:
+                # The core MSI registers the Toolbox server relative to INSTALLDIR.
+                clsid = servers.get(ntpath.normcase(rel))
+                if clsid:
+                    server_key = rf"HKLM\Software\Classes\CLSID\{clsid}\InprocServer32"
+                    if not reg_add(server_key, None, dll):
+                        fail += 1
+                        continue
         if not clsid:
-            print(f"no class registered for {title} ({rel})")
+            print(f"no class registered for {title} ({rel})", file=sys.stderr)
+            fail += 1
             continue
         key = r"HKLM\Software\SolidWorks\AddIns" + "\\" + clsid
-        reg_add(key, None, 0, "REG_DWORD")
-        reg_add(key, "Title", title)
-        reg_add(key, "Description", title)
-        reg_add(r"HKLM\Software\SolidWorks\Applications" + "\\" + title, "CLSID", clsid)
+        application = r"HKLM\Software\SolidWorks\Applications" + "\\" + title
+        if not (reg_add(key, None, 0, "REG_DWORD")
+                and reg_add(key, "Title", title)
+                and reg_add(key, "Description", title)
+                and reg_add(application, "CLSID", clsid)):
+            fail += 1
+            continue
         print(f"add-in entry: {title} {clsid}")
+        ok += 1
+    return ok, fail
 
 
 if __name__ == "__main__":

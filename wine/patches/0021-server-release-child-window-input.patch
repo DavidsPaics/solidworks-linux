@@ -1,0 +1,231 @@
+Subject: server: Release cross-thread input attachment with the child window.
+
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -110,6 +110,7 @@
+     struct list entry;
+     struct msg_queue *queue_from;
+     struct msg_queue *queue_to;
++    struct attachment **window_attachment;
+ };
+
+ struct thread_input
+@@ -1290,6 +1291,13 @@
+              queue_shm->wake_bits, queue_shm->wake_mask );
+ }
+
++static void free_attachment( struct attachment *attach )
++{
++    if (attach->window_attachment) *attach->window_attachment = NULL;
++    list_remove( &attach->entry );
++    free( attach );
++}
++
+ /* Detaching one edge can split the input graph into at most two components. */
+ static void split_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to )
+ {
+@@ -1355,8 +1363,7 @@
+             if (attach->queue_from == queue) other = attach->queue_to;
+             else if (attach->queue_to == queue) other = attach->queue_from;
+             else continue;
+-            list_remove( &attach->entry );
+-            free( attach );
++            free_attachment( attach );
+             break;
+         }
+         if (!other) return;
+@@ -1437,10 +1444,7 @@
+     struct desktop *desktop;
+
+     LIST_FOR_EACH_ENTRY_SAFE( attach, next, &input->attachments, struct attachment, entry )
+-    {
+-        list_remove( &attach->entry );
+-        free( attach );
+-    }
++        free_attachment( attach );
+
+     empty_msg_list( &input->msg_list );
+     if ((desktop = input->desktop))
+@@ -1501,7 +1505,8 @@
+ }
+
+ /* attach two thread input data structures */
+-void attach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to )
++void attach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to,
++                          struct attachment **window_attachment )
+ {
+     struct thread_input *old_input = queue_from->input, *new_input = queue_to->input;
+     struct attachment *attach;
+@@ -1509,6 +1514,8 @@
+     if (!(attach = mem_alloc( sizeof(*attach) ))) return;
+     attach->queue_from = queue_from;
+     attach->queue_to = queue_to;
++    attach->window_attachment = window_attachment;
++    if (window_attachment) *window_attachment = attach;
+     list_add_tail( &old_input->attachments, &attach->entry );
+
+     if (old_input == new_input) return;
+@@ -1523,17 +1530,32 @@
+     release_object( old_input );
+ }
+
++/* Detach the edge belonging to one child window. */
++void detach_window_input( struct attachment *attach )
++{
++    struct msg_queue *queue_from, *queue_to;
++    unsigned int error;
++
++    if (!attach) return;
++    queue_from = attach->queue_from;
++    queue_to = attach->queue_to;
++    error = get_error();
++    free_attachment( attach );
++    split_thread_input( queue_from, queue_to );
++    set_error( error );
++}
++
+ /* detach two thread input data structures */
+-void detach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to )
++static void detach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to )
+ {
+     struct attachment *attach;
+
+     LIST_FOR_EACH_ENTRY( attach, &queue_from->input->attachments, struct attachment, entry )
+     {
++        if (attach->window_attachment) continue;
+         if ((attach->queue_from != queue_from || attach->queue_to != queue_to) &&
+             (attach->queue_to != queue_from || attach->queue_from != queue_to)) continue;
+-        list_remove( &attach->entry );
+-        free( attach );
++        free_attachment( attach );
+         split_thread_input( queue_from, queue_to );
+         return;
+     }
+@@ -3769,7 +3791,7 @@
+     if (desktop_from != desktop_to) set_error( STATUS_INVALID_PARAMETER );
+     else if (!thread_to->queue || !thread_from->queue) set_error( STATUS_INVALID_PARAMETER );
+     else if (thread_from == thread_to) set_error( STATUS_ACCESS_DENIED );
+-    else if (req->attach) attach_thread_input( thread_from->queue, thread_to->queue );
++    else if (req->attach) attach_thread_input( thread_from->queue, thread_to->queue, NULL );
+     else detach_thread_input( thread_from->queue, thread_to->queue );
+
+ failed:
+--- a/server/user.h
++++ b/server/user.h
+@@ -119,8 +119,10 @@
+ extern void inc_queue_paint_count( struct thread *thread, int incr );
+ extern void queue_cleanup_window( struct thread *thread, user_handle_t win );
+ extern int init_thread_queue( struct thread *thread );
+-extern void attach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to );
+-extern void detach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to );
++struct attachment;
++extern void attach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to,
++                                 struct attachment **window_attachment );
++extern void detach_window_input( struct attachment *attach );
+ extern bool move_thread_input( struct msg_queue *queue, struct desktop *desktop );
+ extern void set_clip_rectangle( struct desktop *desktop, const struct rectangle *rect,
+                                 unsigned int flags, int reset );
+--- a/server/window.c
++++ b/server/window.c
+@@ -56,6 +56,7 @@
+ {
+     struct object    obj;             /* object header */
+     struct window   *parent;          /* parent window */
++    struct attachment *parent_input;  /* attachment to parent thread input */
+     user_handle_t    owner;           /* owner of this window */
+     struct list      children;        /* list of children in Z-order */
+     struct list      unlinked;        /* list of children not linked in the Z-order list */
+@@ -140,6 +141,7 @@
+     struct window *win = (struct window *)obj;
+
+     assert( !win->handle );
++    assert( !win->parent_input );
+
+     if (win->parent)
+     {
+@@ -473,16 +475,20 @@
+         sync_parent_monitor_dpi( child );
+ }
+
+-/* attach or detach the parent window thread input if necessary */
+-static void attach_parent_thread( struct window *win, bool attach )
++/* Return the thread whose input is shared through a cross-thread child window. */
++static struct thread *get_parent_input_thread( struct window *win, struct window *parent )
+ {
+-    struct thread *thread = win->thread, *parent;
++    if (!parent || is_desktop_window( parent ) || parent->thread == win->thread) return NULL;
++    return parent->thread;
++}
+
+-    if (is_toplevel( win ) || !(parent = win->parent->thread) || parent == thread) return;
++static void attach_parent_thread( struct window *win, struct thread *parent_thread )
++{
++    unsigned int error = get_error();
+
+-    /* if parent belongs to a different thread and the window isn't top-level, attach / detach the two threads */
+-    if (attach) attach_thread_input( thread->queue, parent->queue );
+-    else detach_thread_input( thread->queue, parent->queue );
++    if (win->thread && parent_thread && !win->parent_input)
++        attach_thread_input( win->thread->queue, parent_thread->queue, &win->parent_input );
++    set_error( error );
+ }
+
+ /* change the parent of a window (or unlink the window if the new parent is NULL) */
+@@ -502,10 +508,12 @@
+
+     if (parent)
+     {
+-        attach_parent_thread( win, false );
++        struct thread *parent_thread = get_parent_input_thread( win, parent );
++
++        if (parent_thread != get_parent_input_thread( win, win->parent )) detach_window_input( win->parent_input );
+         if (win->parent) release_object( win->parent );
+         win->parent = (struct window *)grab_object( parent );
+-        attach_parent_thread( win, true );
++        attach_parent_thread( win, parent_thread );
+         link_window( win, WINPTR_TOP );
+
+         if (is_desktop_window( parent )) set_window_monitor_dpi( win );
+@@ -647,6 +655,7 @@
+ static void detach_window_thread( struct window *win )
+ {
+     struct thread *thread = win->thread;
++    struct window *child;
+
+     if (!thread) return;
+     if (thread->queue)
+@@ -655,6 +664,17 @@
+         if (win->paint_flags & PAINT_INTERNAL) inc_queue_paint_count( thread, -1 );
+         queue_cleanup_window( thread, win->handle );
+     }
++
++    detach_window_input( win->parent_input );
++    if (!is_desktop_window( win ))
++    {
++        /* Cross-thread children can still be waiting for WM_WINE_DESTROYWINDOW. */
++        LIST_FOR_EACH_ENTRY( child, &win->children, struct window, entry )
++            detach_window_input( child->parent_input );
++        LIST_FOR_EACH_ENTRY( child, &win->unlinked, struct window, entry )
++            detach_window_input( child->parent_input );
++    }
++
+     assert( thread->desktop_users > 0 );
+     thread->desktop_users--;
+     release_class( win->class );
+@@ -732,6 +752,7 @@
+
+     if (!(win = alloc_object( &window_ops ))) goto failed;
+     win->parent         = parent ? (struct window *)grab_object( parent ) : NULL;
++    win->parent_input   = NULL;
+     win->owner          = owner ? owner->handle : 0;
+     win->thread         = current;
+     win->desktop        = desktop;
+@@ -775,7 +796,7 @@
+     if (!current->queue && !init_thread_queue( current )) goto failed;
+
+     /* attach the parent thread if necessary */
+-    attach_parent_thread( win, true );
++    attach_parent_thread( win, get_parent_input_thread( win, parent ) );
+
+     /* put it on parent unlinked list */
+     if (parent) list_add_head( &parent->unlinked, &win->entry );
