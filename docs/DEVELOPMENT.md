@@ -49,7 +49,11 @@ python-evdev and write access to `/dev/uinput`; on Fedora the desktop user has t
 so no sudo is needed (`$SWL_DATA/venv/bin/pip install evdev`). On a 125 % desktop pass
 `SWL_XSCALE=1.25 SWL_LOGICAL=2048x1280` (logical size from `kscreen-doctor -o`). Ribbon tooltips only
 appear when the pointer moves onto a button in small steps, as a hand does; a single jump shows none. It moves
-the real cursor, so nobody may use the mouse while a test runs. Helpers: `tests/xwin.sh` (list,
+the real cursor, so nobody may use the mouse while a test runs. The same server types: `key enter`,
+`key ctrl+a`, `key shift+tab`, `type 25.4` (a second uinput device, created at the first key; it types by
+key position, so the desktop's keyboard layout applies). Before sending keys, check that SOLIDWORKS is the
+active window (`xdotool getactivewindow getwindowname`): keys go to whatever window has focus, and an Esc
+that lands in a terminal can interrupt the program running there. Helpers: `tests/xwin.sh` (list,
 screenshot, click windows) and `tests/swui.sh` (SOLIDWORKS-specific waits and clicks).
 
 Run `tests/xwin.sh list` to see the X11 window IDs, dimensions, and origins. `source tests/swui.sh`
@@ -145,6 +149,32 @@ compilers. Pass `--kwin` to run the same checks on a private KWin XWayland displ
 compositor-delivered pointer events. That mode needs KWin with EIS support, XWayland,
 `dbus-run-session`, and development packages for libei, GLib/GIO, and Xlib. Set `SWL_WINE_DIR`
 to point to a Wine build outside the usual install directory.
+
+### Sketch not updating after a dimension change; Modify box behaviour
+
+Reported on the Fedora/Intel laptop: a rectangle dimensioned 2:1 with Smart Dimension and the Modify box
+still looked about 3:4 until a rebuild. Another developer reported that focus and submit in the Modify box
+differ from Windows (no details). Tested on 2026-12-22 with the reporter's settings (Input Value On
+Dimension Creation, Sketch Numerical Input, Add Dimension On Sketch Numerical Input, Instant2D, Shaded
+Sketch Contours on), driving the real UI with `tests/vpointer.py`:
+
+- The Modify box gets keyboard focus 40–90 ms after the double-click, with the value selected; typing
+  replaces it; Enter and the green check apply it; the spin arrows update the sketch live. Clicking in the
+  graphics area deactivates the box (the main window becomes active) but leaves it open with the typed
+  value unapplied; whether Windows applies the value there has not been checked.
+- On-screen numeric input while drawing lines, rectangles (Tab moves between width and height) and
+  circles, the inline Instant2D box and the Dimension PropertyManager's Primary Value all apply on Enter.
+- The sketch redraws 0.05–1 s after Enter (measured with a screen-hash probe through patch 0017's screen
+  reads). The first change after a fresh start can take about 1.5 s; the main thread is busy for that
+  time (window handle locking, text, halftone scaling in win32u), not waiting.
+- Keys typed within ~20 ms of the double-click, before the box exists, go to the graphics area (a scripted
+  "33" became 3). Wine picks the keyboard target when the message is read, as Windows does, so this is
+  SOLIDWORKS' own timing and only matters for scripted input.
+- After a long screen lock followed by a suspend, dimensions stopped being pickable (see STATUS); a
+  double-click then did nothing and the typed Enter repeated the last command, which closed the sketch.
+
+Next: reproduce the stale picture with the reporter's exact steps, ideally right after unlocking the
+screen, and compare a screenshot with the dimension values.
 
 ### Menu bar shows a cropped second copy of the ribbon
 

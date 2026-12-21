@@ -18,6 +18,8 @@ bin/sw-recover            # bring SOLIDWORKS windows and their dialogs onto the 
 ```
 
 If a window is unresponsive, the helper reports it and continues recovering the other windows.
+It also restores SOLIDWORKS' main window when Wine still thinks it is minimized (the window looks black);
+patch 0034 fixes the cause of that after the screen turns off.
 
 If Wine's monitor layout itself is wrong (check with `tests/native/monitors.c`, built with mingw), save
 your work if you can and restart SOLIDWORKS. `sw-recover` deliberately does not reset display settings:

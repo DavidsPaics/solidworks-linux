@@ -1,0 +1,16 @@
+Subject: winex11: Apply deferred window state changes after _MOTIF_WM_HINTS updates
+
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -1184,6 +1184,10 @@
+     if (event->state == PropertyNewValue) get_window_mwm_hints( event->display, event->window, &hints );
+     window_mwm_hints_notify( data, event->serial, &hints );
+     release_win_data( data );
++
++    /* window_update_client_state() defers WM_STATE and _NET_WM_STATE changes while a
++     * _MOTIF_WM_HINTS request is pending; apply them now that it has completed */
++    NtUserPostMessage( hwnd, WM_WINE_WINDOW_STATE_CHANGED, 0, 0 );
+ }
+ 
+ static void handle_wm_normal_hints_notify( HWND hwnd, XPropertyEvent *event )

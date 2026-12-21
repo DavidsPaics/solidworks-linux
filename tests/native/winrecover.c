@@ -1,6 +1,7 @@
 /* winrecover.exe - bring back windows that got lost after a display change.
  * Recover visible captioned windows whose root owner's title contains the argument
- * (default "SOLIDWORKS"), including modal dialogs owned by those windows.
+ * (default "SOLIDWORKS"), including modal dialogs owned by those windows. Unowned top-level
+ * windows with a minimize box or sizing frame count too: SOLIDWORKS draws its own title bar.
  * Build: x86_64-w64-mingw32-gcc -O2 -o winrecover.exe winrecover.c -luser32 */
 #include <windows.h>
 #include <stdio.h>
@@ -25,8 +26,10 @@ static BOOL CALLBACK cb(HWND hwnd, LPARAM lp)
     BOOL zoomed, moved = FALSE;
     LONG x, y;
 
-    if (!owner || !IsWindowVisible(hwnd) ||
-        (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CAPTION) != WS_CAPTION) return TRUE;
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+
+    if (!owner || !IsWindowVisible(hwnd)) return TRUE;
+    if ((style & WS_CAPTION) != WS_CAPTION && !(owner == hwnd && (style & (WS_THICKFRAME | WS_MINIMIZEBOX)))) return TRUE;
     if ((owner == hwnd && recovery->owned) || (owner != hwnd && !recovery->owned)) return TRUE;
     if (!GetWindowTextA(owner, text, sizeof(text)) || !strstr(text, recovery->filter)) return TRUE;
     if (owner != hwnd && !GetWindowTextA(hwnd, text, sizeof(text))) text[0] = '\0';
@@ -88,6 +91,6 @@ int main(int argc, char **argv)
 
     if (recovery.foreground) SetForegroundWindow(recovery.foreground);
     if (!recovery.count && !recovery.failed)
-        fprintf(stderr, "no visible captioned windows found for %s\n", recovery.filter);
+        fprintf(stderr, "no visible captioned or resizable windows found for %s\n", recovery.filter);
     return recovery.failed || !recovery.count;
 }
