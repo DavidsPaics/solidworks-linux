@@ -201,6 +201,10 @@ fi
 
 step "5/7 install"
 if [[ $needs_install == 0 ]]; then
+    if [[ -n "${SWL_WEBVIEW2_DIR:-}" ]]; then
+        swl_use_wine
+        swl_prepare_webview2_runtime 1
+    fi
     swl_log "already installed"
 else
     [[ ! -f "$install_pending" ]] || swl_log "retrying unfinished installation"

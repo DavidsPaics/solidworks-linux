@@ -27,7 +27,7 @@ class DownloadMediaTests(unittest.TestCase):
         webview = prefix / "drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application/1.0"
         webview.mkdir(parents=True)
         self.webview = webview / "msedgewebview2.exe"
-        self.webview.touch()
+        self.webview.write_bytes(b"fixture browser executable")
         tools = root / "wine/bin"
         self.script(tools / "wine", ":")
         self.script(tools / "wineserver", ":")
@@ -89,6 +89,17 @@ exit "$EXTRACT_RC"
         self.assertEqual(calls, ["extract"])
         self.assertIn("MicrosoftEdgeWebView2RuntimeInstallerX64.exe not found", error)
         self.assertFalse(list(self.data.glob("im-*")))
+
+    def test_fixed_runtime_does_not_replace_the_installation_manager_prerequisite(self):
+        self.webview.unlink()
+        fixed = self.data.parent / "fixed runtime"
+        fixed.mkdir()
+        (fixed / "msedgewebview2.exe").write_bytes(b"fixed browser fixture")
+        self.script(Path(self.env["SWL_WINE_DIR"]) / "bin/winepath", 'printf "%s\\n" "$2"')
+        self.env["SWL_WEBVIEW2_DIR"] = str(fixed)
+        calls, error = self.run_downloader(0, status=1)
+        self.assertEqual(calls, ["extract"])
+        self.assertIn("MicrosoftEdgeWebView2RuntimeInstallerX64.exe not found", error)
 
     def test_unavailable_devtools_port_stops_before_unpacking(self):
         self.env["PORT_RC"] = "1"

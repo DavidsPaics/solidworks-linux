@@ -10,9 +10,9 @@ How to work on this project, and the state of the open investigations. What work
 | this repository | scripts, patches, docs, tests (nothing machine-specific) |
 | `$SWL_DATA` (default `~/.local/share/solidworks-linux`) | `wine-src/`, `wine-build/`, `wine-install/`, `prefix/`, `logs/`, `tools/` (helpers built at install time), `venv/` (regipy), `msiwork/` (staged MSIs); copy route only: `wincopy/` (copied Windows install and hives) and `reg/` (extracted registry, **contains the serial number**) |
 
-Rebuild Wine after changing a patch with `scripts/02-build-wine.sh`. It re-applies all patches to a clean
-tree and builds incrementally (with ccache if installed). A build of a few seconds after a patch change
-means the patched file was not rebuilt; check that the installed DLL changed.
+Rebuild Wine after changing a patch with `scripts/02-build-wine.sh`. The script checks the new patch
+stack before updating the source tree. Files with identical content and modes keep their timestamps
+so Wine can rebuild only the affected modules. Check the installed DLL when verifying a source change.
 
 Never commit anything from `$SWL_DATA/reg/` or MSI logs: they contain the serial number.
 
@@ -81,9 +81,46 @@ A ~50 ms click on a CommandManager (ribbon) button sometimes does nothing; a nor
 - `+relay` slows SOLIDWORKS so much that the bug disappears.
 - The mouse capture sometimes stays stuck on `swCmdMgr`; possibly the same cause.
 
+Patch 0027 fixes a reproducible Wine input failure with stacked popups. X11 can deliver both
+button events to a popup that returns `HTTRANSPARENT`. Wine used to try only the immediately
+lower window, and only if it was the owner. Wine now hit-tests each owner's popup stack in
+Z-order on the same thread, including when a transparent popup owns another popup. The
+SOLIDWORKS ribbon still needs an end-to-end check.
+
+`tests/xi2watch.py` adds the XInput device IDs and a window path showing the window manager's frame
+and nested client windows. The path describes the pointer when the trace read the event. The trace
+marks it incomplete if the pointer moves or a window disappears during sampling.
+
+`tests/run-popup-mouse-smoke.sh` exercises short and long clicks on that stack in a disposable
+Wine prefix and private Xvfb display. It needs `xvfb-run`, `xauth`, `xdotool`, and both MinGW
+compilers. Pass `--kwin` to run the same checks on a private KWin XWayland display using
+compositor-delivered pointer events. That mode needs KWin with EIS support, XWayland,
+`dbus-run-session`, and development packages for libei, GLib/GIO, and Xlib. Set `SWL_WINE_DIR`
+to point to a Wine build outside the usual install directory.
+
 ### Menu bar shows a cropped second copy of the ribbon
 
 Not investigated. Probably a surface or invalidation bug (compare patch 0008).
+
+### WebView2 painting and input
+
+`tests/run-webview2-smoke.sh <unpacked-sdk> <x64-runtime-directory>` launches a fixture through
+`bin/solidworks` in a disposable Wine prefix, a private Xvfb display, and an isolated network.
+It checks the painted page before and after a window resize, then types into an HTML field.
+Use the [WebView2 Win32 SDK](https://learn.microsoft.com/en-us/microsoft-edge/webview2/get-started/win32)
+and an unpacked runtime containing `msedgewebview2.exe`. To exercise the loader distributed
+with an existing SOLIDWORKS installation, set `SWL_TEST_WEBVIEW2_LOADER` to its `WebView2Loader.dll`.
+The test needs x86_64 MinGW, Xvfb, xauth, Openbox, xdotool, and Linux user and network namespaces.
+
+The eDrawings first-run dialog can load its local page and still leave a blank browser area on
+X11 and KWin XWayland. Its browser host responds to an asynchronous Win32 redraw after the
+renderer appears. The viewer command requests that redraw in the eDrawings process it launches.
+
+### Startup with long hostnames
+
+SOLIDWORKS can pause at “Loading registry…” while Linux searches for Wine’s truncated NetBIOS
+name. Patch 0029 lets Wine resolve its own truncated name if the first lookup reports no match.
+The host resolver still determines how long that first lookup takes.
 
 ### SOLIDWORKS CAM
 
@@ -127,14 +164,40 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
   `RtlIsNameInExpression`, interactive launcher service, admin token for services, and typing into
   WebView2 pages (implicit `AttachThreadInput` between a parent window and a cross-thread child).
 - Fonts: `gasp` tables of the old core fonts (jagged text in WebView2 pages); Segoe UI Symbol.
-- Hostnames longer than 15 characters: SOLIDWORKS waits for DNS timeouts on Wine's truncated computer
-  name ("Loading registry…" for minutes); they map the name to 127.0.0.1.
 - NVIDIA PRIME offload rendering (front-buffer drawing without SwapBuffers, `GL_KTX_buffer_region`,
   memory-DC pbuffer format) for `SWL_GPU=nvidia`.
 - McMaster-Carr add-in (EO.WebBrowser): executable file mappings, `VirtualProtect` on copy-on-write
   views, `GetPointerDevice`, and a misaligned-stack `setjmp`.
 
 ## Practical notes
+
+- `tests/run-volume-identity-smoke.sh` checks the reported identities of `C:` and
+  `PhysicalDrive0` with synthetic volumes on a private D-Bus. It needs `dbus-run-session`,
+  Python’s PyGObject bindings, both MinGW compilers, and patched Wine. For the Btrfs case,
+  set `SWL_BTRFS_TEST_MOUNT` to a different subvolume on the same single-disk filesystem
+  as `TMPDIR`.
+- `tests/run-hostname-smoke.sh` uses private Linux user, UTS, mount, and network namespaces to test
+  patch 0029. If the normal resolver cannot find Wine's truncated local NetBIOS name, Wine retries
+  the full local hostname. The check verifies that an existing resolver entry keeps precedence.
+  It needs unprivileged user namespaces, `hostname`, `ip`, `mount`, and both MinGW compilers.
+- `tests/run-secure-cookie-smoke.sh` checks that WinINet restricts Secure cookies to HTTPS and
+  rebuilds its cookie header for each redirect and proxy tunnel. The test uses loopback servers
+  and trusts its generated root certificate only in a disposable prefix. It needs Python,
+  OpenSSL, `ip`, unprivileged user namespaces, and both MinGW compilers.
+- `tests/run-structured-cookie-smoke.sh` checks the host-only support in `InternetSetCookieEx2`,
+  `InternetGetCookieEx2`, and `InternetFreeCookies`. It covers Secure and HttpOnly filtering,
+  path and subdomain isolation, and persistence across Wine restarts. The setter returns
+  `ERROR_NOT_SUPPORTED` for broader cookie domains and unsupported privacy contexts, including
+  third-party policies and explicit SameSite attributes. The test needs unprivileged user
+  namespaces and both MinGW compilers. 3DEXPERIENCE sign-in still needs a live check.
+- The patched Wine used by the launchers skips automatic Gecko and Mono download dialogs. Wine
+  still checks available local packages. Set `WINE_NO_ADDON_PROMPTS=0` for a command that should
+  allow those prompts. `tests/run-addon-prompt-smoke.sh` checks both settings for each Wine
+  architecture using a private Xvfb display and disconnected network namespace.
+- `tests/run-name-expression-smoke.sh` checks the Wine exports `RtlIsNameInExpression` and
+  `RtlIsNameInUnUpcasedExpression` with counted UTF-16 names, DOS wildcards, and a caller-supplied
+  uppercase table. It needs unprivileged user namespaces and both MinGW compilers.
+  [Microsoft's filename-expression documentation](https://learn.microsoft.com/en-us/windows/win32/devnotes/rtlisnameinexpression)
 
 - Windows partitions flagged dirty by Windows can only be mounted read-only:
   `udisksctl mount -b <dev> -o ro`. That is all the copy route needs. Refer to drives by label: NVMe

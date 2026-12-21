@@ -2,6 +2,7 @@
 
 Logs: every launch of `bin/solidworks` writes its own `$SWL_DATA/logs/solidworks-<date>-<time>-<id>.log`
 (`solidworks-latest.log` links to the newest). `SWL_DEBUG=1 bin/solidworks` adds `+seh,+loaddll`.
+`bin/solidworks --edrawings` writes its viewer logs separately (`edrawings-latest.log`).
 Build and setup logs are in the same folder. `$SWL_DATA` defaults to `~/.local/share/solidworks-linux`.
 
 ## Windows vanish or sit off-screen after the monitors slept or were unplugged
@@ -30,6 +31,23 @@ DPI and restarts the server once only background services are running. Set an ex
 - `UseEGL` must be `N` (`config/wine-tweaks.reg`).
 - Check what SOLIDWORKS sees with `tests/native/glinfo.c`: with the launcher's GPU identity, AMD shows
   `ATI Technologies Inc.` and a `4.6.<build> Compatibility Profile Context …` version.
+
+## The Installation Manager or sign-in needs WebView2
+
+The launchers can use an unpacked x64 Fixed Version Runtime when the bundled WebView2 installer
+stalls or the media has no runtime. Set `SWL_WEBVIEW2_DIR` to the Linux directory that contains
+`msedgewebview2.exe`. [Microsoft's WebView2 Runtime downloads](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download)
+
+```bash
+SWL_WEBVIEW2_DIR="/path/to/WebView2 runtime" ./install.sh --media "/path/to/media"
+```
+
+Setup remembers the folder in the Wine prefix for future launches. For an existing installation,
+you can also set `SWL_WEBVIEW2_DIR` when running `bin/solidworks`. The Installation Manager's
+download route checks for an installed Evergreen runtime even when it uses a fixed browser.
+If the Evergreen installer stalls, use an existing media folder with `install.sh --media` and
+the fixed runtime. Setup gives the bundled Evergreen installer five minutes by default.
+Change its limit with `SWL_WEBVIEW2_INSTALL_TIMEOUT`.
 
 ## RealView greyed out / "graphics card not supported"
 
@@ -66,6 +84,10 @@ which add-ins work.
 If eDrawings reports that it cannot load `PresentationFramework.Aero2`, close the apps using the
 prefix and run `scripts/03-setup-prefix.sh` again. It restores the theme assembly from the .NET
 Framework 4.8 installer in the winetricks cache when that file and `7z` are available.
+
+If the license text is blank when eDrawings first starts, use `bin/solidworks --edrawings` with a
+working WebView2 runtime. Its startup helper asks the embedded browser to repaint after it appears.
+The helper builds on first use with `x86_64-w64-mingw32-gcc`.
 
 ## Debug channels
 

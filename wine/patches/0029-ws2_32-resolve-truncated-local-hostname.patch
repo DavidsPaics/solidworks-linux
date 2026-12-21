@@ -1,0 +1,38 @@
+Subject: ws2_32: Resolve the local DNS name after a truncated NetBIOS lookup miss
+
+diff --git a/dlls/ws2_32/protocol.c b/dlls/ws2_32/protocol.c
+--- a/dlls/ws2_32/protocol.c
++++ b/dlls/ws2_32/protocol.c
+@@ -45,6 +45,18 @@
+     return ret;
+ }
+
++static BOOL is_truncated_local_hostname( const char *name, const char *fqdn )
++{
++    char computername[MAX_COMPUTERNAME_LENGTH + 1];
++    DWORD size = sizeof(computername);
++
++    return strlen( name ) == MAX_COMPUTERNAME_LENGTH &&
++           strcspn( fqdn, "." ) > MAX_COMPUTERNAME_LENGTH &&
++           !strnicmp( name, fqdn, MAX_COMPUTERNAME_LENGTH ) &&
++           GetComputerNameExA( ComputerNamePhysicalNetBIOS, computername, &size ) &&
++           !stricmp( name, computername );
++}
++
+ /* call Unix getaddrinfo, allocating a large enough buffer */
+ static int do_getaddrinfo( const char *node, const char *service,
+                            const struct addrinfo *hints, struct addrinfo **info )
+@@ -255,6 +267,13 @@
+                 return EAI_NONAME;
+             }
+         }
++        else if (ret == WSAHOST_NOT_FOUND && (!hints || !(hints->ai_flags & AI_DNS_ONLY)) &&
++                 is_truncated_local_hostname( node, fqdn ))
++        {
++            /* A longer local DNS label has a truncated NetBIOS name in Wine.
++             * Retry the full name only after the resolver reports no match. */
++            ret = do_getaddrinfo( fqdn, service, hints, info );
++        }
+     }
+
+     free( fqdn );

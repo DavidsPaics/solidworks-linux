@@ -1,0 +1,161 @@
+Subject: ntdll: Implement NT filename expressions
+
+diff --git a/dlls/ntdll/rtlstr.c b/dlls/ntdll/rtlstr.c
+--- a/dlls/ntdll/rtlstr.c
++++ b/dlls/ntdll/rtlstr.c
+@@ -451,6 +451,121 @@
+     return !RtlCompareUnicodeString( s1, s2, CaseInsensitive );
+ }
+
++static WCHAR name_expression_upcase( WCHAR ch, const WCHAR *upcase )
++{
++    return upcase ? upcase[ch] : RtlUpcaseUnicodeChar( ch );
++}
++
++static void add_expression_state( USHORT *states, unsigned int *count, unsigned int state )
++{
++    if (!*count || states[*count - 1] != state) states[(*count)++] = state;
++}
++
++static BOOLEAN match_name_expression( const UNICODE_STRING *expression, const UNICODE_STRING *name,
++                                      BOOLEAN ignore_case, const WCHAR *upcase, BOOL uppercase_expression )
++{
++    USHORT local[2][64], *allocated = NULL, *current = local[0], *next = local[1];
++    unsigned int length, name_length, last_dot, i, count = 1;
++    BOOLEAN matched = FALSE;
++
++    if (!expression || !name) return FALSE;
++    if (!expression->Length || !name->Length) return expression->Length == name->Length;
++    length = expression->Length / sizeof(WCHAR);
++    name_length = name->Length / sizeof(WCHAR);
++
++    if (length >= ARRAY_SIZE(local[0]))
++    {
++        if (!(allocated = RtlAllocateHeap( GetProcessHeap(), 0, 2 * (length + 1) * sizeof(*allocated) )))
++            RtlRaiseStatus( STATUS_NO_MEMORY );
++        current = allocated;
++        next = current + length + 1;
++    }
++
++    for (last_dot = name_length; last_dot && name->Buffer[last_dot - 1] != '.'; last_dot--);
++    last_dot = last_dot ? last_dot - 1 : name_length;
++    current[0] = 0;
++
++    /* Each list contains the sorted pattern offsets that can still match. Wildcards
++     * that match zero characters are followed in the same pass, without backtracking. */
++    for (i = 0; i <= name_length && count; i++)
++    {
++        BOOL end = i == name_length;
++        WCHAR ch = end ? 0 : name->Buffer[i];
++        WCHAR comparison = ignore_case && !end ? name_expression_upcase( ch, upcase ) : ch;
++        unsigned int j, first_unvisited = 0, next_count = 0;
++        USHORT *swap;
++
++        for (j = 0; j < count; j++)
++        {
++            unsigned int pos;
++
++            for (pos = current[j]; pos >= first_unvisited; pos++)
++            {
++                WCHAR token;
++
++                first_unvisited = pos + 1;
++                if (pos == length)
++                {
++                    if (end) matched = TRUE;
++                    break;
++                }
++
++                token = expression->Buffer[pos];
++                switch (token)
++                {
++                case '*':
++                case '<': /* DOS_STAR stops at the last dot. */
++                    if (!end && (token == '*' || i != last_dot))
++                        add_expression_state( next, &next_count, pos );
++                    continue;
++                case '>': /* DOS_QM can be skipped at a dot or end of name. */
++                    if (end || ch == '.') continue;
++                    add_expression_state( next, &next_count, pos + 1 );
++                    break;
++                case '"': /* DOS_DOT matches a dot or the end of the name. */
++                    if (end) continue;
++                    if (ch == '.') add_expression_state( next, &next_count, pos + 1 );
++                    break;
++                case '?':
++                    if (!end) add_expression_state( next, &next_count, pos + 1 );
++                    break;
++                default:
++                    if (ignore_case && uppercase_expression) token = name_expression_upcase( token, upcase );
++                    if (!end && token == comparison) add_expression_state( next, &next_count, pos + 1 );
++                    break;
++                }
++                break;
++            }
++        }
++
++        swap = current;
++        current = next;
++        next = swap;
++        count = next_count;
++    }
++
++    if (allocated) RtlFreeHeap( GetProcessHeap(), 0, allocated );
++    return matched;
++}
++
++/**************************************************************************
++ *    RtlIsNameInExpression   (NTDLL.@)
++ */
++BOOLEAN WINAPI RtlIsNameInExpression( const UNICODE_STRING *expression, const UNICODE_STRING *name,
++                                       BOOLEAN ignore_case, const WCHAR *upcase )
++{
++    return match_name_expression( expression, name, ignore_case, upcase, FALSE );
++}
++
++/**************************************************************************
++ *    RtlIsNameInUnUpcasedExpression   (NTDLL.@)
++ */
++BOOLEAN WINAPI RtlIsNameInUnUpcasedExpression( const UNICODE_STRING *expression, const UNICODE_STRING *name,
++                                               BOOLEAN ignore_case, const WCHAR *upcase )
++{
++    return match_name_expression( expression, name, ignore_case, upcase, TRUE );
++}
++
+
+ /**************************************************************************
+  *	RtlPrefixString   (NTDLL.@)
+diff --git a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
+--- a/dlls/ntdll/ntdll.spec
++++ b/dlls/ntdll/ntdll.spec
+@@ -871,6 +871,8 @@
+ @ stdcall -arch=x86_64 -norelay RtlIsEcCode(ptr)
+ @ stdcall RtlIsGenericTableEmpty(ptr)
+ # @ stub RtlIsGenericTableEmptyAvl
++@ stdcall RtlIsNameInExpression(ptr ptr long ptr)
++@ stdcall RtlIsNameInUnUpcasedExpression(ptr ptr long ptr)
+ @ stdcall RtlIsNameLegalDOS8Dot3(ptr ptr ptr)
+ @ stdcall RtlIsNormalizedString(long wstr long ptr)
+ @ stdcall RtlIsProcessorFeaturePresent(long)
+diff --git a/dlls/ntoskrnl.exe/ntoskrnl.c b/dlls/ntoskrnl.exe/ntoskrnl.c
+--- a/dlls/ntoskrnl.exe/ntoskrnl.c
++++ b/dlls/ntoskrnl.exe/ntoskrnl.c
+@@ -2542,14 +2542,16 @@
+     return status;
+ }
+
++NTSYSAPI BOOLEAN WINAPI RtlIsNameInExpression( const UNICODE_STRING *expression, const UNICODE_STRING *name,
++                                              BOOLEAN ignore_case, const WCHAR *upcase );
++
+ /***********************************************************************
+ *           FsRtlIsNameInExpression   (NTOSKRNL.EXE.@)
+ */
+ BOOLEAN WINAPI FsRtlIsNameInExpression(PUNICODE_STRING expression, PUNICODE_STRING name,
+                                        BOOLEAN ignore, PWCH upcase)
+ {
+-    FIXME("stub: %p %p %d %p\n", expression, name, ignore, upcase);
+-    return FALSE;
++    return RtlIsNameInExpression( expression, name, ignore, upcase );
+ }
+
+ /***********************************************************************

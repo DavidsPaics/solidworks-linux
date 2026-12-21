@@ -115,6 +115,7 @@ copy_tree() {  # real copies for data SOLIDWORKS writes to
 }
 link_tree "Program Files/SOLIDWORKS Corp/SOLIDWORKS"
 link_tree "Program Files/SOLIDWORKS Corp/eDrawings"
+link_tree "Program Files/Common Files/eDrawings2026"
 link_tree "Program Files/Common Files/SOLIDWORKS Shared"
 link_tree "Program Files/Common Files/Macrovision Shared"
 link_tree "Program Files (x86)/Common Files/SOLIDWORKS Shared"
