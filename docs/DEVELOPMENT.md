@@ -325,9 +325,15 @@ removed the last candidates (`WGL_ACCUM_BITS_ARB`). Patch 0062 fixes this. Good 
 
 ### Long sessions
 
-`wine_threadpool` threads and file descriptors grow while SOLIDWORKS is busy (about 10 threads per round of
-opening files, building a part and using dialogs). This is not a leak: Wine keeps idle pool threads for
-60 seconds. After 45 s without work the pool went from 127 to 14 threads. Compare numbers only after a rest.
+Test on 2026-12-22: 40 rounds in one session, each opening a part, an assembly and a drawing, rotating, using
+Mass Properties and Save As, and building a part. No round failed, but threads and file descriptors grew all
+the time, up to 709 threads. Wine's thread pool was the cause (patch 0063). How it was found:
+
+- `WINEDEBUG=+threadpool` showed new worker threads starting although the others were idle. The channel can
+  also be switched on in a running process, by changing the flag byte in front of the channel's name in ntdll.
+- Wine keeps idle pool threads for 60 seconds, so compare numbers at rest only after more than a minute.
+- At rest, SOLIDWORKS kept about 9 MB more per round. Most of the handles that stay open come from drawings,
+  about 5 for each one opened. This has not been investigated further.
 
 ### File dialogs
 
