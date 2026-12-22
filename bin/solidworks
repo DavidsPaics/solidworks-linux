@@ -5,6 +5,7 @@
 # Environment:
 #   SWL_DEBUG=1     verbose Wine log (err+all, seh, loaddll) in $SWL_LOGS
 #   WINEDEBUG=...   explicit Wine debug channels
+#   SWL_THEME=...   light or dark Open and Save dialogs (default: the desktop's setting)
 #   solidworks --install-desktop   add a menu entry and open SOLIDWORKS files with this launcher
 #   solidworks --edrawings [file]  open the standalone eDrawings Viewer
 set -euo pipefail
@@ -79,6 +80,7 @@ done
 mkdir -p -- "$SWL_DATA" "$SWL_LOGS"
 swl_check_screen_layout
 swl_sync_dpi
+swl_sync_theme
 swl_prepare_webview2_runtime
 
 build_edrawings_startup() (

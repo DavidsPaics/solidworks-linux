@@ -133,6 +133,29 @@ swl_sync_dpi
             subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, check=True)
             self.assertEqual(trace.read_text().splitlines(), ["120", "120", "-k", "-w"])
 
+    def test_file_dialogs_follow_the_desktop_theme(self):
+        script = r'''
+source lib/common.sh
+timeout() { [[ -n "$PORTAL" ]] && printf 'v v u %s\n' "$PORTAL"; }
+wine() { printf '%s\n' "$*" >> "$TRACE"; }
+swl_sync_theme
+'''
+        dark = '[Software\\\\Wine\\\\File Dialogs] 1\n#time=1\n"DarkMode"=dword:00000001\n'
+        # desktop answer, SWL_THEME, registry, value written (None = left alone)
+        for portal, theme, registry, written in (
+            ("1", "", "", "1"), ("1", "", dark, None), ("2", "", dark, "0"), ("0", "", "", None),
+            ("", "", dark, None), ("1", "light", dark, "0"), ("", "dark", "", "1"), ("1", "blue", "", None),
+        ):
+            with self.subTest(portal=portal, theme=theme, registry=registry), tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "user.reg").write_text(registry)
+                trace = Path(tmp) / "trace"
+                subprocess.run(["bash", "-ec", script], cwd=REPO, capture_output=True, check=True,
+                               env=os.environ | {"WINEPREFIX": tmp, "TRACE": str(trace), "SWL_GPU": "all",
+                                                 "PORTAL": portal, "SWL_THEME": theme})
+                commands = trace.read_text().splitlines() if trace.exists() else []
+                self.assertEqual(commands, [] if written is None else [
+                    rf"reg add HKCU\Software\Wine\File Dialogs /v DarkMode /t REG_DWORD /d {written} /f"])
+
     def test_winepath_failure_stops_launch_and_success_preserves_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -143,6 +166,7 @@ swl_sync_dpi
 swl_use_wine() { :; }
 swl_check_screen_layout() { echo layout >> "$ORDER"; }
 swl_sync_dpi() { echo dpi >> "$ORDER"; }
+swl_sync_theme() { :; }
 swl_prepare_webview2_runtime() { :; }
 swl_gl_identity() { :; }
 swl_gst_registry() { :; }

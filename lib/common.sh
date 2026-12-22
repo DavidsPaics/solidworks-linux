@@ -306,6 +306,33 @@ swl_sync_dpi() {
     if wineserver -k 2>/dev/null; then wineserver -w; fi
 }
 
+# Let the Open and Save dialogs follow the desktop's light or dark setting (patch 0060), as on Windows.
+# SWL_THEME=light or SWL_THEME=dark overrides the desktop.
+swl_sync_theme() {
+    local theme="${SWL_THEME:-}" dark cur
+    if [[ -z "$theme" ]]; then
+        # The desktop portal answers 1 for dark, 2 for light and 0 for no preference.
+        case "$(timeout 3 busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop \
+                org.freedesktop.portal.Settings Read ss org.freedesktop.appearance color-scheme 2>/dev/null)" in
+            *"u 1") theme=dark ;;
+            *"u 0"|*"u 2") theme=light ;;
+            *) return 0 ;;
+        esac
+    fi
+    case "$theme" in
+        dark) dark=1 ;;
+        light) dark=0 ;;
+        *) swl_warn "SWL_THEME must be light or dark, not '$theme'"; return 0 ;;
+    esac
+    cur=$(awk '/^\[Software\\\\Wine\\\\File Dialogs\]/{s=1;next} /^\[/{s=0}
+               s && /^"DarkMode"=dword:/{sub(/.*dword:0*/,""); print $0 + 0; exit}' \
+          "$WINEPREFIX/user.reg" 2>/dev/null || true)
+    [[ "${cur:-0}" == "$dark" ]] && return 0
+    swl_log "using $theme file dialogs"
+    WINEDEBUG=-all wine reg add 'HKCU\Software\Wine\File Dialogs' /v DarkMode /t REG_DWORD /d "$dark" /f \
+        >/dev/null 2>&1 || true
+}
+
 # Present the GPU to SOLIDWORKS with the vendor/renderer strings the vendor's Windows driver uses
 # (Mesa: "AMD" / "AMD Radeon RX 9060 XT (radeonsi, gfx1200, ...)"; Windows: "ATI Technologies Inc." /
 # "AMD Radeon RX 9060 XT"). SOLIDWORKS keys its graphics allow-list and RealView on these strings.
