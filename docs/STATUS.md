@@ -22,6 +22,7 @@ Linux container.
 | Start SOLIDWORKS without visual bugs | Works, apart from the UI problems listed below |
 | Open, view and model parts (sketch, extrude, revolve, sweep, loft, patterns, sheet metal) | Works |
 | Save SLDPRT and export (STEP, IGES, Parasolid, STL, PDF, DWG, …) to the Linux file system | Works |
+| Open and Save As dialogs | Work. They stay above the main window and get the focus back after alt-tab (patches 0037, 0038). SOLIDWORKS' own controls (Quick Filter, Mode, Configurations) don't appear, see [DEVELOPMENT.md](DEVELOPMENT.md) |
 | Large assemblies | Works (tested with the ShellEco car assembly, copy route) |
 | Drawings | Works |
 | RealView | Works (needs the GPU identity the launcher sets, see [FIXES.md](FIXES.md)) |

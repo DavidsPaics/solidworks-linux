@@ -11,7 +11,7 @@ real cursor and needs write access to /dev/uinput.
 Commands: move X Y | down [btn] | up [btn] | click X Y [btn] | dclick X Y | drag X1 Y1 X2 Y2 [btn]
           | wheel N (positive = away from user) | quit   btn: left|right|middle
           | key NAME[+NAME...]  e.g. key enter, key ctrl+a, key shift+tab, key esc
-          | type TEXT           letters, digits, space and . , - / = ; ' (US key positions)
+          | type TEXT           letters, digits, space and US-layout symbols (\\ : _ ( ) ...)
 The keyboard is a second virtual device, created at the first key or type command. It types
 by key position, so the desktop's layout applies: digits and . , - are the same in most layouts.
 
@@ -34,14 +34,21 @@ KEYS = {"esc": 1, "escape": 1, "minus": 12, "equal": 13, "backspace": 14, "tab":
         "return": 28, "ctrl": 29, "semicolon": 39, "apostrophe": 40, "shift": 42, "comma": 51,
         "dot": 52, "slash": 53, "alt": 56, "space": 57, "home": 102, "up": 103, "pageup": 104,
         "left": 105, "right": 106, "end": 107, "down": 108, "pagedown": 109, "insert": 110,
-        "delete": 111, "kpenter": 96}
+        "delete": 111, "kpenter": 96, "leftbrace": 26, "rightbrace": 27, "grave": 41,
+        "backslash": 43}
 KEYS.update({str(d): 2 + (d - 1) % 10 for d in range(10)})
 KEYS.update({f"f{n}": 58 + n for n in range(1, 11)})
 KEYS.update({"f11": 87, "f12": 88})
 for row, first in (("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)):
     KEYS.update({c: first + i for i, c in enumerate(row)})
 CHARS = {" ": "space", ".": "dot", ",": "comma", "-": "minus", "/": "slash", "=": "equal",
-         ";": "semicolon", "'": "apostrophe"}
+         ";": "semicolon", "'": "apostrophe", "\\": "backslash", "[": "leftbrace",
+         "]": "rightbrace", "`": "grave"}
+# characters typed with shift on a US layout
+SHIFTED = {":": "semicolon", "_": "minus", "+": "equal", "?": "slash", '"': "apostrophe", "<": "comma",
+           ">": "dot", "|": "backslash", "{": "leftbrace", "}": "rightbrace", "~": "grave",
+           "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9",
+           ")": "0"}
 
 
 def key_codes(chord):
@@ -166,6 +173,9 @@ def serve(commands, ui, width, height, make_keyboard=None):
                 text = line.split(None, 1)[1].rstrip("\n") if len(args) > 1 else ""
                 chords = []
                 for ch in text:
+                    if ch in SHIFTED:
+                        chords.append(["shift", SHIFTED[ch]])
+                        continue
                     name = CHARS.get(ch, ch.lower())
                     chords.append(["shift", name] if ch.isalpha() and ch.isupper() else [name])
                 codes = [[KEYS[n] for n in chord] for chord in chords]  # validate all before typing

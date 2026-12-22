@@ -124,7 +124,7 @@ class UInput:
                             raise
                         time.sleep(0.01)
                 with os.fdopen(writer, "w") as commands:
-                    commands.write("type 1é\nkey ctrl+a\ntype 2.5\nkey bogus\nquit\n")
+                    commands.write("type 1é\nkey ctrl+a\ntype 2.5\nkey bogus\ntype Z:\\_\nquit\n")
                 stdout, stderr = process.communicate(timeout=10)
             finally:
                 if process.poll() is None:
@@ -136,5 +136,8 @@ class UInput:
             "started", "started",
             "1 29 1", "1 30 1", "1 30 0", "1 29 0",
             "1 3 1", "1 3 0", "1 52 1", "1 52 0", "1 6 1", "1 6 0",
+            # Z (shift+z), : (shift+semicolon), backslash, _ (shift+minus)
+            "1 42 1", "1 44 1", "1 44 0", "1 42 0", "1 42 1", "1 39 1", "1 39 0", "1 42 0",
+            "1 43 1", "1 43 0", "1 42 1", "1 12 1", "1 12 0", "1 42 0",
             "closed", "closed",
         ])

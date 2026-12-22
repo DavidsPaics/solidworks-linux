@@ -1,0 +1,27 @@
+Subject: winex11: Activate the last active popup when the WM activates a disabled window
+
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -1860,6 +1860,21 @@
+     {
+         HWND new_foreground = hwnd_from_window( thread_data->display, thread_data->current_state.net_active_window );
+ 
++        /* When the WM activates a window that is disabled by a modal popup, for instance after
++         * alt-tab or a taskbar click, Windows activates the window's last active popup instead. */
++        if (new_foreground && !NtUserIsWindowEnabled( new_foreground ))
++        {
++            HWND popup = NtUserGetLastActivePopup( new_foreground );
++
++            if (popup && popup != new_foreground && NtUserIsWindowEnabled( popup ) &&
++                (NtUserGetWindowLongW( popup, GWL_STYLE ) & WS_VISIBLE))
++            {
++                TRACE( "WM activated disabled %p, using its popup %p\n", new_foreground, popup );
++                set_net_active_window( popup, new_foreground );
++                new_foreground = popup;
++            }
++        }
++
+         /* A WM can also activate an X window through _NET_ACTIVE_WINDOW after
+          * we declined WM_TAKE_FOCUS. Keep the existing foreground in that case. */
+         if (new_foreground && new_foreground != old_foreground)

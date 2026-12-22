@@ -50,10 +50,12 @@ so no sudo is needed (`$SWL_DATA/venv/bin/pip install evdev`). On a 125 % deskto
 `SWL_XSCALE=1.25 SWL_LOGICAL=2048x1280` (logical size from `kscreen-doctor -o`). Ribbon tooltips only
 appear when the pointer moves onto a button in small steps, as a hand does; a single jump shows none. It moves
 the real cursor, so nobody may use the mouse while a test runs. The same server types: `key enter`,
-`key ctrl+a`, `key shift+tab`, `type 25.4` (a second uinput device, created at the first key; it types by
-key position, so the desktop's keyboard layout applies). Before sending keys, check that SOLIDWORKS is the
-active window (`xdotool getactivewindow getwindowname`): keys go to whatever window has focus, and an Esc
-that lands in a terminal can interrupt the program running there. Helpers: `tests/xwin.sh` (list,
+`key ctrl+a`, `key shift+tab`, `type 25.4`, `type Z:\home\user\a_b.SLDPRT` (a second uinput device, created at
+the first key; it types by key position with US-layout shift symbols, so the desktop's keyboard layout
+applies; a line with a character it can't type is refused whole). Before sending keys, check that
+SOLIDWORKS is the active window: keys go to whatever window has focus, and an Esc that lands in a
+terminal can interrupt the program running there. SOLIDWORKS' dialogs have other titles, so check the
+X class (`xprop -id "$(xdotool getactivewindow)" WM_CLASS` is `"sldworks.exe"`) rather than the title. Helpers: `tests/xwin.sh` (list,
 screenshot, click windows) and `tests/swui.sh` (SOLIDWORKS-specific waits and clicks).
 
 Run `tests/xwin.sh list` to see the X11 window IDs, dimensions, and origins. `source tests/swui.sh`
@@ -208,6 +210,17 @@ Further checks on 2026-12-22, all on the Intel laptop:
 - **Modify box opened by a script.** With "Input Value On Dimension Creation" on, `AddDimension2`
   called from a script opens the Modify box and waits. The main window is then disabled but keeps the
   keyboard focus, and the box is inactive until clicked. Interactive dimensioning is not affected.
+  The same state followed any window manager activation of a window disabled by a modal dialog
+  (Save As, alt-tab, taskbar). Patch 0037 fixes that when the dialog had been active. A box that was
+  never active is not anyone's "last active popup", so this script case remains.
+- **Dialogs owned through a hidden frame.** SOLIDWORKS' Save As and Open dialogs are owned by a hidden
+  `AfxMDIFrame140u` window, which the main window owns. The dialog's modal loop therefore disables the
+  hidden frame, not the main window, and the main window stays clickable, as on Windows. Before patch
+  0038, clicking the main window buried the dialog.
+- **Exit crash, seen once.** After using the Save As dialog, quitting through the API left a
+  `<defunct>` SLDWORKS.exe with 140 threads. The log had `virtual_setup_exception stack overflow` on
+  the main thread, then page faults executing at an unmapped address in four other threads.
+  `kill -9` was needed. The next session, with the same steps, exited cleanly.
 - **SOLIDWORKS Plastics classes.** At start-up Plastics asks for the COM classes SimpoeEmptyActiveX
   `{CB957663-…}` (`SimpoeEmptyActiveXx64.ocx`) and SimpoeEmptyExe32 `{F2D99499-…}`. Neither is registered.
   The OCX's own `DllRegisterServer` writes other class IDs (`{1D414804-…}`, `{6BBC57AF-…}`), so this
