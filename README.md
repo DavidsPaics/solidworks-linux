@@ -1,16 +1,16 @@
 # solidworks-linux
 
-**Run SOLIDWORKS 2026 natively on Linux with a patched build of Wine** — no virtual machine and no
-GPU passthrough. SOLIDWORKS draws with your GPU through the normal Linux OpenGL driver; this project
-carries the Wine source patches it needs to install and run.
+Run SOLIDWORKS 2026 on Linux with a patched build of Wine. There is no virtual machine: SOLIDWORKS uses
+your GPU through the normal Linux OpenGL driver.
 
 [![License: MIT / LGPL-2.1](https://img.shields.io/badge/license-MIT%20%2F%20LGPL--2.1-blue.svg)](#license)
-&nbsp;·&nbsp; Wine 11.23 &nbsp;·&nbsp; tested on Fedora 45 and Arch Linux
 
-`install.sh` takes the SOLIDWORKS installer (`SolidWorksSetup2026.exe`) and your serial number,
-builds the patched Wine, downloads and installs SOLIDWORKS with it, and adds a menu entry — no
-Windows required. If SOLIDWORKS is already installed on a Windows partition of the same computer,
-it can be copied from there instead.
+![A Simulation stress plot in SOLIDWORKS 2026 on Fedora](docs/images/solidworks.png)
+
+`install.sh` needs the SOLIDWORKS installer (`SolidWorksSetup2026.exe`) and your serial number. It builds
+the patched Wine, downloads and installs SOLIDWORKS, and adds it to your application menu. You don't need
+Windows. If SOLIDWORKS is already installed on a Windows partition of the same computer, you can copy it
+from there instead.
 
 > Not affiliated with or endorsed by Dassault Systèmes. SOLIDWORKS is a trademark of Dassault Systèmes.
 > You need your own SOLIDWORKS licence; nothing here bypasses or changes licensing.
@@ -18,12 +18,12 @@ it can be copied from there instead.
 
 ## Contents
 
-- [Status](#status) — what works, and the known problems
-- [Requirements](#requirements)
-- [Getting the installer](#getting-the-installer)
-- [Install](#install) (or [install by copying from a Windows partition](#install-by-copying-from-a-windows-partition))
-- [Options](#options) and [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [How it works](docs/APPROACH.md) and the [full list of changes](docs/FIXES.md)
+- [Status](#status): what works and what doesn't
+- [Requirements](#requirements) and [getting the installer](#getting-the-installer)
+- [Install](#install), or [copy from a Windows partition](#install-by-copying-from-a-windows-partition)
+- [Options](#options), [uninstall](#uninstall) and [troubleshooting](docs/TROUBLESHOOTING.md)
+- [How it works](docs/APPROACH.md) and [every change to Wine, with the reason](docs/FIXES.md)
+- [Contributing](CONTRIBUTING.md): what a pull request needs, including screenshots
 
 ## Status
 
@@ -33,8 +33,10 @@ work. All 59 scripted feature checks pass (`tests/run-api-sweep.sh`).
 
 Known problems (details in [docs/STATUS.md](docs/STATUS.md)):
 
-- Very short clicks on ribbon buttons were sometimes ignored on the Arch Linux/AMD computer; not seen on the Fedora/Intel laptop.
-- SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work. The 3DEXPERIENCE sign-in page opens, but signing in and the PDM connector haven't been tested.
+- SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work.
+- The 3DEXPERIENCE sign-in page opens, but signing in and the PDM connector haven't been tested.
+- On the Arch Linux computer, very short clicks on ribbon buttons were sometimes ignored. This has not
+  happened on the Fedora laptop.
 
 Tested on Fedora 45 (KDE, Intel + NVIDIA laptop) with the installer, and on Arch Linux (KDE, AMD)
 with a copy of a Windows install.
@@ -81,9 +83,9 @@ What happens:
    installed system-wide.
 3. A Wine prefix is created with .NET Framework 4.8, the Visual C++ runtime and MSXML.
 4. The script starts the SOLIDWORKS Installation Manager and fills in its pages ("Download only",
-   your serial). On the summary page, read the licence agreement in
-   the Installation Manager window, tick "I accept" and press "Download Now". `--accept-eula`
-   skips this stop if you accept the agreement. The download then runs by itself.
+   your serial). On the summary page, read the licence agreement, tick "I accept" and press
+   "Download Now". If you accept the agreement, `--accept-eula` skips this stop. The download then
+   runs by itself.
 5. Enter the folder for the downloaded SOLIDWORKS version. The installer lists complete media
    folders it finds in the usual download locations. It installs SOLIDWORKS, eDrawings, VBA,
    Toolbox and the sign-in components from the folder you select.
@@ -98,14 +100,14 @@ prepared prefix and selected media when they still match the installation.
 
 If you already have the installation files, pass the media folder directly. This works with
 Installation Manager downloads (`swwi/data/solidworks.msi`) and offline media
-(`SOLIDWORKS/SolidWorks.Msi`, including under `64bit/`). You can also run this without a terminal.
-Set `SW_SERIAL_FILE` to a private file containing your serial number for a noninteractive install.
+(`SOLIDWORKS/SolidWorks.Msi`, including under `64bit/`). To install without being asked for the serial
+number, put it in a private file and set `SW_SERIAL_FILE` to its path.
 
 ```bash
 ./install.sh --media "$HOME/Downloads/SOLIDWORKS Downloads/SOLIDWORKS 2026 SP05.4"
 ```
 
-Pass the setup executable as well to remember this media folder for retries with that executable.
+If you also pass the setup executable, later runs with that executable use the same media folder.
 
 ### First start
 
@@ -135,7 +137,7 @@ scripts/03b-install-from-media.sh ~/Downloads/"SOLIDWORKS Downloads"/"SOLIDWORKS
 
 ### View a part or drawing in eDrawings
 
-Open the installed eDrawings Viewer through the same Wine prefix and WebView2 configuration.
+The eDrawings Viewer is installed with SOLIDWORKS and has its own command:
 
 ```bash
 bin/solidworks --edrawings "$HOME/Documents/part.SLDPRT"
@@ -180,6 +182,8 @@ The downloaded installation files are in `~/Downloads/SOLIDWORKS Downloads/`.
 | `SWL_DATA` | where Wine, the prefix and the logs go (default `~/.local/share/solidworks-linux`) |
 | `SWL_GPU=nvidia` | on a laptop with an integrated GPU and an NVIDIA GPU, draw on the NVIDIA GPU. By default the integrated GPU is used so the NVIDIA GPU can sleep |
 | `SWL_DPI=144` | set the UI scale (default: your desktop's `Xft.dpi`) |
+| `SWL_THEME=light` or `dark` | set the theme of the Open and Save As dialogs (default: your desktop's) |
+| `SWL_PERF_PIPELINE=0` or `1` | turn SOLIDWORKS' newer renderer off or on (default: on, then whatever is set in SOLIDWORKS' options) |
 | `SWL_DEBUG=1` | write a detailed Wine log to `$SWL_DATA/logs` |
 | `SWL_WEBVIEW2_DIR` | use an unpacked x64 WebView2 runtime directory containing `msedgewebview2.exe` |
 
