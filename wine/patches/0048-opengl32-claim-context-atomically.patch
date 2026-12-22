@@ -1,0 +1,53 @@
+Subject: opengl32: Claim a context atomically in wglMakeContextCurrentARB
+
+On Windows wglMakeCurrent fails with ERROR_BUSY while the context is current in another
+thread. Wine checked the owner thread before making the context current and recorded it
+afterwards, without a lock, so two threads could both pass the check; the second
+glXMakeContextCurrent then got a BadAccess X error, which ends the process. It also cleared
+the owner when a thread made the context it already had current again, so another thread
+could take a context that was still current. SOLIDWORKS died that way ("X Error of failed
+request: BadAccess, X_GLXMakeContextCurrent") during Save As while a Simulation animation
+was playing.
+
+The owner is now claimed with InterlockedCompareExchange before the host call and given
+back if that fails, and a context made current again stays owned.
+
+diff --git a/dlls/opengl32/wgl.c b/dlls/opengl32/wgl.c
+--- a/dlls/opengl32/wgl.c
++++ b/dlls/opengl32/wgl.c
+@@ -1146,23 +1146,30 @@
+     TEB *teb = NtCurrentTeb();
+     struct wglMakeContextCurrentARB_params args = { .teb = teb, .hDrawDC = draw_hdc, .hReadDC = read_hdc };
+     struct opengl_client_context *context = NULL, *previous = opengl_client_context_from_handle( teb->glCurrentRC );
++    DWORD tid = GetCurrentThreadId(), owner = 0;
+     NTSTATUS status;
+ 
+     TRACE( "draw_hdc %p, read_hdc %p, handle %p\n", draw_hdc, read_hdc, handle );
+ 
+     if (!get_context_from_handle( handle, &args.hglrc )) return FALSE;
++    /* claim the context before making it current: a thread trying at the same time must get
++     * ERROR_BUSY, or both make it current and the host fails (GLX: a fatal BadAccess error) */
+     if ((context = opengl_client_context_from_handle( handle )) &&
+-        context->current_tid && context->current_tid != GetCurrentThreadId())
++        (owner = InterlockedCompareExchange( (LONG *)&context->current_tid, tid, 0 )) && owner != tid)
+     {
+         SetLastError( ERROR_BUSY );
+         return FALSE;
+     }
+ 
+     if ((status = UNIX_CALL( wglMakeContextCurrentARB, &args ))) WARN( "wglMakeContextCurrentARB returned %#lx\n", status );
+-    if (status || !args.ret) return FALSE;
+-
+-    if (context) context->current_tid = GetCurrentThreadId();
+-    if (previous) previous->current_tid = 0;
++    if (status || !args.ret)
++    {
++        if (context && !owner) InterlockedExchange( (LONG *)&context->current_tid, 0 );
++        return FALSE;
++    }
++
++    /* a context made current again in the same thread stays owned by it */
++    if (previous && previous != context) InterlockedExchange( (LONG *)&previous->current_tid, 0 );
+     teb->glCurrentRC = handle;
+     teb->glReserved1[0] = draw_hdc;
+     teb->glReserved1[1] = read_hdc;

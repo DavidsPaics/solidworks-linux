@@ -101,6 +101,7 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o comstale.exe "$repo/tests/native/comstale.c" -lole32 -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o siblingshow.exe "$repo/tests/native/siblingshow.c" -lcomctl32 -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o ownerthread.exe "$repo/tests/native/ownerthread.c" -luser32
+    x86_64-w64-mingw32-gcc -O2 -Wall -o glbusy.exe "$repo/tests/native/glbusy.c" -lopengl32 -lgdi32 -luser32
     timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
         set -e
         "$1" ./test_winrecover.exe
@@ -115,6 +116,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 60s "$1" ./comstale.exe
         timeout --kill-after=3s 60s "$1" ./siblingshow.exe
         timeout --kill-after=3s 60s "$1" ./ownerthread.exe
+        timeout --kill-after=3s 60s "$1" ./glbusy.exe
     ' bash "$wine"
 else
     # Initialize without a display so Wine's first-run windows never reach the kiosk shell.

@@ -387,6 +387,14 @@ unversioned class on Windows.
 
 Its MSI fails with error 1627. Run it with `WINEDEBUG=+msi` and look for the failing action.
 
+### Simulation animation: Save as AVI (open)
+
+Simulation results → Animate → Save as AVI file writes the AVI from a worker thread. `DgxPost.dll` uses `AVIFileOpenW`, `AVIMakeCompressedStream` (default "DIB ", uncompressed) and `AVIStreamWrite` with 16-bit 2560×1401 frames, about 70 MB for the default 5 frames. Options... is Wine's `AVISaveOptions` with its own "Video Compression" dialog; for it SOLIDWORKS creates a temporary `F<digits>.avi` in its working directory.
+
+The open problem: twice, the first Play with Save as AVI ticked in a newly opened Animation PropertyManager wrote nothing. The PropertyManager stayed with only Stop enabled. Probes on timers, thread creation and the AVIFile calls showed no worker thread and no AVIFile call, and the UI thread was idle in its message loop. Stop, then Play again, wrote the file every time, with or without Options... first. Not yet traced to a Wine call.
+
+The AVI path box was empty in a study loaded from a copy saved with "Do you want to copy result files?" → No. Play then shows "File path cannot be empty". In a study created in the same session it was pre-filled. This looks like SOLIDWORKS' own behaviour; not checked on Windows.
+
 ### Per-document windows
 
 On Windows, each open document has its own Ctrl+Tab, Alt+Tab and taskbar entry. Not started.
