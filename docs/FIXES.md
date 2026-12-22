@@ -55,6 +55,8 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0054 | winex11 | Ctrl+Backspace arrives as a plain backspace, which text boxes ignore while Ctrl is down | The X11 driver now gives Windows' characters for Ctrl+Backspace (0x7f) and Ctrl+Enter (line feed). Ctrl+Space also works with NumLock or CapsLock on. Test: `inputux.c` |
 | 0055 | riched20 | (with 0054) Ctrl+Backspace would insert a box character in rich-edit controls such as the Modify box | The character is ignored; the key press already deletes the word |
 | 0056 | shell32 | File names and dates are cut off in the Open and Save As lists | Left-aligned names, types and dates, with widths that show a full date in the default dialog size |
+| 0057 | comctl32_v6 | Material dialog: a black bar under the search box | SOLIDWORKS fills that area with the material tree's `TVM_GETBKCOLOR`. A v6 tree view on Windows 11 returns the colour it uses; Wine returned -1, which paints black (on Windows too). Test: `tests/native/dlghost.c` |
+| 0058 | comdlg32 | Open dialog: Quick Filter, Mode, Configuration, Display State and References are missing | SOLIDWORKS makes room for its controls by shrinking the `DUIViewWndClassName` and `DirectUIHWND` windows around the file list, in `WM_SIZE` after the first `OnFolderChange` event. Wine had neither window and sent no such message. Test: `tests/native/dlghost.c` |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 
