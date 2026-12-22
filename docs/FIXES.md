@@ -133,8 +133,10 @@ so the simulated reboot can finish safely.
 
 Understands both the Installation Manager's download folder (`swwi/data/solidworks.msi`, `PreReqs/`, one
 folder per product) and an administrative image (`SOLIDWORKS/SolidWorks.Msi`). Default products: CEF,
-Login Manager, VBA 7.1, SOLIDWORKS and eDrawings. Add-ins are installed when named on the command line
-(`flow plastics cam exchange marketplace visualize`).
+Login Manager, VBA 7.1, SOLIDWORKS, eDrawings, Flow Simulation and Plastics, as far as the media has them
+(`SWL_ADDINS=0` or `install.sh --no-addins` leaves out the last two). If a default product other than
+SOLIDWORKS fails to install, the script warns and continues. The others are installed when named on the
+command line (`cam exchange marketplace visualize`).
 
 Changes applied to a copy of the SOLIDWORKS MSI with `msibuild`, and how it is run:
 
@@ -176,9 +178,13 @@ and `SWRegTlb` tables, because SOLIDWORKS' own `SWRegistration` action fails par
 - Type libraries for win64 as well (the MSI registers them for win32 only). The script builds
   `scripts/swregister-helper.c` with the 64-bit MinGW compiler for component lookup and type-library
   registration.
-- The add-in entries the Installation Manager normally writes (`HKLM\Software\SolidWorks\AddIns`) for
-  Simulation, Motion and Toolbox Library. Simulation's own `DllRegisterServer` needs a running
-  SOLIDWORKS, so its COM class is written directly.
+- Simulation's COM class and its entry in `HKLM\Software\SolidWorks\SOLIDWORKS 2026\Applications`, because
+  its own `DllRegisterServer` needs a running SOLIDWORKS. The MSI usually writes both already.
+
+Until 2026-12-22 the script also wrote entries for Simulation (under a class ID that does not exist on
+Windows), Motion and Toolbox Library in `HKLM\Software\SolidWorks\AddIns`, so *Tools > Add-ins* listed them
+two or three times. `config/wine-tweaks.reg` removes those entries; rerunning `install.sh` applies it. The
+remaining entries match a Windows installation.
 
 `scripts/04-populate-prefix.sh --no-copy` also substitutes Tahoma for Segoe UI when the prefix has no Segoe UI
 font (installer route: no Windows to copy fonts from); otherwise some panes fall back to a serif font.
