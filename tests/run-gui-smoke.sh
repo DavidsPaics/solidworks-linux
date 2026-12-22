@@ -104,6 +104,8 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o glbusy.exe "$repo/tests/native/glbusy.c" -lopengl32 -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o msvcenc.exe "$repo/tests/native/msvcenc.c" -lmsvfw32 -lavifil32 -lole32
     x86_64-w64-mingw32-gcc -O2 -Wall -o gldib16.exe "$repo/tests/native/gldib16.c" -lopengl32 -lgdi32
+    x86_64-w64-mingw32-gcc -O2 -Wall -o inputux.exe "$repo/tests/native/inputux.c" -luser32
+    x86_64-w64-mingw32-gcc -O2 -Wall -o savename.exe "$repo/tests/native/savename.c" -lole32 -luuid -luser32
     timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
         set -e
         "$1" ./test_winrecover.exe
@@ -121,6 +123,8 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 60s "$1" ./glbusy.exe
         timeout --kill-after=3s 120s "$1" ./msvcenc.exe
         timeout --kill-after=3s 60s "$1" ./gldib16.exe
+        timeout --kill-after=3s 60s "$1" ./inputux.exe
+        timeout --kill-after=3s 60s "$1" ./savename.exe
     ' bash "$wine"
 else
     # Initialize without a display so Wine's first-run windows never reach the kiosk shell.

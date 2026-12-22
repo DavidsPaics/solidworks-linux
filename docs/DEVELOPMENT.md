@@ -420,6 +420,12 @@ Still open: twice, the first Play with Save as AVI ticked in a newly opened Anim
 
 The AVI path box was empty in a study loaded from a file; Play then shows "File path cannot be empty". In a study created in the same session it was pre-filled. This looks like SOLIDWORKS' own behaviour; not checked on Windows.
 
+### Checked UX oddities that are not Wine bugs
+
+- Mass Properties and Equations open in the top-left corner the first time. SOLIDWORKS shows them at the template's (0, 0) itself; Wine creates them hidden there, as Windows does. The position is remembered per dialog under `HKCU\Software\SolidWorks\SOLIDWORKS 2026\User Interface\Dialogs` (`ui..._c` values).
+- The "Distance" tooltip stays over the Modify box while typing: it is a tracking tooltip, which SOLIDWORKS has to hide.
+- Seen once, not reproduced: old ribbon pixels over the feature tree after opening a part, when the CommandManager had been undocked and docked again.
+
 ### Per-document windows
 
 On Windows, each open document has its own Ctrl+Tab, Alt+Tab and taskbar entry. Not started.

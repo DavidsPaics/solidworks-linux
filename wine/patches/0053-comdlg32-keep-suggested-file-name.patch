@@ -1,0 +1,27 @@
+Subject: comdlg32: Keep the suggested file name after the first OnFolderChange event
+
+On Windows an item dialog isn't fully set up when that event is issued (see the comment in
+tests/itemdlg.c). SOLIDWORKS' handler empties the file name control there, so its Save As dialog
+opened without the document's name. Fill in the name again after the initial navigation, and
+select it so that typing replaces it.
+
+diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -2184,6 +2184,16 @@
+ 
+     ctrl_container_reparent(This, This->dlg_hwnd);
+     init_explorerbrowser(This);
++
++    /* On Windows the dialog isn't fully set up when the first OnFolderChange event is issued: what the
++     * application does to the file name control there has no effect. SOLIDWORKS clears it. */
++    if(This->set_filename &&
++       (hitem = GetDlgItem(This->dlg_hwnd, IDC_FILENAME)) )
++    {
++        SendMessageW(hitem, WM_SETTEXT, 0, (LPARAM)This->set_filename);
++        SendMessageW(hitem, EM_SETSEL, 0, -1);
++    }
++
+     init_toolbar(This, hwnd);
+     update_control_text(This);
+     update_layout(This);

@@ -1,0 +1,29 @@
+Subject: winex11: Translate Ctrl+Backspace to 0x7f and Ctrl+Enter to a line feed
+
+These are the characters of Windows' layouts and of win32u's built-in one. X11 has a plain
+backspace for the former, which edit controls ignore while Ctrl is down. Also let Ctrl+Space
+work with NumLock or CapsLock on.
+
+diff --git a/dlls/winex11.drv/keyboard.c b/dlls/winex11.drv/keyboard.c
+--- a/dlls/winex11.drv/keyboard.c
++++ b/dlls/winex11.drv/keyboard.c
+@@ -2870,9 +2870,18 @@
+     }
+ 
+     /* Ctrl-Space generates space on Windows */
+-    if (e.state == ControlMask && virtKey == VK_SPACE)
++    if ((e.state & ~(LockMask | NumLockMask)) == ControlMask && virtKey == VK_SPACE)
+     {
+         bufW[0] = ' ';
++        ret = 1;
++        goto found;
++    }
++
++    /* Ctrl-Backspace and Ctrl-Enter have their own characters on Windows, but not in X11 */
++    if ((e.state & ~(LockMask | NumLockMask)) == ControlMask &&
++        (virtKey == VK_BACK || virtKey == VK_RETURN))
++    {
++        bufW[0] = virtKey == VK_BACK ? 0x7f : '\n';
+         ret = 1;
+         goto found;
+     }
