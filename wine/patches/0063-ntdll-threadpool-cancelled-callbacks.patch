@@ -1,0 +1,23 @@
+Subject: ntdll: Don't count cancelled thread pool callbacks as busy workers
+
+tp_object_prio_queue() counts each queue entry in num_busy_workers, and the worker that runs it takes it off
+again. tp_object_cancel() removed the entry without doing so. Once the counter is too high, the pool starts a
+new thread for nearly every task, up to its limit of 500.
+
+SOLIDWORKS' graphics library cancels the rest of its work after each parallel calculation
+(WaitForThreadpoolWorkCallbacks with fCancelPendingCallbacks), so a session gained about 10 threads and
+40 file descriptors with every few files opened.
+
+diff --git a/dlls/ntdll/threadpool.c b/dlls/ntdll/threadpool.c
+--- a/dlls/ntdll/threadpool.c
++++ b/dlls/ntdll/threadpool.c
+@@ -2124,6 +2124,9 @@
+         pending_callbacks = object->num_pending_callbacks;
+         object->num_pending_callbacks = 0;
+         list_remove( &object->pool_entry );
++        /* tp_object_prio_queue() counted the queue entry as a busy worker */
++        assert( pool->num_busy_workers );
++        pool->num_busy_workers--;
+ 
+         if (object->type == TP_OBJECT_TYPE_WAIT)
+             object->u.wait.signaled = 0;
