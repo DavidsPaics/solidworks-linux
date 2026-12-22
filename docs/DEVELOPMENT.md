@@ -406,13 +406,15 @@ raw-input and OpenGL calls all returned the right values, and no exceptions were
 placement. In parts, the dimension lands at the click either way. `tests/dotnet/dimpos.cs` prints the
 sheet size, view outlines and dimension text positions.
 
-### Simulation animation: Save as AVI (open)
+### Simulation animation: Save as AVI
 
-Simulation results → Animate → Save as AVI file writes the AVI from a worker thread. `DgxPost.dll` uses `AVIFileOpenW`, `AVIMakeCompressedStream` (default "DIB ", uncompressed) and `AVIStreamWrite` with 16-bit 2560×1401 frames, about 70 MB for the default 5 frames. Options... is Wine's `AVISaveOptions` with its own "Video Compression" dialog; for it SOLIDWORKS creates a temporary `F<digits>.avi` in its working directory.
+Simulation results → Animate → Save as AVI file writes the AVI from a worker thread. `DSPOGL.dll` renders each frame with OpenGL into a 16-bit DIB section on a memory DC (`ChoosePixelFormat` flags 0x38, 16 color bits); `DgxPost.dll` then uses `AVIFileOpenW`, `AVIMakeCompressedStream` and `AVIStreamWrite`. After a fresh start the compressor is Microsoft Video 1 (`msvc`, quality 10000); after picking Full Frames in Options... it is "DIB " (about 70 MB for the default 5 frames). Fixed by patches 0049 and 0050. When checking a video, look at the frames (`ffmpeg -i x.avi -vf scale=640:-1,tile=2x3 -frames:v 1 x.png`): the black ones had the right size and format.
 
-The open problem: twice, the first Play with Save as AVI ticked in a newly opened Animation PropertyManager wrote nothing. The PropertyManager stayed with only Stop enabled. Probes on timers, thread creation and the AVIFile calls showed no worker thread and no AVIFile call, and the UI thread was idle in its message loop. Stop, then Play again, wrote the file every time, with or without Options... first. Not yet traced to a Wine call.
+If the writer fails, it shows its message box while holding a lock that the main window's painting needs, so SOLIDWORKS looks hung until the box is closed.
 
-The AVI path box was empty in a study loaded from a copy saved with "Do you want to copy result files?" → No. Play then shows "File path cannot be empty". In a study created in the same session it was pre-filled. This looks like SOLIDWORKS' own behaviour; not checked on Windows.
+Still open: twice, the first Play with Save as AVI ticked in a newly opened Animation PropertyManager wrote nothing and left only Stop enabled, with no worker thread and no AVIFile call. Stop, then Play again, wrote the file. Not seen in two first runs since (one with patch 0049, one with both).
+
+The AVI path box was empty in a study loaded from a file; Play then shows "File path cannot be empty". In a study created in the same session it was pre-filled. This looks like SOLIDWORKS' own behaviour; not checked on Windows.
 
 ### Per-document windows
 

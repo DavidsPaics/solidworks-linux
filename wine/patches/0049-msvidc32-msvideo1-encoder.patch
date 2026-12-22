@@ -1,0 +1,272 @@
+Subject: msvidc32: Add a Microsoft Video 1 encoder for 16-bit frames
+
+Windows' msvidc32 compresses as well as decompresses; Wine's only decompressed and answered
+every ICM_COMPRESS_* message with a FIXME. SOLIDWORKS Simulation (Animate > Save as AVI file)
+uses Microsoft Video 1 by default, so AVIStreamSetFormat failed with AVIERR_COMPRESSOR and
+SOLIDWORKS showed "Write Error" from its writer thread.
+
+The encoder takes 16-bit RGB555 frames (BI_RGB) and writes key frames of 1-, 2- and 8-colour
+4x4 blocks in the order the decoder reads them; the 2- and 8-colour fits are a small k-means.
+Quality picks the largest error a block may have before more colours are used (10000: one or
+two colours only where they are exact or eight are no better). Like the decoder, only whole 4x4 blocks are coded, so
+a 2560x1403 frame decodes as 2560x1400. ICM_GETINFO now reports VIDCF_QUALITY; default
+quality is 7500.
+
+diff --git a/dlls/msvidc32/msvideo1.c b/dlls/msvidc32/msvideo1.c
+--- a/dlls/msvidc32/msvideo1.c
++++ b/dlls/msvidc32/msvideo1.c
+@@ -531,6 +531,206 @@
+     return ICERR_OK;
+ }
+ 
++/* Encoder for 16-bit RGB555 input. Every frame is a key frame. Blocks are coded in the order the
++ * decoder above reads them: rows of 4x4 blocks from the first DIB row up, pixels within a block row
++ * by row, flag bits LSB first, a set bit selecting the first colour. Like the decoder, only whole
++ * blocks are coded: a frame of 553x17 pixels decodes as 552x16. */
++
++static int color_dist( WORD a, WORD b )
++{
++    int dr = ((a >> 10) & 0x1f) - ((b >> 10) & 0x1f);
++    int dg = ((a >> 5) & 0x1f) - ((b >> 5) & 0x1f);
++    int db = (a & 0x1f) - (b & 0x1f);
++    return dr * dr + dg * dg + db * db;
++}
++
++static WORD mean_color( const WORD *px, int n, unsigned int mask, int want )
++{
++    int i, count = 0, r = 0, g = 0, b = 0;
++
++    for (i = 0; i < n; i++)
++    {
++        if (!!(mask & (1u << i)) != want) continue;
++        r += (px[i] >> 10) & 0x1f;
++        g += (px[i] >> 5) & 0x1f;
++        b += px[i] & 0x1f;
++        count++;
++    }
++    if (!count) return 0;
++    return (((r + count / 2) / count) << 10) | (((g + count / 2) / count) << 5) | ((b + count / 2) / count);
++}
++
++/* Fits two colours to n pixels. Sets bit i of *mask when pixel i takes the first colour.
++ * Returns the summed squared error. */
++static int fit_two_colors( const WORD *px, int n, WORD *first, WORD *second, unsigned int *mask )
++{
++    int i, iter, d, best, far0 = 0, far1 = 0, err = 0;
++    WORD a, b;
++
++    for (i = 1, best = -1; i < n; i++) if ((d = color_dist( px[0], px[i] )) > best) { best = d; far1 = i; }
++    for (i = 0, best = -1; i < n; i++) if ((d = color_dist( px[far1], px[i] )) > best) { best = d; far0 = i; }
++    a = px[far0];
++    b = px[far1];
++
++    for (iter = 0; iter < 4; iter++)
++    {
++        *mask = 0;
++        for (i = 0; i < n; i++)
++            if (color_dist( px[i], a ) <= color_dist( px[i], b )) *mask |= 1u << i;
++        if (iter == 3) break;
++        if (*mask) a = mean_color( px, n, *mask, 1 );
++        if (*mask != (1u << n) - 1) b = mean_color( px, n, *mask, 0 );
++    }
++    for (i = 0; i < n; i++) err += color_dist( px[i], (*mask & (1u << i)) ? a : b );
++    *first = a;
++    *second = b;
++    return err;
++}
++
++static BYTE *put_le16( BYTE *dst, WORD v )
++{
++    *dst++ = v & 0xff;
++    *dst++ = v >> 8;
++    return dst;
++}
++
++static BYTE *encode_block_16bit( const WORD px[16], int threshold, BYTE *dst )
++{
++    unsigned int mask, qmask, flags;
++    int e1 = 0, e2, e8 = 0, i, q;
++    WORD mean, colors[8], tmp, qpx[4];
++
++    mean = mean_color( px, 16, 0xffff, 1 );
++    for (i = 0; i < 16; i++) e1 += color_dist( px[i], mean );
++    e2 = fit_two_colors( px, 16, &colors[0], &colors[1], &mask );
++
++    if (e1 <= threshold && ((mean | 0x8000) >> 8) != 0x84 && ((mean | 0x8000) >> 8) != 0x85 &&
++        ((mean | 0x8000) >> 8) != 0x86 && ((mean | 0x8000) >> 8) != 0x87)
++        return put_le16( dst, mean | 0x8000 );  /* 1 colour; 0x84-0x87 would read as a skip code */
++
++    if (e1 <= threshold)
++    {
++        colors[0] = colors[1] = mean;
++        mask = 0;
++    }
++    else if (e2 > threshold)
++    {
++        /* 8 colours: two per 2x2 quadrant */
++        flags = 0;
++        for (q = 0; q < 4; q++)
++        {
++            for (i = 0; i < 4; i++)
++                qpx[i] = px[((q >> 1) * 2 + (i >> 1)) * 4 + (q & 1) * 2 + (i & 1)];
++            e8 += fit_two_colors( qpx, 4, &colors[2 * q], &colors[2 * q + 1], &qmask );
++            for (i = 0; i < 4; i++)
++                if (qmask & (1u << i)) flags |= 1u << (((q >> 1) * 2 + (i >> 1)) * 4 + (q & 1) * 2 + (i & 1));
++        }
++        if (e8 < e2)
++        {
++            if (flags & 0x8000)  /* the top bit must be clear: swap the colours of the last quadrant */
++            {
++                tmp = colors[6]; colors[6] = colors[7]; colors[7] = tmp;
++                flags ^= 0xcc00;
++            }
++            dst = put_le16( dst, flags );
++            dst = put_le16( dst, colors[0] | 0x8000 );  /* marks the block as 8 colours */
++            for (i = 1; i < 8; i++) dst = put_le16( dst, colors[i] );
++            return dst;
++        }
++        fit_two_colors( px, 16, &colors[0], &colors[1], &mask );
++    }
++
++    /* 2 colours */
++    flags = mask;
++    if (flags & 0x8000)
++    {
++        tmp = colors[0]; colors[0] = colors[1]; colors[1] = tmp;
++        flags ^= 0xffff;
++    }
++    dst = put_le16( dst, flags );
++    dst = put_le16( dst, colors[0] );
++    return put_le16( dst, colors[1] );
++}
++
++static DWORD msvideo1_encode_16bit( int width, int height, const BYTE *src, int stride, BYTE *dst, int threshold )
++{
++    BYTE *p = dst;
++    WORD px[16];
++    int bx, by, x, y;
++
++    for (by = 0; by < height / 4; by++)
++    {
++        for (bx = 0; bx < width / 4; bx++)
++        {
++            for (y = 0; y < 4; y++)
++            {
++                const BYTE *row = src + (by * 4 + y) * stride + bx * 8;
++                for (x = 0; x < 4; x++) px[y * 4 + x] = LE_16( row + 2 * x ) & 0x7fff;
++            }
++            p = encode_block_16bit( px, threshold, p );
++        }
++    }
++    p = put_le16( p, 0 );  /* end of frame */
++    return p - dst;
++}
++
++static DWORD CRAM_MaxCompressedSize( const BITMAPINFOHEADER *in )
++{
++    return (in->biWidth / 4) * (in->biHeight / 4) * 18 + 2;
++}
++
++static BOOL CRAM_CanCompress( const BITMAPINFOHEADER *in )
++{
++    return in && in->biCompression == BI_RGB && in->biBitCount == 16 && in->biPlanes == 1 &&
++           in->biWidth >= 4 && in->biHeight >= 4;
++}
++
++static LRESULT CRAM_CompressQuery( const BITMAPINFO *in, const BITMAPINFO *out )
++{
++    if (!in || !CRAM_CanCompress( &in->bmiHeader )) return ICERR_BADFORMAT;
++    if (!out) return ICERR_OK;
++    if (compare_fourcc( out->bmiHeader.biCompression, CRAM_MAGIC ) &&
++        compare_fourcc( out->bmiHeader.biCompression, MSVC_MAGIC ) &&
++        compare_fourcc( out->bmiHeader.biCompression, WHAM_MAGIC ))
++        return ICERR_BADFORMAT;
++    if (out->bmiHeader.biBitCount != 16 || out->bmiHeader.biWidth != in->bmiHeader.biWidth ||
++        out->bmiHeader.biHeight != in->bmiHeader.biHeight)
++        return ICERR_BADFORMAT;
++    return ICERR_OK;
++}
++
++static LRESULT CRAM_CompressGetFormat( const BITMAPINFO *in, BITMAPINFO *out )
++{
++    if (!in || !CRAM_CanCompress( &in->bmiHeader )) return ICERR_BADFORMAT;
++    if (!out) return sizeof(BITMAPINFOHEADER);
++
++    out->bmiHeader = in->bmiHeader;
++    out->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
++    out->bmiHeader.biCompression = CRAM_MAGIC;
++    out->bmiHeader.biSizeImage = CRAM_MaxCompressedSize( &in->bmiHeader );
++    out->bmiHeader.biClrUsed = 0;
++    out->bmiHeader.biClrImportant = 0;
++    return ICERR_OK;
++}
++
++static LRESULT CRAM_Compress( const ICCOMPRESS *icc, DWORD size )
++{
++    const BITMAPINFOHEADER *in;
++    DWORD quality;
++
++    if (!icc || size < sizeof(*icc) || !icc->lpbiOutput || !icc->lpOutput || !icc->lpInput)
++        return ICERR_BADPARAM;
++    in = icc->lpbiInput;
++    if (!CRAM_CanCompress( in )) return ICERR_BADFORMAT;
++
++    quality = icc->dwQuality == ICQUALITY_DEFAULT ? 7500 : min( icc->dwQuality, ICQUALITY_HIGH );
++    icc->lpbiOutput->biSizeImage = msvideo1_encode_16bit( in->biWidth, in->biHeight, icc->lpInput,
++            get_stride( in->biWidth, 16 ), icc->lpOutput, MulDiv( ICQUALITY_HIGH - quality, 16 * 12, ICQUALITY_HIGH ) );
++    icc->lpbiOutput->biCompression = CRAM_MAGIC;
++    if (icc->lpdwFlags) *icc->lpdwFlags = AVIIF_KEYFRAME;
++    return ICERR_OK;
++}
++
+ static LRESULT CRAM_GetInfo( const Msvideo1Context *info, ICINFO *icinfo, DWORD dwSize )
+ {
+     if (!icinfo) return sizeof(ICINFO);
+@@ -539,7 +739,7 @@
+     icinfo->dwSize = sizeof(ICINFO);
+     icinfo->fccType = ICTYPE_VIDEO;
+     icinfo->fccHandler = info ? info->dwMagic : CRAM_MAGIC;
+-    icinfo->dwFlags = 0;
++    icinfo->dwFlags = VIDCF_QUALITY;
+     icinfo->dwVersion = ICVERSION;
+     icinfo->dwVersionICM = ICVERSION;
+ 
+@@ -641,12 +841,34 @@
+         break;
+ 
+     case ICM_COMPRESS_QUERY:
+-        r = ICERR_BADFORMAT;
+-        /* fall through */
++    case ICM_COMPRESS_BEGIN:
++        r = CRAM_CompressQuery( (const BITMAPINFO *)lParam1, (const BITMAPINFO *)lParam2 );
++        break;
++
+     case ICM_COMPRESS_GET_FORMAT:
++        r = CRAM_CompressGetFormat( (const BITMAPINFO *)lParam1, (BITMAPINFO *)lParam2 );
++        break;
++
++    case ICM_COMPRESS_GET_SIZE:
++        r = lParam1 && CRAM_CanCompress( (const BITMAPINFOHEADER *)lParam1 )
++            ? CRAM_MaxCompressedSize( (const BITMAPINFOHEADER *)lParam1 ) : 0;
++        break;
++
++    case ICM_COMPRESS:
++        r = CRAM_Compress( (const ICCOMPRESS *)lParam1, (DWORD)lParam2 );
++        break;
++
+     case ICM_COMPRESS_END:
+-    case ICM_COMPRESS:
+-        FIXME("compression not implemented\n");
++    case ICM_COMPRESS_FRAMES_INFO:
++        r = ICERR_OK;
++        break;
++
++    case ICM_GETDEFAULTQUALITY:
++        if (lParam1)
++        {
++            *(DWORD *)lParam1 = 7500;
++            r = ICERR_OK;
++        }
+         break;
+ 
+     case ICM_CONFIGURE:
