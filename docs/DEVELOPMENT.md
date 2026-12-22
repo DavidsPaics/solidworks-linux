@@ -184,6 +184,60 @@ queried): it applies the value and closes the list. The next Enter reaches the p
 as documented ("Click OK or press Enter", [PropertyManager overview](https://help.solidworks.com/2022/english/SolidWorks/sldworks/r_pm_overview.htm)).
 So this is SOLIDWORKS' behaviour, not lost keys.
 
+Further checks on 2026-12-22, all on the Intel laptop:
+- **First dimension.** On an undimensioned sketch the first dimension scales the whole sketch
+  (Tools > Options > Sketch, "Scale sketch on first dimension"), and SOLIDWORKS changes the view scale by
+  the same factor. The sketch therefore looks unchanged on screen. Example: an 80 × 50 mm rectangle
+  dimensioned to 120 mm became 120 × 75 mm, and `IModelView.Scale2` went from 2.147 to 1.431. Rotating the
+  view, a forced redraw and undo/redo all confirm that the picture is current. This may explain "the
+  picture still looked 3:4": after the first dimension the proportions stay those of the drawn rectangle
+  until the second dimension is set.
+- **Redraw timing.** With a Modify box open on a fully drawn sketch, the sketch area changed 185 ms
+  after Enter.
+- **Context toolbar and mate pop-up.**
+  - The face context toolbar fades in translucent over the selection, becomes opaque on hover and
+    shows tooltips; Edit Sketch works.
+  - The mate pop-up toolbar becomes the active window with focus on its first button; Enter accepts the
+    mate, and the Mate PropertyManager stays open for the next one.
+- **Ribbon after scripts.** After parts are built through the API, the ribbon's feature commands stay grey
+  until the pointer moves over the graphics area.
+- **Modify box opened by a script.** With "Input Value On Dimension Creation" on, `AddDimension2`
+  called from a script opens the Modify box and waits. The main window is then disabled but keeps the
+  keyboard focus, and the box is inactive until clicked. Interactive dimensioning is not affected.
+- **SOLIDWORKS Plastics classes.** At start-up Plastics asks for the COM classes SimpoeEmptyActiveX
+  `{CB957663-…}` (`SimpoeEmptyActiveXx64.ocx`) and SimpoeEmptyExe32 `{F2D99499-…}`. Neither is registered.
+  The OCX's own `DllRegisterServer` writes other class IDs (`{1D414804-…}`, `{6BBC57AF-…}`), so this
+  looks the same on Windows.
+
+### File Open dialog
+
+SOLIDWORKS uses Wine's `IFileDialog`. Opening files works, but the dialog differs from Windows:
+- SOLIDWORKS' own controls (Mode, Configurations, Display States, References, Quick Filter) never
+  appear.
+- The type box ends on "All Files (*.*)", or empty, with a pattern in the file-name box.
+
+A `trace+commdlg` log plus a user32 relay trace (2026-12-22) show what SOLIDWORKS does:
+- **Setup.** `SetFileTypes` (35 types), `SetFileTypeIndex(1)`, `SetFolder`, about 15
+  `IFileDialogCustomize` controls, mostly added with state `CDCS_ENABLED` only, i.e. hidden.
+  `EnableOpenDropDown` ("Open" / "Open Read-only"), `SetOptions(0x120a)`, `Show`.
+- **In `OnFolderChange`:**
+  1. queries an undocumented interface `{84bccd23-5fde-4cdb-aea4-af64b83d78ab}` (Wine: `E_NOINTERFACE`);
+  2. takes the dialog window with `IOleWindow::GetWindow` and enumerates and subclasses its children;
+  3. calls `GetDlgItem` for 0x470 (types), 0x47c (file-name combo), 0x480 (file-name edit) and IDOK,
+     and creates and hides its own child windows;
+  4. then sets the file-name edit to `*.*`, sends `CB_SETCURSEL(34)` ("All Files") to the type combo and
+     posts `WM_COMMAND(IDOK)`: the "type a pattern and press Enter" filter trick.
+- **Selecting a file** makes SOLIDWORKS relabel four custom controls, but it never makes them visible
+  through `SetControlState`. It probably shows them by manipulating windows directly, which depends on
+  the layout of Windows' (DirectUI) dialog.
+
+A fix needs a Windows reference (`Spy++` on the real dialog) to see which windows SOLIDWORKS expects.
+Wine's own differences that may matter:
+- `on_default_action` in `itemdlg.c` uses the whole typed string, path included, as the filter and does
+  not browse to its folder part. The older `filedlg.c` uses `PathFindFileName`, browses, and selects
+  a matching type.
+- `IServiceProvider::QueryService(SID_ExplorerPaneVisibility)` is unimplemented.
+
 ### Finding the Windows call that fails
 
 For the View Palette (patches 0035, 0036) the useful steps were:
