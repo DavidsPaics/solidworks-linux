@@ -277,7 +277,8 @@ Further checks on 2026-12-22, all on the Intel laptop:
 SOLIDWORKS uses Wine's `IFileDialog`. Opening files works, but the dialog differs from Windows:
 - SOLIDWORKS' own controls (Mode, Configurations, Display States, References, Quick Filter) never
   appear.
-- The type box ends on "All Files (*.*)", or empty, with a pattern in the file-name box.
+- The type box ends on "All Files (*.*)", or empty. The pattern in the file-name box is gone since patch
+  0053, which also means that step 4 below no longer applies its filter; all files are listed.
 
 A `trace+commdlg` log plus a user32 relay trace (2026-12-22) show what SOLIDWORKS does:
 - **Setup.** `SetFileTypes` (35 types), `SetFileTypeIndex(1)`, `SetFolder`, about 15
