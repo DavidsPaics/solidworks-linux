@@ -1,0 +1,25 @@
+Subject: winex11: Don't wait for the owner's thread when making the owner managed
+
+When a managed window is shown, its owner is made managed with a SetWindowPos on the owner.
+For an owner in another thread that was a sent message: CreateWindowEx waited until the
+owner's thread processed it. SOLIDWORKS Simulation creates its mesh progress dialog in a
+worker thread, owned by a hidden popup of the UI thread, while the UI thread polls with
+Sleep until meshing is done: Run This Study hung SOLIDWORKS for good. Windows doesn't need
+the owner's thread here; the update is now posted (SWP_ASYNCWINDOWPOS).
+
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -1202,8 +1202,11 @@
+  */
+ static void make_owner_managed( HWND hwnd )
+ {
++    /* SWP_ASYNCWINDOWPOS: an owner in another thread is updated when that thread gets to it; waiting
++     * for it deadlocks when that thread is busy waiting for this one (SOLIDWORKS Simulation creates
++     * its mesh progress dialog in a worker thread while the UI thread polls for the result). */
+     static const UINT flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE | SWP_NOMOVE | SWP_NOREDRAW |
+-                              SWP_DEFERERASE | SWP_NOSENDCHANGING | SWP_STATECHANGED;
++                              SWP_DEFERERASE | SWP_NOSENDCHANGING | SWP_STATECHANGED | SWP_ASYNCWINDOWPOS;
+     HWND owner;
+ 
+     if (!(owner = NtUserGetWindowRelative( hwnd, GW_OWNER ))) return;

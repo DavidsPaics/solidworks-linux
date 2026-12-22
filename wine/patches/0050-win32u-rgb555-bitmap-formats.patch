@@ -1,0 +1,113 @@
+Subject: win32u, opengl32: Offer r5g5b5 pixel formats for bitmaps
+
+Windows' software renderer has r5g5b5 DRAW_TO_BITMAP | SUPPORT_GDI formats with 16 color bits;
+Wine's test_16bit_bitmap_rendering describes them and had them as todo. Hosts usually have no such
+format, and wglChoosePixelFormat skipped every format when a memory DC asked for 16 color bits
+without alpha, so ChoosePixelFormat returned 0. SOLIDWORKS Simulation renders the frames of
+Animate > Save as AVI file into 16-bit DIB sections and ignores the failure: the video was black.
+
+win32u now lists such formats after the driver's, on top of its plain 24-bit bitmap formats, and
+gives the driver the base format. The image is converted when it is copied to the bitmap (see
+"Copy memory DC OpenGL images in the bitmap's own format"). opengl32 skips r5g6b5 formats on memory
+DCs, instead of requests for 16 bits.
+
+diff --git a/dlls/win32u/opengl.c b/dlls/win32u/opengl.c
+--- a/dlls/win32u/opengl.c
++++ b/dlls/win32u/opengl.c
+@@ -85,6 +85,37 @@
+ static BOOLEAN enabled_extensions[GL_EXTENSION_COUNT];
+ static struct wgl_pixel_format *pixel_formats;
+ static UINT formats_count, onscreen_count;
++static UINT driver_formats_count; /* formats above are r5g5b5 bitmap formats, emulated with a driver format */
++static int *rgb555_driver_formats;
++
++/* the format the driver uses for a format, they only differ for the r5g5b5 bitmap formats */
++static int driver_format_from_format( int format )
++{
++    if (format > driver_formats_count && format <= formats_count) return rgb555_driver_formats[format - driver_formats_count - 1];
++    return format;
++}
++
++/* Windows' software renderer draws to r5g5b5 bitmaps, hosts usually have no such format. Memory DC
++ * images are converted to the format of the bitmap in flush_memory_dc, so any 24-bit one will do. */
++static BOOL init_rgb555_format( const struct wgl_pixel_format *desc, struct wgl_pixel_format *rgb555 )
++{
++    static const DWORD required = PFD_DRAW_TO_BITMAP | PFD_SUPPORT_GDI | PFD_SUPPORT_OPENGL;
++    const PIXELFORMATDESCRIPTOR *pfd = &desc->pfd;
++
++    if ((pfd->dwFlags & required) != required || (pfd->dwFlags & (PFD_DOUBLEBUFFER | PFD_STEREO))) return FALSE;
++    if (pfd->iPixelType != PFD_TYPE_RGBA || desc->pixel_type != WGL_TYPE_RGBA_ARB || desc->sample_buffers > 0) return FALSE;
++    if (pfd->cRedBits != 8 || pfd->cGreenBits != 8 || pfd->cBlueBits != 8 || pfd->cAlphaBits) return FALSE;
++
++    *rgb555 = *desc;
++    rgb555->pfd.dwFlags &= ~PFD_DRAW_TO_WINDOW;
++    rgb555->pfd.cColorBits = 16;
++    rgb555->pfd.cRedBits = rgb555->pfd.cGreenBits = rgb555->pfd.cBlueBits = 5;
++    rgb555->pfd.cRedShift = 10;
++    rgb555->pfd.cGreenShift = 5;
++    rgb555->pfd.cBlueShift = 0;
++    rgb555->draw_to_pbuffer = GL_FALSE;
++    return TRUE;
++}
+ 
+ static DWORD get_ascii_config_key( HKEY defkey, HKEY appkey, const char *name,
+                                    char *buffer, DWORD size )
+@@ -2520,6 +2551,7 @@
+         }
+     }
+ 
++    format = driver_format_from_format( format );
+     if (!driver_funcs->p_pbuffer_create( pbuffer->hdc, format, size, largest, pbuffer->texture_format,
+                                          pbuffer->texture_target, max_level, &pbuffer->drawable ))
+         pbuffer->drawable = framebuffer_surface_create( format, NULL, &size, NULL );
+@@ -3257,6 +3289,7 @@
+         else RtlSetLastWin32Error( ERROR_INVALID_HANDLE );
+         return NULL;
+     }
++    attrs.format = driver_format_from_format( attrs.format );
+ 
+     for (const int *attrib = attribs; attrib && *attrib; attrib += 2)
+     {
+@@ -3724,9 +3757,19 @@
+         WARN( "Failed to initialize the driver OpenGL functions, status %#x\n", status );
+     init_egl_platforms( &display_funcs, driver_funcs );
+ 
+-    formats_count = driver_funcs->p_init_pixel_formats( &onscreen_count );
+-    if (!(pixel_formats = malloc( formats_count * sizeof(*pixel_formats) ))) ERR( "Failed to allocate memory for pixel formats\n" );
++    formats_count = driver_formats_count = driver_funcs->p_init_pixel_formats( &onscreen_count );
++    if (!(pixel_formats = malloc( 2 * formats_count * sizeof(*pixel_formats) ))) ERR( "Failed to allocate memory for pixel formats\n" );
+     else for (int i = 0; i < formats_count; i++) driver_funcs->p_describe_pixel_format( i + 1, pixel_formats + i );
++    if (pixel_formats && (rgb555_driver_formats = malloc( formats_count * sizeof(*rgb555_driver_formats) )))
++    {
++        for (int i = 0; i < driver_formats_count; i++)
++        {
++            if (!init_rgb555_format( pixel_formats + i, pixel_formats + formats_count )) continue;
++            rgb555_driver_formats[formats_count - driver_formats_count] = i + 1;
++            formats_count++;
++        }
++        TRACE( "Added %u r5g5b5 bitmap formats\n", formats_count - driver_formats_count );
++    }
+ 
+     for (int i = 0; i < ARRAY_SIZE(procs); i++)
+     {
+diff --git a/dlls/opengl32/wgl.c b/dlls/opengl32/wgl.c
+--- a/dlls/opengl32/wgl.c
++++ b/dlls/opengl32/wgl.c
+@@ -1515,7 +1515,7 @@
+             TRACE( "PFD_SUPPORT_OPENGL required but not found for iPixelFormat=%d\n", i );
+             continue;
+         }
+-        if (is_memdc && ppfd->cColorBits == 16 && ppfd->cAlphaBits != 1)
++        if (is_memdc && format.cColorBits == 16 && format.cGreenBits != 5)
+         {
+             TRACE( "Ignoring iPixelFormat=%d RGB565 format on memory DC\n", i );
+             continue;
+@@ -2126,7 +2126,7 @@
+     for (i = 0; i < num_wgl_formats; ++i)
+     {
+         struct wgl_pixel_format *format = wgl_formats + i;
+-        if (is_memdc && format->pfd.cColorBits == 16 && format->pfd.cAlphaBits != 1) format_array[i] = NULL;
++        if (is_memdc && format->pfd.cColorBits == 16 && format->pfd.cGreenBits != 5) format_array[i] = NULL;
+         else format_array[i] = &wgl_formats[i];
+     }
+ 

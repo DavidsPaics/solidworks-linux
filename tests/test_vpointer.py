@@ -108,3 +108,64 @@ class UInput:
         self.assertEqual(stdout.splitlines(), [
             "started", "3 0 32768", "3 1 32768", "1 273 1", "1 273 0", "closed",
         ])
+
+    def test_keys_use_a_second_device_and_unknown_text_sends_nothing(self):
+        with subprocess.Popen(
+            self.command, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as process:
+            try:
+                deadline = time.monotonic() + 3
+                while True:
+                    try:
+                        writer = os.open(self.fifo, os.O_WRONLY | os.O_NONBLOCK)
+                        break
+                    except OSError as ex:
+                        if ex.errno not in (errno.ENOENT, errno.ENXIO) or time.monotonic() >= deadline:
+                            raise
+                        time.sleep(0.01)
+                with os.fdopen(writer, "w") as commands:
+                    commands.write("type 1é\nkey ctrl+a\ntype 2.5\nkey bogus\ntype Z:\\_\nquit\n")
+                stdout, stderr = process.communicate(timeout=10)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        self.assertEqual(process.returncode, 0, stderr)
+        self.assertIn("error: type", stderr)
+        self.assertIn("error: key", stderr)
+        self.assertEqual(stdout.splitlines(), [
+            "started", "started",
+            "1 29 1", "1 30 1", "1 30 0", "1 29 0",
+            "1 3 1", "1 3 0", "1 52 1", "1 52 0", "1 6 1", "1 6 0",
+            # Z (shift+z), : (shift+semicolon), backslash, _ (shift+minus)
+            "1 42 1", "1 44 1", "1 44 0", "1 42 0", "1 42 1", "1 39 1", "1 39 0", "1 42 0",
+            "1 43 1", "1 43 0", "1 42 1", "1 12 1", "1 12 0", "1 42 0",
+            "closed", "closed",
+        ])
+
+    def test_glide_moves_in_small_steps_from_the_last_position(self):
+        with subprocess.Popen(
+            self.command, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as process:
+            try:
+                deadline = time.monotonic() + 3
+                while True:
+                    try:
+                        writer = os.open(self.fifo, os.O_WRONLY | os.O_NONBLOCK)
+                        break
+                    except OSError as ex:
+                        if ex.errno not in (errno.ENOENT, errno.ENXIO) or time.monotonic() >= deadline:
+                            raise
+                        time.sleep(0.01)
+                with os.fdopen(writer, "w") as commands:
+                    # the first glide has no last position and jumps; the second takes 3 steps of 6.7 px
+                    commands.write("glide 0 0\nglide 20 0\nglide nan 0\nquit\n")
+                stdout, stderr = process.communicate(timeout=5)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        self.assertEqual(process.returncode, 0, stderr)
+        self.assertIn("coordinates must be finite", stderr)
+        self.assertEqual(stdout.splitlines(), [
+            "started", "3 0 0", "3 1 0",
+            "3 0 874", "3 1 0", "3 0 1748", "3 1 0", "3 0 2621", "3 1 0", "closed",
+        ])

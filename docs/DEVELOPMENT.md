@@ -48,8 +48,16 @@ uinput virtual pointer instead (`tests/vpointer.py serve FIFO`, then `SWL_VP_FIF
 python-evdev and write access to `/dev/uinput`; on Fedora the desktop user has that through an ACL,
 so no sudo is needed (`$SWL_DATA/venv/bin/pip install evdev`). On a 125 % desktop pass
 `SWL_XSCALE=1.25 SWL_LOGICAL=2048x1280` (logical size from `kscreen-doctor -o`). Ribbon tooltips only
-appear when the pointer moves onto a button in small steps, as a hand does; a single jump shows none. It moves
-the real cursor, so nobody may use the mouse while a test runs. Helpers: `tests/xwin.sh` (list,
+appear when the pointer moves onto a button in small steps, as a hand does; a single jump shows none.
+The same goes for Smart Dimension: after picking an edge, move with `glide X Y` (small steps from the last
+position), not `move`, or the dimension is not attached to the cursor (see below). It moves
+the real cursor, so nobody may use the mouse while a test runs. The same server types: `key enter`,
+`key ctrl+a`, `key shift+tab`, `type 25.4`, `type Z:\home\user\a_b.SLDPRT` (a second uinput device, created at
+the first key; it types by key position with US-layout shift symbols, so the desktop's keyboard layout
+applies; a line with a character it can't type is refused whole). Before sending keys, check that
+SOLIDWORKS is the active window: keys go to whatever window has focus, and an Esc that lands in a
+terminal can interrupt the program running there. SOLIDWORKS' dialogs have other titles, so check the
+X class (`xprop -id "$(xdotool getactivewindow)" WM_CLASS` is `"sldworks.exe"`) rather than the title. Helpers: `tests/xwin.sh` (list,
 screenshot, click windows) and `tests/swui.sh` (SOLIDWORKS-specific waits and clicks).
 
 Run `tests/xwin.sh list` to see the X11 window IDs, dimensions, and origins. `source tests/swui.sh`
@@ -103,7 +111,11 @@ renderer the test exercised.
    and the Wine build were checked, in a container).
 2. Core functions: the UI and the everyday modelling tools without bugs, and every sketch and feature
    tool in `tests/api/feature_sweep.vbs`.
-3. 3DEXPERIENCE: connecting SOLIDWORKS to the platform (versioning). Not started.
+3. 3DEXPERIENCE: connecting SOLIDWORKS to the platform (versioning). The sign-in page opens in
+   SOLIDWORKS; signing in is not tested. The connector (Collaborative Designer for SOLIDWORKS) is not on
+   the SP5.4 media: the platform installs it through the 3DEXPERIENCE Launcher, so this needs a tester with
+   a platform. ezeren76neptune/solidworks-wine runs the Launcher under Wine; its service has to be marked
+   interactive (service `Type` 0x110), or its confirmation box stays on a hidden desktop.
 4. Everything else: add-ins, per-document windows, a broad bug check.
 
 ## Open investigations
@@ -146,6 +158,207 @@ compositor-delivered pointer events. That mode needs KWin with EIS support, XWay
 `dbus-run-session`, and development packages for libei, GLib/GIO, and Xlib. Set `SWL_WINE_DIR`
 to point to a Wine build outside the usual install directory.
 
+### Sketch not updating after a dimension change; Modify box behaviour
+
+Reported on the Fedora/Intel laptop: a rectangle dimensioned 2:1 with Smart Dimension and the Modify box
+still looked about 3:4 until a rebuild. Another developer reported that focus and submit in the Modify box
+differ from Windows (no details). Tested on 2026-12-22 with the reporter's settings (Input Value On
+Dimension Creation, Sketch Numerical Input, Add Dimension On Sketch Numerical Input, Instant2D, Shaded
+Sketch Contours on), driving the real UI with `tests/vpointer.py`:
+
+- The Modify box gets keyboard focus 40–90 ms after the double-click, with the value selected; typing
+  replaces it; Enter and the green check apply it; the spin arrows update the sketch live. Clicking in the
+  graphics area deactivates the box (the main window becomes active) but leaves it open with the typed
+  value unapplied; whether Windows applies the value there has not been checked.
+- On-screen numeric input while drawing lines, rectangles (Tab moves between width and height) and
+  circles, the inline Instant2D box and the Dimension PropertyManager's Primary Value all apply on Enter.
+- The sketch redraws 0.05–1 s after Enter (measured with a screen-hash probe through patch 0017's screen
+  reads). The first change after a fresh start can take about 1.5 s; the main thread is busy for that
+  time (window handle locking, text, halftone scaling in win32u), not waiting.
+- Keys typed within ~20 ms of the double-click, before the box exists, go to the graphics area (a scripted
+  "33" became 3). Wine picks the keyboard target when the message is read, as Windows does, so this is
+  SOLIDWORKS' own timing and only matters for scripted input.
+- After a long screen lock followed by a suspend, dimensions stopped being pickable (see STATUS); a
+  double-click then did nothing and the typed Enter repeated the last command, which closed the sketch.
+
+Next: reproduce the stale picture with the reporter's exact steps, ideally right after unlocking the
+screen, and compare a screenshot with the dimension values.
+
+Enter in a PropertyManager: typing a depth in Boss-Extrude opens SOLIDWORKS' unit suggestion list under
+the field (for example "25mm"). The first Enter is taken by SOLIDWORKS' own message filter while that
+list is open (a relay trace shows no `WM_KEYDOWN` reaching any window procedure, only the list being
+queried): it applies the value and closes the list. The next Enter reaches the page and runs OK
+(`WM_COMMAND` 0x1324), creating the feature. With no list open, Enter accepts the PropertyManager at once,
+as documented ("Click OK or press Enter", [PropertyManager overview](https://help.solidworks.com/2022/english/SolidWorks/sldworks/r_pm_overview.htm)).
+So this is SOLIDWORKS' behaviour, not lost keys.
+
+Further checks on 2026-12-22, all on the Intel laptop:
+- **First dimension.** On an undimensioned sketch the first dimension scales the whole sketch
+  (Tools > Options > Sketch, "Scale sketch on first dimension"), and SOLIDWORKS changes the view scale by
+  the same factor. The sketch therefore looks unchanged on screen. Example: an 80 × 50 mm rectangle
+  dimensioned to 120 mm became 120 × 75 mm, and `IModelView.Scale2` went from 2.147 to 1.431. Rotating the
+  view, a forced redraw and undo/redo all confirm that the picture is current. This may explain "the
+  picture still looked 3:4": after the first dimension the proportions stay those of the drawn rectangle
+  until the second dimension is set.
+- **Redraw timing.** With a Modify box open on a fully drawn sketch, the sketch area changed 185 ms
+  after Enter.
+- **Context toolbar and mate pop-up.**
+  - The face context toolbar fades in translucent over the selection, becomes opaque on hover and
+    shows tooltips; Edit Sketch works.
+  - The mate pop-up toolbar becomes the active window with focus on its first button; Enter accepts the
+    mate, and the Mate PropertyManager stays open for the next one.
+  - The S-key Shortcut Bar opens at the cursor with focus in its "Search All Commands" box, and lists
+    matches as you type.
+  - Renaming in the FeatureManager tree with F2 opens the edit box with the name selected. Enter and a
+    click elsewhere commit the new name; Esc cancels.
+- **Ribbon after scripts.** After parts are built through the API, the ribbon's feature commands stay grey
+  until the pointer moves over the graphics area.
+- **Modify box opened by a script.** With "Input Value On Dimension Creation" on, `AddDimension2`
+  called from a script opens the Modify box and waits. The main window is then disabled but keeps the
+  keyboard focus, and the box is inactive until clicked. Interactive dimensioning is not affected.
+  The same state followed any window manager activation of a window disabled by a modal dialog
+  (Save As, alt-tab, taskbar). Patch 0037 fixes that when the dialog had been active. A box that was
+  never active is not anyone's "last active popup", so this script case remains.
+- **Dialogs owned through a hidden frame.** SOLIDWORKS' Save As and Open dialogs are owned by a hidden
+  `AfxMDIFrame140u` window, which the main window owns. The dialog's modal loop therefore disables the
+  hidden frame, not the main window, and the main window stays clickable, as on Windows. Before patch
+  0038, clicking the main window buried the dialog.
+- **Exit crash, seen once.** After using the Save As dialog, quitting through the API left a
+  `<defunct>` SLDWORKS.exe with 140 threads. The log had `virtual_setup_exception stack overflow` on
+  the main thread, then page faults executing at an unmapped address in four other threads.
+  `kill -9` was needed. The next session, with the same steps, exited cleanly. The faulting address
+  lay in `xul.dll` (Wine Gecko, behind mshtml), so Gecko threads ran on after it was unloaded.
+  `bin/solidworks` now ends such leftovers (`swl_stuck_processes`: a zombie main thread with live
+  threads, read through a live thread because the zombie's own cmdline is empty).
+- **SOLIDWORKS Plastics classes.** At start-up Plastics asks for the COM classes SimpoeEmptyActiveX
+  `{CB957663-…}` (`SimpoeEmptyActiveXx64.ocx`) and SimpoeEmptyExe32 `{F2D99499-…}`. Neither is registered.
+  The OCX's own `DllRegisterServer` writes other class IDs (`{1D414804-…}`, `{6BBC57AF-…}`), so this
+  looks the same on Windows.
+- **Equations dialog.** Works with mouse and keyboard:
+  - Adding a global variable: Tab moves to the value cell with "=" filled in, and the "Quick Hits"
+    list opens. Down, Right and Enter pick a variable from it.
+  - With a cell in edit mode, a double-click on the part shows its dimensions, and a click on one
+    inserts `"D1@Boss-Extrude1"`.
+  - OK rebuilds the part at once.
+- **Command search.** In Commands mode (chosen from the search box's drop-down) the top-right search
+  lists matches as you type. Down and Enter start the chosen command without moving the model view.
+- **View Palette drag and drop.** Dragging a view from the palette onto a drawing sheet places it and
+  starts Projected View, as on Windows.
+- **Hole Wizard and Table.**
+  - Choosing the slot hole type left pieces of the old layout in the Slot length and Options rows.
+    SOLIDWORKS relays the page out twice. The first pass runs under `WM_SETREDRAW` and ends with
+    `RedrawWindow(RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW)`. The second moves every control
+    in one visible `DeferWindowPos` batch. With patch 0043, which changes only how such a batch is
+    applied, the page comes out clean, so the leftovers came from the second pass.
+  - A general table in a drawing: double-click edits a cell, Tab moves to the next, Enter commits.
+- **Material dialog: black bar under the search box** (open, needs a Windows reference).
+  - Where the colour comes from:
+    - SOLIDWORKS' `uiSearchControl_c` (sldmfcu.dll) is 45 logical px tall.
+    - `OnPaint` first fills the whole control with `CDC::FillSolidRect(m_clrBk)` (member at +0x108), then draws the 29 px search box image on top.
+    - The Material dialog (sldmatu.dll+0x3d4ba8) sets `m_clrBk` from `TVM_GETBKCOLOR` on the material tree, right after `SetWindowTheme(tree, L"EXPLORER")`.
+  - What Wine does:
+    - Wine's tree view returns -1 (system colour), so the fill colour is 0xFFFFFFFF.
+    - Wine draws that as `PALETTEINDEX(0xFFFF)`, out of range, so palette entry 0: black.
+  - Why this is not changed yet:
+    - Wine's tests, generated on Windows, show odd high bytes count as PALETTEINDEX for brushes, and out-of-range indexes use entry 0.
+    - Wine's tree view test of the default background colour runs only for comctl32 v5.
+    - So either Windows' v6 tree reports a real colour after the Explorer theme, or Windows draws an ETO_OPAQUE fill with 0xFFFFFFFF differently.
+  - `tests/native/bkcolorref.c` prints both on whatever system it runs on (and writes `bkcolorref.txt`). Under Wine: -1, and black for every 0xFFFFFFFF fill. The Windows output decides the fix.
+  - Found with an import-table probe that logs drawing calls between `BeginPaint` and `EndPaint` of one window, plus a stack trace at `SetBkColor(CLR_INVALID)`.
+- **Sheet format previews look square.** In Sheet Format/Size and Sheet Properties, an A3 or A0 preview
+  is almost square. Hooks on the drawing calls show SOLIDWORKS stretching the format's stored preview
+  into the preview box with `StretchDIBits` (destination 215×156, source 1420×718, `BI_RLE8`). Decoded
+  independently, that preview holds the sheet in its right proportions, centred between wide margins.
+  The distortion comes from SOLIDWORKS' choice of rectangle, so Windows should look the same. Not a Wine
+  bug as far as can be seen.
+
+### File Open dialog
+
+SOLIDWORKS uses Wine's `IFileDialog`. Opening files works, but the dialog differs from Windows:
+- SOLIDWORKS' own controls (Mode, Configurations, Display States, References, Quick Filter) never
+  appear.
+- The type box ends on "All Files (*.*)", or empty, with a pattern in the file-name box.
+
+A `trace+commdlg` log plus a user32 relay trace (2026-12-22) show what SOLIDWORKS does:
+- **Setup.** `SetFileTypes` (35 types), `SetFileTypeIndex(1)`, `SetFolder`, about 15
+  `IFileDialogCustomize` controls, mostly added with state `CDCS_ENABLED` only, i.e. hidden.
+  `EnableOpenDropDown` ("Open" / "Open Read-only"), `SetOptions(0x120a)`, `Show`.
+- **In `OnFolderChange`:**
+  1. queries an undocumented interface `{84bccd23-5fde-4cdb-aea4-af64b83d78ab}` (Wine: `E_NOINTERFACE`);
+  2. takes the dialog window with `IOleWindow::GetWindow` and enumerates and subclasses its children;
+  3. calls `GetDlgItem` for 0x470 (types), 0x47c (file-name combo), 0x480 (file-name edit) and IDOK,
+     and creates and hides its own child windows;
+  4. then sets the file-name edit to `*.*`, sends `CB_SETCURSEL(34)` ("All Files") to the type combo and
+     posts `WM_COMMAND(IDOK)`: the "type a pattern and press Enter" filter trick.
+- **Selecting a file** makes SOLIDWORKS relabel four custom controls, but it never makes them visible
+  through `SetControlState`. It probably shows them by manipulating windows directly, which depends on
+  the layout of Windows' (DirectUI) dialog.
+
+A fix needs a Windows reference (`Spy++` on the real dialog) to see which windows SOLIDWORKS expects.
+Wine's own differences that may matter:
+- `on_default_action` in `itemdlg.c` uses the whole typed string, path included, as the filter and does
+  not browse to its folder part. The older `filedlg.c` uses `PathFindFileName`, browses, and selects
+  a matching type.
+- `IServiceProvider::QueryService(SID_ExplorerPaneVisibility)` is unimplemented.
+
+### Finding the Windows call that fails
+
+For the View Palette (patches 0035, 0036) the useful steps were:
+- `WINEDEBUG=trace+imagelist` showed `ImageList_AddMasked` receiving NULL bitmaps.
+- A relay trace limited to GDI and WGL (`RelayInclude` with `gdi32.CreateDIBSection;gdi32.GetDIBits;opengl32.wglMakeCurrent;...`) placed
+  the failure at `GetDIBits` returning 0.
+- A small DLL injected with `SetWindowsHookEx(WH_GETMESSAGE)` on the SOLIDWORKS UI thread overwrote the
+  start of `gdi32!GetDIBits` with a jump to a logger that calls `NtGdiGetDIBitsInternal`. It showed the
+  arguments that the relay trace cannot show (`BI_RLE8` with a bits buffer), and a copy for
+  `CreateDIBSection` showed the 24 bpp render target.
+- Decoding the data offline told the two bugs apart.
+
+A relay trace slows start-up a lot (about 3 minutes); remove `HKCU\Software\Wine\Debug\RelayInclude` afterwards.
+
+For the Measure dialog (patches 0041, 0042), hooks on the running SOLIDWORKS were enough, without a
+restart:
+- A `WH_CBT` hook (`HCBT_CREATEWND`) logged the `CreateWindowEx` arguments of every control. SOLIDWORKS
+  created the toolbars at 276×38 and 52×38. A `WH_CALLWNDPROCRET` hook on the toolbars then showed
+  comctl32 resizing them to 205 pixels.
+- With the same hook on the dialog's `WM_NOTIFY`, `NM_CUSTOMDRAW` (`CDDS_PREPAINT`) came back as
+  `CDRF_NOTIFYITEMDRAW`, but no item notifications followed. `GetClipBox` on the notification's DC
+  was empty: the parent had selected a clip region while erasing the toolbar's background.
+- A hook DLL stays loaded in SOLIDWORKS after `UnhookWindowsHookEx`. Give each new build of it a new
+  file name, or the old code runs again.
+
+### Measure dialog
+
+The Measure box opens collapsed (406×40: toolbar and selection box) as on Windows. The ⌄ button at
+the right end of its toolbar expands it to show the selection list and the results. Before patches
+0041 and 0042 that button was invisible, so results were only visible in the status bar. Still open:
+SOLIDWORKS creates the toolbars at y = −12, so the top 8 pixels of the icons are cut off. The
+Windows layout of this row hasn't been compared yet.
+
+Minimizing the Measure window with KWin's title bar button hid it for good before patch 0039
+(KWin offers minimize on every window). A Measure window left open when SOLIDWORKS exits is
+restored at the next start, before any document is open. It then stays titled "Measure", with greyed
+buttons. Closing it and starting Measure again gives a working one. Not compared with Windows.
+
+### Keys in the drop-down lists of the Options dialog's Units grid
+
+A click on a Decimals cell in Document Properties > Units opens an in-place combo box. Its list is
+SOLIDWORKS' own window: an unowned popup (`Afx:...:800`, created with the desktop as parent) with a
+`ComboLBox` (no `LBS_COMBOBOX`) inside. Choosing with the mouse works. Down, Up and Esc do nothing.
+Hooks showed:
+- Wine delivers `WM_KEYDOWN` to the list, which has the focus.
+- SOLIDWORKS' message loop never dispatches it. Its main frame's `PreTranslateMessage` (MFC tries the
+  main window's accelerators for keys in windows outside it) turns Down into `WM_COMMAND` 0x18526 for
+  the main frame, and Esc into 0x1810e for the document window.
+- The main frame is disabled by the modal dialog. Wine's `TranslateAccelerator` still sends the
+  command to it, because it only checks for a disabled window when the command is a menu item.
+
+The commands run: three Down presses in the list rotated the model view behind the modal dialog.
+Wine's own comment in `translate_accelerator` lists "window is disabled" among the reasons for not
+sending `WM_COMMAND`, but the code applies it only to menu items. What Windows does here (no
+`WM_COMMAND` to a disabled window? returning FALSE so the list gets the key?) needs a Windows test
+before changing `TranslateAccelerator`. Microsoft's documentation lists a disabled window only
+among the cases in which `WM_INITMENU`/`WM_INITMENUPOPUP` are not sent, which is what Wine does.
+
 ### Menu bar shows a cropped second copy of the ribbon
 
 Not investigated. Probably a surface or invalidation bug (compare patch 0008).
@@ -179,6 +392,33 @@ unversioned class on Windows.
 ### 3DEXPERIENCE Marketplace
 
 Its MSI fails with error 1627. Run it with `WINEDEBUG=+msi` and look for the failing action.
+
+### Drawing dimensions at the document window's corner (test-pointer artifact, not a Wine bug)
+
+Smart Dimension in a drawing placed every dimension text at the graphics window's client (0, 0) (sheet
+(−80.67, 218.06) mm at the test zoom), and no preview followed the cursor, while the test pointer jumped
+straight from the picked edge to the placement point. SOLIDWORKS doesn't attach the dimension to the
+cursor when the first move after the pick is one long jump. A single 1-pixel move first is enough;
+after that, jumps are followed. A relative uinput mouse (it moves like a hand) and `vpointer.py glide`
+both place the text at the click:
+
+- D2 on a sheet sketch line lands at (193.42, 21.34) mm for a click at about (194, 20.7) mm.
+- RD1 on a view edge lands at (122.94, 52.66) mm for a click at about (123.5, 52.1) mm.
+
+Before this was found, hot-patch probes on the cursor, point-mapping, DPI, key-state, queue-state,
+raw-input and OpenGL calls all returned the right values, and no exceptions were thrown during
+placement. In parts, the dimension lands at the click either way. `tests/dotnet/dimpos.cs` prints the
+sheet size, view outlines and dimension text positions.
+
+### Simulation animation: Save as AVI
+
+Simulation results → Animate → Save as AVI file writes the AVI from a worker thread. `DSPOGL.dll` renders each frame with OpenGL into a 16-bit DIB section on a memory DC (`ChoosePixelFormat` flags 0x38, 16 color bits); `DgxPost.dll` then uses `AVIFileOpenW`, `AVIMakeCompressedStream` and `AVIStreamWrite`. After a fresh start the compressor is Microsoft Video 1 (`msvc`, quality 10000); after picking Full Frames in Options... it is "DIB " (about 70 MB for the default 5 frames). Fixed by patches 0049 and 0050. When checking a video, look at the frames (`ffmpeg -i x.avi -vf scale=640:-1,tile=2x3 -frames:v 1 x.png`): the black ones had the right size and format.
+
+If the writer fails, it shows its message box while holding a lock that the main window's painting needs, so SOLIDWORKS looks hung until the box is closed.
+
+Still open: twice, the first Play with Save as AVI ticked in a newly opened Animation PropertyManager wrote nothing and left only Stop enabled, with no worker thread and no AVIFile call. Stop, then Play again, wrote the file. Not seen in two first runs since (one with patch 0049, one with both).
+
+The AVI path box was empty in a study loaded from a file; Play then shows "File path cannot be empty". In a study created in the same session it was pre-filled. This looks like SOLIDWORKS' own behaviour; not checked on Windows.
 
 ### Per-document windows
 

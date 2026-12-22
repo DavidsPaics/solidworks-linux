@@ -69,6 +69,12 @@ if [[ -z "${WINEDEBUG:-}" ]]; then
     else export WINEDEBUG="err+all,fixme-all,warn-all"; fi
 fi
 
+# A session that crashed while exiting can leave threads behind without any window; end it.
+for stuck in $(swl_stuck_processes SLDWORKS.exe eDrawings.exe); do
+    swl_warn "ending a SOLIDWORKS session that did not exit cleanly (process $stuck)"
+    kill -KILL "$stuck" 2>/dev/null || true
+done
+
 # winepath can start the wineserver with its current display settings.
 mkdir -p -- "$SWL_DATA" "$SWL_LOGS"
 swl_check_screen_layout
@@ -98,6 +104,7 @@ for a in "$@"; do
     args+=("$converted")
 done
 
+swl_gst_registry
 if [[ $app == solidworks ]]; then
     swl_gl_identity
     swl_realview

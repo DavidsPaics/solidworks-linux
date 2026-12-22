@@ -1,0 +1,60 @@
+Subject: win32u: Don't let windows of a DeferWindowPos batch copy each other's pixels
+
+EndDeferWindowPos moved the windows one after the other, each copying its old contents
+along. A window whose old position had just been covered by a window moved earlier in the
+batch copied that window's pixels, which then counted as valid and were never repainted.
+SOLIDWORKS' PropertyManager pages (the Hole Wizard after choosing the slot type) showed
+pieces of labels inside edit boxes. Windows moves a batch at once; such a window now
+repaints instead of copying.
+
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -4438,6 +4438,7 @@
+ BOOL WINAPI NtUserEndDeferWindowPosEx( HDWP hdwp, BOOL async )
+ {
+     WINDOWPOS *winpos;
++    HRGN copied = 0;
+     DWP *dwp;
+     int i;
+ 
+@@ -4459,10 +4460,39 @@
+                winpos->cx, winpos->cy, winpos->flags );
+ 
+         if (is_current_thread_window( winpos->hwnd ))
++        {
++            /* Windows moves all the windows of a batch at once. Moving them one after the other,
++             * a window that copies its contents along can pick up what a window moved earlier
++             * in the batch has just copied over its old position (SOLIDWORKS' PropertyManager
++             * pages showed pieces of labels inside edit boxes). Such a window repaints instead. */
++            RECT old_rect, new_rect;
++            BOOL copies = !(winpos->flags & (SWP_NOCOPYBITS | SWP_NOREDRAW | SWP_SHOWWINDOW | SWP_HIDEWINDOW)) &&
++                          (winpos->flags & (SWP_NOMOVE | SWP_NOSIZE)) != (SWP_NOMOVE | SWP_NOSIZE) &&
++                          (get_window_long( winpos->hwnd, GWL_STYLE ) & (WS_CHILD | WS_POPUP)) == WS_CHILD &&
++                          is_window_visible( winpos->hwnd ) && get_window_rect( winpos->hwnd, &old_rect, 0 );
++
++            if (copies && copied && NtGdiRectInRegion( copied, &old_rect ))
++            {
++                TRACE( "hwnd %p: old position overwritten earlier in the batch, not copying its bits\n", winpos->hwnd );
++                winpos->flags |= SWP_NOCOPYBITS;
++                copies = FALSE;
++            }
+             set_window_pos( winpos, 0, 0 );
++            if (copies && get_window_rect( winpos->hwnd, &new_rect, 0 ))
++            {
++                HRGN rgn = NtGdiCreateRectRgn( new_rect.left, new_rect.top, new_rect.right, new_rect.bottom );
++                if (!copied) copied = rgn;
++                else
++                {
++                    NtGdiCombineRgn( copied, copied, rgn, RGN_OR );
++                    NtGdiDeleteObjectApp( rgn );
++                }
++            }
++        }
+         else
+             send_message( winpos->hwnd, WM_WINE_SETWINDOWPOS, 0, (LPARAM)winpos );
+     }
++    if (copied) NtGdiDeleteObjectApp( copied );
+     free( dwp->winpos );
+     free( dwp );
+     return TRUE;

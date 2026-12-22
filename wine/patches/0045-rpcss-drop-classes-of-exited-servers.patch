@@ -1,0 +1,71 @@
+Subject: rpcss: Drop the class objects of servers that have exited
+
+A local server that ends without CoRevokeClassObject (a crash, TerminateProcess) left its
+class object registered for as long as the Wine session lived. rpcss handed it out first,
+and the call to it failed with RPC_S_SERVER_UNAVAILABLE even when a new server had
+registered the same class. After SOLIDWORKS crashed, CreateObject("SldWorks.Application")
+failed for the next SOLIDWORKS. rpcss now remembers the registering process and drops its
+classes once it has ended, as Windows does.
+
+diff --git a/programs/rpcss/rpcss_main.c b/programs/rpcss/rpcss_main.c
+--- a/programs/rpcss/rpcss_main.c
++++ b/programs/rpcss/rpcss_main.c
+@@ -45,6 +45,7 @@
+     GUID clsid;
+     unsigned int cookie;
+     PMInterfacePointer object;
++    HANDLE process;
+     unsigned int single_use : 1;
+ };
+ 
+@@ -56,9 +57,15 @@
+ {
+     struct registered_class *entry;
+     static LONG next_cookie;
++    ULONG pid;
+ 
+     if (!(entry = calloc(1, sizeof(*entry))))
+         return E_OUTOFMEMORY;
++
++    /* Remember the server process: a server that ends without revoking its classes (a crash,
++     * TerminateProcess) must not keep answering for them, see irpcss_get_class_object. */
++    if (!I_RpcBindingInqLocalClientPID(h, &pid))
++        entry->process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+ 
+     entry->clsid = *clsid;
+     entry->single_use = !(flags & (REGCLS_MULTIPLEUSE | REGCLS_MULTI_SEPARATE));
+@@ -81,6 +88,7 @@
+ static void scm_revoke_class(struct registered_class *_class)
+ {
+     list_remove(&_class->entry);
++    if (_class->process) CloseHandle(_class->process);
+     free(_class->object);
+     free(_class);
+ }
+@@ -108,16 +116,24 @@
+ HRESULT __cdecl irpcss_get_class_object(handle_t h, const GUID *clsid,
+         PMInterfacePointer *object)
+ {
+-    struct registered_class *cur;
++    struct registered_class *cur, *next;
+ 
+     *object = NULL;
+ 
+     EnterCriticalSection(&registered_classes_cs);
+ 
+-    LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
++    LIST_FOR_EACH_ENTRY_SAFE(cur, next, &registered_classes, struct registered_class, entry)
+     {
+         if (!memcmp(clsid, &cur->clsid, sizeof(*clsid)))
+         {
++            if (cur->process && !WaitForSingleObject(cur->process, 0))
++            {
++                /* Windows drops the classes of a server that has ended. */
++                WARN("server of %s (cookie %u) has exited, revoking it\n", wine_dbgstr_guid(clsid), cur->cookie);
++                scm_revoke_class(cur);
++                continue;
++            }
++
+             *object = MIDL_user_allocate(FIELD_OFFSET(MInterfacePointer, abData[cur->object->ulCntData]));
+             if (*object)
+             {

@@ -1,0 +1,78 @@
+Subject: winex11: Restore a window the WM minimized that Windows can't minimize
+
+KWin ignores MWM_FUNC_MINIMIZE and offers a minimize button on every window. Minimizing
+an owned window without WS_MINIMIZEBOX (SOLIDWORKS' Measure window) left it iconic in X
+while it stayed visible on the Win32 side, with no taskbar entry to bring it back. Map it
+again, unless the WM minimized it together with its owner, and activate it again if the WM
+passed the focus from it to its owner.
+
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -1708,6 +1708,40 @@
+ }
+ 
+ 
++static int transient_owner_error( Display *display, XErrorEvent *event, void *arg )
++{
++    return 1;
++}
++
++/* whether the window this window is transient for is iconic: window managers (KWin) minimize
++ * transient windows together with their main window */
++static BOOL is_transient_owner_iconic( struct x11drv_win_data *data )
++{
++    struct
++    {
++        CARD32 state;
++        XID icon;
++    } *state = NULL;
++    Window owner = 0;
++    Atom type;
++    int format;
++    unsigned long count, remaining;
++    BOOL ret = FALSE;
++
++    if (!XGetTransientForHint( data->display, data->whole_window, &owner ) || !owner) return FALSE;
++    X11DRV_expect_error( data->display, transient_owner_error, NULL );
++    if (!XGetWindowProperty( data->display, owner, x11drv_atom(WM_STATE), 0, sizeof(*state) / sizeof(CARD32),
++                             False, x11drv_atom(WM_STATE), &type, &format, &count, &remaining,
++                             (unsigned char **)&state ) && state)
++    {
++        if (type == x11drv_atom(WM_STATE) && get_property_size( format, count ) >= sizeof(*state))
++            ret = state->state == IconicState;
++        XFree( state );
++    }
++    X11DRV_check_error();
++    return ret;
++}
++
+ static UINT window_update_client_state( struct x11drv_win_data *data )
+ {
+     UINT old_style = NtUserGetWindowLongW( data->hwnd, GWL_STYLE ), new_style;
+@@ -1748,6 +1782,25 @@
+         {
+             TRACE( "minimizing win %p/%lx\n", data->hwnd, data->whole_window );
+             return SC_MINIMIZE;
++        }
++        /* Some window managers (KWin) ignore MWM_FUNC_MINIMIZE and let the user minimize any window.
++         * Windows can't minimize a window without a minimize box from its title bar, so the window
++         * stays visible on the Win32 side; without a taskbar entry the user then can't bring it back.
++         * Map it again, unless the window manager minimized it with its owner. */
++        if (!(old_style & WS_MINIMIZEBOX) &&
++            (data->current_state.net_wm_state & (1 << NET_WM_STATE_SKIP_TASKBAR)) &&
++            !is_transient_owner_iconic( data ))
++        {
++            HWND foreground = NtUserGetForegroundWindow(), owner = data->hwnd;
++            BOOL activate = FALSE;
++            int depth = 0;
++
++            /* the window manager passes the focus on when it minimizes the active window */
++            while (owner && !(activate = owner == foreground) && depth++ < 16)
++                owner = NtUserGetWindowRelative( owner, GW_OWNER );
++            WARN( "window %p/%lx can't be minimized, restoring it, activate %u\n", data->hwnd, data->whole_window, activate );
++            window_set_wm_state( data, NormalState, activate );
++            return 0;
+         }
+     }
+ 

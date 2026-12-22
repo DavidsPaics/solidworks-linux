@@ -1,0 +1,26 @@
+Subject: winex11: Use the first visible owner for WM_TRANSIENT_FOR
+
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -1102,10 +1102,20 @@
+     HWND owner = NtUserGetWindowRelative( data->hwnd, GW_OWNER );
+     Window owner_win = 0;
+     XWMHints *wm_hints;
++    int depth = 0;
+ 
+     if (owner)
+     {
+         owner = NtUserGetAncestor( owner, GA_ROOT );
++        /* Windows keeps owned windows above their owners, transitively. The WM only stacks
++         * transients above windows it manages, so skip hidden owners (MFC applications often
++         * own dialogs with a hidden frame window) and use the first visible one. */
++        while (!(NtUserGetWindowLongW( owner, GWL_STYLE ) & WS_VISIBLE) && depth++ < 16)
++        {
++            HWND next = NtUserGetWindowRelative( owner, GW_OWNER );
++            if (!next) break;
++            owner = NtUserGetAncestor( next, GA_ROOT );
++        }
+         owner_win = X11DRV_get_whole_window( owner );
+     }
+ 

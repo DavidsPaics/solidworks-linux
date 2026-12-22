@@ -18,6 +18,8 @@ bin/sw-recover            # bring SOLIDWORKS windows and their dialogs onto the 
 ```
 
 If a window is unresponsive, the helper reports it and continues recovering the other windows.
+It also restores SOLIDWORKS' main window when Wine still thinks it is minimized (the window looks black);
+patch 0034 fixes the cause of that after the screen turns off.
 
 If Wine's monitor layout itself is wrong (check with `tests/native/monitors.c`, built with mingw), save
 your work if you can and restart SOLIDWORKS. `sw-recover` deliberately does not reset display settings:
@@ -95,6 +97,15 @@ Framework 4.8 installer in the winetricks cache when that file and `7z` are avai
 If the license text is blank when eDrawings first starts, use `bin/solidworks --edrawings` with a
 working WebView2 runtime. Its startup helper asks the embedded browser to repaint after it appears.
 The helper builds on first use with `x86_64-w64-mingw32-gcc`.
+
+## SOLIDWORKS closed, but its process is still running
+
+Rarely, SOLIDWORKS crashes while exiting: the log ends with `virtual_setup_exception stack overflow`
+and `Unhandled page fault on execute access`. Its windows are gone, but `ps` shows
+`[SLDWORKS.exe] <defunct>` with many threads, which keep its memory and the Wine server alive.
+`bin/solidworks` ends such a leftover session at the next start ("ending a SOLIDWORKS session that
+did not exit cleanly"). To end it straight away, use `kill -9 <pid>`, or `bin/sw-wine wineserver -k`
+if nothing else runs in the prefix.
 
 ## Debug channels
 

@@ -1,0 +1,154 @@
+Subject: win32u: Return RLE4 and RLE8 compressed bits from NtGdiGetDIBitsInternal
+
+diff --git a/dlls/win32u/dib.c b/dlls/win32u/dib.c
+--- a/dlls/win32u/dib.c
++++ b/dlls/win32u/dib.c
+@@ -327,6 +327,80 @@
+         return (char *)bits + (height - y - 1) * get_dib_stride( width, bpp ) + x * bpp / 8;
+     else
+         return (char *)bits + y * get_dib_stride( width, bpp ) + x * bpp / 8;
++}
++
++/* compress a bottom-up 4 or 8 bpp DIB with BI_RLE4 or BI_RLE8; returns the size of the
++ * compressed data, or 0 if it doesn't fit in size bytes */
++static DWORD compress_rle( const BITMAPINFO *info, const BYTE *bits, BYTE *out, DWORD size )
++{
++    int width = info->bmiHeader.biWidth, height = info->bmiHeader.biHeight;
++    int bpp = info->bmiHeader.biBitCount, stride = get_dib_stride( width, bpp );
++    int x, y, i, run, count, bytes;
++    const BYTE *line;
++    DWORD pos = 0;
++
++#define RLE_PUT(b) do { if (pos >= size) return 0; out[pos++] = (b); } while (0)
++#define RLE_PIXEL(x) (bpp == 8 ? line[x] : ((x) & 1) ? line[(x) / 2] & 0x0f : line[(x) / 2] >> 4)
++
++    assert( bpp == 4 || bpp == 8 );
++
++    for (y = 0; y < height; y++)
++    {
++        line = bits + y * stride;
++        for (x = 0; x < width; x += count)
++        {
++            for (run = 1; x + run < width && run < 255 && RLE_PIXEL( x + run ) == RLE_PIXEL( x ); run++) ;
++            if (run >= 3)
++            {
++                /* encoded mode */
++                count = run;
++                RLE_PUT( count );
++                RLE_PUT( bpp == 8 ? RLE_PIXEL( x ) : RLE_PIXEL( x ) * 0x11 );
++                continue;
++            }
++
++            /* collect pixels up to the next run of at least 3 */
++            for (count = run; x + count < width && count < 255; count += run)
++            {
++                for (run = 1; x + count + run < width && run < 3 &&
++                     RLE_PIXEL( x + count + run ) == RLE_PIXEL( x + count ); run++) ;
++                if (run >= 3 || count + run > 255) break;
++            }
++
++            if (count < 3)
++            {
++                /* absolute mode needs at least 3 pixels */
++                for (i = 0; i < count; i++)
++                {
++                    RLE_PUT( 1 );
++                    RLE_PUT( bpp == 8 ? RLE_PIXEL( x + i ) : RLE_PIXEL( x + i ) * 0x11 );
++                }
++                continue;
++            }
++
++            /* absolute mode, padded to a 16-bit boundary */
++            RLE_PUT( 0 );
++            RLE_PUT( count );
++            if (bpp == 8)
++            {
++                for (i = 0; i < count; i++) RLE_PUT( RLE_PIXEL( x + i ) );
++                bytes = count;
++            }
++            else
++            {
++                for (i = 0; i < count; i += 2)
++                    RLE_PUT( (RLE_PIXEL( x + i ) << 4) | (i + 1 < count ? RLE_PIXEL( x + i + 1 ) : 0) );
++                bytes = (count + 1) / 2;
++            }
++            if (bytes & 1) RLE_PUT( 0 );
++        }
++        /* end of line, or end of bitmap after the last line */
++        RLE_PUT( 0 );
++        RLE_PUT( y == height - 1 ? 1 : 0 );
++    }
++    return pos;
++#undef RLE_PIXEL
++#undef RLE_PUT
+ }
+ 
+ static BOOL build_rle_bitmap( BITMAPINFO *info, struct gdi_image_bits *bits, HRGN *clip )
+@@ -1214,6 +1288,8 @@
+     struct gdi_image_bits src_bits;
+     struct bitblt_coords src, dst;
+     BOOL empty_rect = FALSE;
++    void *rle_bits = NULL, *tmp_bits = NULL;
++    DWORD rle_size = 0, rle_compression = 0;
+ 
+     /* Since info may be a BITMAPCOREINFO or any of the larger BITMAPINFO structures, we'll use our
+        own copy and transfer the colour info back at the end */
+@@ -1266,12 +1342,10 @@
+     case BI_RLE4:
+         if (dst_info->bmiHeader.biBitCount != 4) goto done;
+         if (dst_info->bmiHeader.biHeight < 0) goto done;
+-        if (bits) goto done;  /* can't retrieve compressed bits */
+         break;
+     case BI_RLE8:
+         if (dst_info->bmiHeader.biBitCount != 8) goto done;
+         if (dst_info->bmiHeader.biHeight < 0) goto done;
+-        if (bits) goto done;  /* can't retrieve compressed bits */
+         break;
+     case BI_BITFIELDS:
+         if (dst_info->bmiHeader.biBitCount != 16 && dst_info->bmiHeader.biBitCount != 32) goto done;
+@@ -1289,6 +1363,18 @@
+         goto done;
+     }
+ 
++    if (bits && (dst_info->bmiHeader.biCompression == BI_RLE4 || dst_info->bmiHeader.biCompression == BI_RLE8))
++    {
++        /* retrieve uncompressed bits into a temporary buffer and compress them into the caller's
++         * buffer, whose size is passed in biSizeImage */
++        rle_bits = bits;
++        rle_size = dst_info->bmiHeader.biSizeImage;
++        rle_compression = dst_info->bmiHeader.biCompression;
++        dst_info->bmiHeader.biCompression = BI_RGB;
++        dst_info->bmiHeader.biSizeImage = get_dib_image_size( dst_info );
++        if (!(bits = tmp_bits = malloc( dst_info->bmiHeader.biSizeImage ))) goto done;
++    }
++
+     if (bits)
+     {
+         if (dst_info->bmiHeader.biHeight > 0)
+@@ -1402,9 +1488,12 @@
+         convert_bitmapinfo( src_info, src_bits.ptr, &src, dst_info, bits );
+         if (src_bits.free) src_bits.free( &src_bits );
+         ret = lines;
++        if (rle_bits && !(rle_size = compress_rle( dst_info, bits, rle_bits, rle_size ))) ret = 0;
+     }
+     else
+         ret = !empty_rect;
++
++    if (rle_bits) dst_info->bmiHeader.biCompression = rle_compression;
+ 
+     if (coloruse == DIB_PAL_COLORS)
+     {
+@@ -1417,10 +1506,12 @@
+     if (info->bmiHeader.biSize != sizeof(BITMAPCOREHEADER))
+     {
+         info->bmiHeader.biClrUsed = 0;
+-        info->bmiHeader.biSizeImage = get_dib_image_size( info );
++        if (rle_bits && bits) info->bmiHeader.biSizeImage = rle_size;
++        else info->bmiHeader.biSizeImage = get_dib_image_size( info );
+     }
+ 
+ done:
++    free( tmp_bits );
+     release_dc_ptr( dc );
+     GDI_ReleaseObj( hbitmap );
+     return ret;
