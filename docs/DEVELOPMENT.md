@@ -295,7 +295,9 @@ A `trace+commdlg` log plus a user32 relay trace (2026-12-22) show what SOLIDWORK
   through `SetControlState`. It probably shows them by manipulating windows directly, which depends on
   the layout of Windows' (DirectUI) dialog.
 
-A fix needs a Windows reference (`Spy++` on the real dialog) to see which windows SOLIDWORKS expects.
+A fix needs a Windows reference to see which windows SOLIDWORKS expects. `tests/windows/sw-reference.cmd`
+collects it: double-click it on Windows with SOLIDWORKS running. It records the window tree and a picture
+of the Open and Save As dialogs, plus the colours that `bkcolorref.c` checks. Tried under Wine only so far.
 Wine's own differences that may matter:
 - `on_default_action` in `itemdlg.c` uses the whole typed string, path included, as the filter and does
   not browse to its folder part. The older `filedlg.c` uses `PathFindFileName`, browses, and selects
