@@ -1,9 +1,10 @@
-Subject: comdlg32: Keep the suggested file name after the first OnFolderChange event
+Subject: comdlg32: Fill in the file name after the first OnFolderChange event
 
 On Windows an item dialog isn't fully set up when that event is issued (see the comment in
-tests/itemdlg.c). SOLIDWORKS' handler empties the file name control there, so its Save As dialog
-opened without the document's name. Fill in the name again after the initial navigation, and
-select it so that typing replaces it.
+tests/itemdlg.c). SOLIDWORKS' handler empties the file name control there in Save dialogs, so
+Save As opened without the document's name. In Open dialogs it writes its filter, which then
+stayed as "*.*" in front of what the user typed. Set the suggested name (or nothing) again after
+the initial navigation, and select it so that typing replaces it.
 
 diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
 --- a/dlls/comdlg32/itemdlg.c
@@ -14,11 +15,11 @@ diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
      init_explorerbrowser(This);
 +
 +    /* On Windows the dialog isn't fully set up when the first OnFolderChange event is issued: what the
-+     * application does to the file name control there has no effect. SOLIDWORKS clears it. */
-+    if(This->set_filename &&
-+       (hitem = GetDlgItem(This->dlg_hwnd, IDC_FILENAME)) )
++     * application does to the file name control there has no effect. SOLIDWORKS clears it in Save
++     * dialogs, and writes its filter to it in Open dialogs. */
++    if((hitem = GetDlgItem(This->dlg_hwnd, IDC_FILENAME)))
 +    {
-+        SendMessageW(hitem, WM_SETTEXT, 0, (LPARAM)This->set_filename);
++        SendMessageW(hitem, WM_SETTEXT, 0, (LPARAM)(This->set_filename ? This->set_filename : L""));
 +        SendMessageW(hitem, EM_SETSEL, 0, -1);
 +    }
 +

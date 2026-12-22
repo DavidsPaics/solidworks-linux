@@ -4,7 +4,8 @@
  * SOLIDWORKS' Save As sets the file name, and its handler for the first OnFolderChange event empties
  * the file name box. On Windows the dialog isn't fully set up at that point, so the name still shows
  * (selected); in Wine the box stayed empty and the name had to be typed again.
- * This shows a Save dialog whose handler does the same, reads the box and cancels. Exit 0 = passed.
+ * In its Open dialog the handler writes "*.*" there, which stayed in front of what the user typed.
+ * This shows both dialogs with a handler that does the same, reads the box and cancels. Exit 0 = passed.
  * Build: x86_64-w64-mingw32-gcc -O2 -Wall -o savename.exe savename.c -lole32 -luuid -luser32
  */
 #define COBJMACROS
@@ -13,6 +14,7 @@
 #include <stdio.h>
 
 static HWND edit, dialog;
+static const WCHAR *text; /* written to the box by the event handler */
 static int changes, cleared, failures;
 static WCHAR shown[260];
 static DWORD sel_start, sel_end;
@@ -41,7 +43,7 @@ static HRESULT WINAPI change(IFileDialogEvents *i, IFileDialog *d)
     if (SUCCEEDED(IOleWindow_GetWindow(w, &dialog)) && dialog)
     {
         EnumChildWindows(dialog, find_edit, 0);
-        if (edit) { SetWindowTextW(edit, L""); cleared = 1; }
+        if (edit) { SetWindowTextW(edit, text); cleared = 1; }
     }
     IOleWindow_Release(w);
     return S_OK;
@@ -62,24 +64,34 @@ static void CALLBACK timer(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
 
 static void check(int ok, const char *what) { printf("%s: %s\n", ok ? "ok" : "FAIL", what); if (!ok) failures++; }
 
-int main(void)
+static void test(REFCLSID clsid, const WCHAR *name, const WCHAR *written)
 {
-    IFileSaveDialog *d;
-    WCHAR *name = NULL;
+    const WCHAR *expect = name ? name : L"";
+    IFileDialog *d;
     DWORD cookie;
 
-    CoInitialize(NULL);
-    if (FAILED(CoCreateInstance(&CLSID_FileSaveDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileSaveDialog, (void **)&d))) return 1;
-    IFileSaveDialog_SetFileName(d, L"plate.SLDPRT");
-    IFileSaveDialog_Advise(d, &events, &cookie);
+    edit = dialog = NULL;
+    changes = cleared = 0;
+    shown[0] = 0;
+    sel_start = sel_end = 0;
+    text = written;
+    if (FAILED(CoCreateInstance(clsid, NULL, CLSCTX_INPROC_SERVER, &IID_IFileDialog, (void **)&d))) { check(0, "create"); return; }
+    if (name) IFileDialog_SetFileName(d, name);
+    IFileDialog_Advise(d, &events, &cookie);
     SetTimer(NULL, 0, 1200, timer);
-    IFileSaveDialog_Show(d, NULL);
-    IFileSaveDialog_GetFileName(d, &name);
-    printf("   folder changes %d, box emptied in the first: %s, box shows '%ls', selection %lu-%lu\n", changes,
-           cleared ? "yes" : "no (not found)", shown, sel_start, sel_end);
-    check(!lstrcmpW(shown, L"plate.SLDPRT"), "the suggested name shows");
-    check(!sel_start && sel_end > 0, "it is selected, so typing replaces it");
-    IFileSaveDialog_Release(d);
+    IFileDialog_Show(d, NULL);
+    printf("   folder changes %d, handler wrote '%ls': %s, box shows '%ls', selection %lu-%lu\n", changes, written,
+           cleared ? "yes" : "no (box not found)", shown, sel_start, sel_end);
+    check(!lstrcmpW(shown, expect), name ? "the suggested name shows" : "the box is empty");
+    if (name) check(!sel_start && sel_end > 0, "it is selected, so typing replaces it");
+    IFileDialog_Release(d);
+}
+
+int main(void)
+{
+    CoInitialize(NULL);
+    test(&CLSID_FileSaveDialog, L"plate.SLDPRT", L"");
+    test(&CLSID_FileOpenDialog, NULL, L"*.*");
     printf("%s\n", failures ? "FAIL" : "all checks passed");
     return !!failures;
 }
