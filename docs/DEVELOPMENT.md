@@ -245,6 +245,20 @@ Further checks on 2026-12-22, all on the Intel laptop:
     in one visible `DeferWindowPos` batch. With patch 0043, which changes only how such a batch is
     applied, the page comes out clean, so the leftovers came from the second pass.
   - A general table in a drawing: double-click edits a cell, Tab moves to the next, Enter commits.
+- **Material dialog: black bar under the search box** (open, needs a Windows reference).
+  - Where the colour comes from:
+    - SOLIDWORKS' `uiSearchControl_c` (sldmfcu.dll) is 45 logical px tall.
+    - `OnPaint` first fills the whole control with `CDC::FillSolidRect(m_clrBk)` (member at +0x108), then draws the 29 px search box image on top.
+    - The Material dialog (sldmatu.dll+0x3d4ba8) sets `m_clrBk` from `TVM_GETBKCOLOR` on the material tree, right after `SetWindowTheme(tree, L"EXPLORER")`.
+  - What Wine does:
+    - Wine's tree view returns -1 (system colour), so the fill colour is 0xFFFFFFFF.
+    - Wine draws that as `PALETTEINDEX(0xFFFF)`, out of range, so palette entry 0: black.
+  - Why this is not changed yet:
+    - Wine's tests, generated on Windows, show odd high bytes count as PALETTEINDEX for brushes, and out-of-range indexes use entry 0.
+    - Wine's tree view test of the default background colour runs only for comctl32 v5.
+    - So either Windows' v6 tree reports a real colour after the Explorer theme, or Windows draws an ETO_OPAQUE fill with 0xFFFFFFFF differently.
+  - `tests/native/bkcolorref.c` prints both on whatever system it runs on (and writes `bkcolorref.txt`). Under Wine: -1, and black for every 0xFFFFFFFF fill. The Windows output decides the fix.
+  - Found with an import-table probe that logs drawing calls between `BeginPaint` and `EndPaint` of one window, plus a stack trace at `SetBkColor(CLR_INVALID)`.
 - **Sheet format previews look square.** In Sheet Format/Size and Sheet Properties, an A3 or A0 preview
   is almost square. Hooks on the drawing calls show SOLIDWORKS stretching the format's stored preview
   into the preview box with `StretchDIBits` (destination 215×156, source 1420×718, `BI_RLE8`). Decoded
