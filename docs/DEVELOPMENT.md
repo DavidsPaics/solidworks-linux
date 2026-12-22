@@ -309,8 +309,11 @@ Hooks showed:
 - The main frame is disabled by the modal dialog. Wine's `TranslateAccelerator` still sends the
   command to it, because it only checks for a disabled window when the command is a menu item.
 
-What Windows does here (no `WM_COMMAND` to a disabled window? returning FALSE so the list gets the
-key?) needs a Windows test before changing `TranslateAccelerator`.
+The commands run: three Down presses in the list rotated the model view behind the modal dialog.
+Wine's own comment in `translate_accelerator` lists "window is disabled" among the reasons for not
+sending `WM_COMMAND`, but the code applies it only to menu items. What Windows does here (no
+`WM_COMMAND` to a disabled window? returning FALSE so the list gets the key?) needs a Windows test
+before changing `TranslateAccelerator`.
 
 ### Menu bar shows a cropped second copy of the ribbon
 
