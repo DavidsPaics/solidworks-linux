@@ -1,0 +1,34 @@
+Subject: mshtml: Accept a NULL window pointer in IHTMLDocument2::open
+
+SOLIDWORKS Simulation fills the page of a new study through a WebBrowser control and
+calls IHTMLDocument2::open without asking for the window. Writing through the NULL
+pointer crashed SOLIDWORKS (fault module mshtml:00053f15) as soon as New Study was
+clicked. The document is now opened and S_OK returned without a window.
+
+diff --git a/dlls/mshtml/htmldoc.c b/dlls/mshtml/htmldoc.c
+--- a/dlls/mshtml/htmldoc.c
++++ b/dlls/mshtml/htmldoc.c
+@@ -1443,7 +1443,9 @@
+     TRACE("(%p)->(%s %s %s %s %p)\n", This, debugstr_w(url), debugstr_variant(&name),
+           debugstr_variant(&features), debugstr_variant(&replace), pomWindowResult);
+ 
+-    *pomWindowResult = NULL;
++    /* The window is optional: SOLIDWORKS Simulation passes NULL when it fills its study page. */
++    if(pomWindowResult)
++        *pomWindowResult = NULL;
+ 
+     if(!This->window || is_detached_window(This->window))
+         return E_FAIL;
+@@ -1479,8 +1481,10 @@
+     release_event_target(&This->node.event_target);
+     doc_init_events(This);
+ 
+-    *pomWindowResult = (IDispatch*)&This->window->base.outer_window->base.IHTMLWindow2_iface;
+-    IHTMLWindow2_AddRef(&This->window->base.outer_window->base.IHTMLWindow2_iface);
++    if(pomWindowResult) {
++        *pomWindowResult = (IDispatch*)&This->window->base.outer_window->base.IHTMLWindow2_iface;
++        IHTMLWindow2_AddRef(&This->window->base.outer_window->base.IHTMLWindow2_iface);
++    }
+     return S_OK;
+ }
+ 
