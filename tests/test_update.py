@@ -158,14 +158,24 @@ swl_settings_id > "$WINEPREFIX/.swl-settings"
         self.addCleanup(program.wait)
         self.addCleanup(program.kill)
         script(self.tools / "pgrep", f"echo {program.pid}\n")
-        self.assertIn("close SOLIDWORKS", self.update(expected=1))
-        self.assertIn("close SOLIDWORKS", self.update("--rollback", expected=1))
+        self.assertIn("SOLIDWORKS is open", self.update(expected=1))
+        self.assertIn("SOLIDWORKS is open", self.update("--rollback", expected=1))
         self.assertEqual(self.traced(), [])
         # SOLIDWORKS can also be opened while Wine is being built.
         opened_later = subprocess.run([self.repo / "scripts/02-build-wine.sh"], env=self.env,
                                       capture_output=True, text=True)
-        self.assertIn("Wine was not replaced", opened_later.stderr)
+        self.assertIn("SLDWORKS.exe is open, so Wine was not replaced", opened_later.stderr)
         self.assertEqual((self.wine / ".swl-build").read_text(), old_build)
+
+    def test_waits_for_a_helper_program_that_is_still_closing(self):
+        self.install()
+        helper = subprocess.Popen([r"C:\Program Files\helper.exe", "2"], executable="/usr/bin/sleep", env=self.env)
+        self.addCleanup(helper.wait)
+        # Like the real pgrep, list the program only while it runs.
+        script(self.tools / "pgrep", f"grep -qs '^State:.[RS]' /proc/{helper.pid}/status && echo {helper.pid}\n")
+        output = self.update()
+        self.assertEqual(output.count("waiting for helper.exe to close"), 1)
+        self.assertIn("already the newest version", output)
 
     def test_local_changes_that_conflict_stop_the_update_with_an_explanation(self):
         self.install()

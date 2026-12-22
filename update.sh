@@ -34,10 +34,7 @@ done
     swl_die "the installation is not complete yet (run ./install.sh first)"
 
 step() { printf '\n\033[1;32m==> %s\033[0m\n' "$*" >&2; }
-check_closed() {
-    ! swl_prefix_busy || swl_die "close SOLIDWORKS and the other Windows programs in $WINEPREFIX first"
-}
-check_closed
+swl_require_closed
 
 if [[ $ROLLBACK == 1 ]]; then
     previous="$(realpath -m -- "$SWL_WINE_DIR").previous"
@@ -85,7 +82,7 @@ step "settings"
 if ! swl_prefix_outdated && [[ "$(cat "$WINEPREFIX/.swl-settings" 2>/dev/null)" == "$(swl_settings_id)" ]]; then
     swl_log "settings are up to date"
 else
-    check_closed
+    swl_require_closed
     "$REPO/scripts/04-populate-prefix.sh" --no-copy
 fi
 if [[ -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/solidworks-linux.desktop" ]]; then

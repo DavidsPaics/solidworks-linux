@@ -298,7 +298,8 @@ swl_wineserver_running() {
 
 # Programs running in this prefix other than Wine's and SOLIDWORKS' background services (licensing,
 # Flow Simulation dispatcher, Edge updater), which keep the wineserver alive after SOLIDWORKS closes.
-swl_prefix_busy() {
+# Prints the name of the first one.
+swl_prefix_program() {
     local pid prefix exe
     for pid in $(pgrep -u "$(id -u)" -if '\.exe' 2>/dev/null); do
         # Wine sets argv[0] to the Windows program. Shell commands may pass .exe arguments.
@@ -313,10 +314,24 @@ swl_prefix_busy() {
             services.exe|winedevice.exe|svchost.exe|plugplay.exe|rpcss.exe|\
             lsass.exe|conhost.exe|explorer.exe|fnplicensingservice*.exe|\
             remotesolverdispatcherservice.exe|dispatcher.exe|microsoftedgeupdate.exe) ;;
-            *) return 0 ;;
+            *) printf '%s\n' "$exe"; return 0 ;;
         esac
     done
     return 1
+}
+swl_prefix_busy() { swl_prefix_program >/dev/null; }
+
+# Stop with an error while SOLIDWORKS or another program is open in the prefix. Helper programs need
+# a few seconds to exit after SOLIDWORKS has closed, so wait for those.
+swl_require_closed() {
+    local program i
+    for ((i = 0; i < 20; i++)); do
+        program=$(swl_prefix_program) || return 0
+        [[ "${program,,}" != sldworks.exe ]] || swl_die "SOLIDWORKS is open. Close it and run this again."
+        ((i)) || swl_log "waiting for $program to close"
+        sleep 1
+    done
+    swl_die "$program is still running in $WINEPREFIX. Close it and run this again."
 }
 
 # The wine.inf time this prefix was set up with. Wine writes the file with a Windows line ending.
@@ -325,11 +340,11 @@ swl_prefix_stamp() { tr -d '\r' 2>/dev/null < "$WINEPREFIX/.update-timestamp"; }
 # Replace the installed Wine with the complete one in directory $1. The old one is kept in
 # $SWL_WINE_DIR.previous if it is a different build, so ./update.sh --rollback can bring it back.
 swl_swap_wine() {
-    local new="$1" dir previous old inf stamp
+    local new="$1" dir previous old inf stamp program
     dir=$(realpath -m -- "$SWL_WINE_DIR")
     previous="$dir.previous" old="$dir.old" inf=share/wine/wine.inf
-    if swl_prefix_busy; then
-        swl_die "SOLIDWORKS or another Windows program is open, so Wine was not replaced. Close it and run this again."
+    if program=$(swl_prefix_program); then
+        swl_die "$program is open, so Wine was not replaced. Close it and run this again."
     fi
     if [[ -d "$dir" ]]; then
         # Wine's services outlive SOLIDWORKS, and a new Wine cannot use the old wineserver.
