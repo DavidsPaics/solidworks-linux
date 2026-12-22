@@ -124,6 +124,16 @@ renderer the test exercised.
 
 A ~50 ms click on a CommandManager (ribbon) button sometimes does nothing; a normal click works.
 
+A separate effect, not this bug (2026-12-22): clicking the *same* sketch-tool button again right
+after Esc does nothing, and the click after that works, so it alternates. A `WH_GETMESSAGE` probe
+on the UI thread showed every click delivers an identical `WM_LBUTTONDOWN`+`WM_LBUTTONUP` to the
+CommandManager, ~3 s apart, so the click is not lost. Esc leaves the Rectangle PropertyManager
+open, and the next click on its button closes it: SOLIDWORKS is toggling the tool. Since the input
+is identical and SOLIDWORKS is the same binary, it behaves the same on Windows; alternating between
+two different tools always works. (Awaiting a side-by-side Windows check to be sure Esc ends the
+tool there the same way.) This is distinct from the lost-click bug below, where no button-down
+reaches a window.
+
 - Earlier `WINEDEBUG=+mousebtn` traces showed no Win32 button-down or button-up for the ignored
   click. At that moment SOLIDWORKS queried `GetKeyState(VK_LBUTTON)` and got "not pressed".
 - The ribbon tooltip seems involved: X11 had it mapped (553×450 px) while Wine's window list showed
@@ -282,6 +292,27 @@ the first unnamed `ToolbarWindow32` child of the dialog, which is the toolbar at
 (its left edge), and to the Save button (three rows upwards from its top). Wine has no such toolbar, and its
 file name row is in the way: on Windows the name and type rows are inside `DirectUIHWND`, above that space.
 So Wine's Save dialog needs that layout first.
+
+The plain-Windows Save dialog was captured (Windows 11, a .NET `SaveFileDialog` at the same
+1200x720 outer rect as SOLIDWORKS') to show the target:
+
+```
+#32770 'Save As'                                 client 1184x681
+  DUIViewWndClassName / DirectUIHWND  956,567 1184x569   (bottom edge y=1136)
+    FloatNotifySink -> ComboBox -> Edit id 1001  1081,1047 1054x23   (file name, near DUI bottom)
+    CtrlNotifySink (folder tree) / CtrlNotifySink (file list)
+    FloatNotifySink -> ComboBox                  1081,1072 1054x23   (file type)
+  ToolbarWindow32 id 0 ("Hide Folders")          966,1155 106x21     (child of #32770, below DUI)
+  Button id 1 'Save'  1935,1150 ; Button id 2 'Cancel'  2035,1150 ; ScrollBar -1 (size grip)
+```
+
+So on Windows the name and type rows live inside `DirectUIHWND`, and the gap between the DUI's
+bottom (1136) and the buttons holds the "Hide Folders" toolbar. SOLIDWORKS shrinks the DUI by 54
+and fills 1082..1151 with its own options, anchored on that toolbar's left edge and the Save
+button. To match, Wine's Save dialog would need the file name and type inside `DirectUIHWND` (not
+as `#32770` children as `update_layout` places them now) and a `ToolbarWindow32` child near the
+bottom-left. That is a real restructuring of `update_layout`, shared with the Open dialog, so it
+needs care not to regress patch 0058; left for later.
 
 Wine's own differences that may matter:
 - `on_default_action` in `itemdlg.c` uses the whole typed string, path included, as the filter and does
