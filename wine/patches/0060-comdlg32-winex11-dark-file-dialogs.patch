@@ -1,0 +1,157 @@
+Subject: comdlg32, winex11: Dark Open and Save dialogs
+
+On Windows the item dialogs follow the system's dark mode, whatever the application does. Wine always draws
+them light, next to a dark window frame and desktop.
+
+Wine has no dark theme, and the dialogs also contain controls of the application. Let those draw as usual and
+convert the finished picture instead: comdlg32 marks its dialog with the __wine_dark_mode property if
+HKCU\Software\Wine\File Dialogs has DarkMode=1, and winex11 reverses the brightness of marked windows when
+it copies them to the X server. Hues are kept, so icons and the selection stay recognizable. Menus and
+tooltips owned by such a window are converted as well, and combo boxes pass the property on to their list.
+
+AppsUseLightTheme is not used, because SOLIDWORKS reads it and then draws its own dark controls.
+
+diff --git a/dlls/comctl32_v6/combo.c b/dlls/comctl32_v6/combo.c
+--- a/dlls/comctl32_v6/combo.c
++++ b/dlls/comctl32_v6/combo.c
+@@ -994,6 +994,10 @@
+        r.top = max( rect.top - nDroppedHeight, mon_info.rcWork.top );
+        r.bottom = min( r.top + nDroppedHeight, mon_info.rcWork.bottom );
+    }
++
++   /* The list is not owned by the window of the combo box: pass on its dark mode. */
++   if (GetPropW( GetAncestor( lphc->self, GA_ROOT ), L"__wine_dark_mode" ))
++      SetPropW( lphc->hWndLBox, L"__wine_dark_mode", ULongToHandle( TRUE ) );
+ 
+    SetWindowPos( lphc->hWndLBox, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                  SWP_NOACTIVATE | SWP_SHOWWINDOW );
+diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -2257,6 +2257,17 @@
+     return CallWindowProcW((WNDPROC)GetPropW(hwnd, L"itemdlg_oldwndproc"), hwnd, umessage, wparam, lparam);
+ }
+ 
++static BOOL use_dark_mode(void)
++{
++    DWORD dark = FALSE, size = sizeof(dark);
++
++    /* Not AppsUseLightTheme: applications that know it draw their own dark controls in the dialog. */
++    /* @@ Wine registry key: HKCU\Software\Wine\File Dialogs */
++    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Wine\\File Dialogs", L"DarkMode", RRF_RT_REG_DWORD,
++                 NULL, &dark, &size);
++    return dark;
++}
++
+ static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
+ {
+     FileDialogImpl *This = (FileDialogImpl*)lParam;
+@@ -2267,6 +2278,11 @@
+ 
+     SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LPARAM)This);
+     This->dlg_hwnd = hwnd;
++
++    /* On Windows these dialogs follow the system's dark mode, whatever the application does. The
++     * graphics driver converts the colours, including those of the application's own controls. */
++    if(use_dark_mode())
++        SetPropW(hwnd, L"__wine_dark_mode", ULongToHandle(TRUE));
+ 
+     hitem = GetDlgItem(This->dlg_hwnd, pshHelp);
+     if(hitem) ShowWindow(hitem, SW_HIDE);
+diff --git a/dlls/winex11.drv/bitblt.c b/dlls/winex11.drv/bitblt.c
+--- a/dlls/winex11.drv/bitblt.c
++++ b/dlls/winex11.drv/bitblt.c
+@@ -1752,6 +1752,7 @@
+     GC                    gc;
+     struct x11drv_image  *image;
+     BOOL                  byteswap;
++    BOOL                  dark;
+ };
+ 
+ static struct x11drv_window_surface *get_x11_surface( struct window_surface *surface )
+@@ -1948,6 +1949,44 @@
+     }
+ }
+ 
++/* Windows that ask for dark mode (comdlg32's file dialogs) are drawn with the normal light colours,
++ * by any control in them. They are converted here: the brightness is reversed, hues are kept. */
++static BOOL is_dark_mode_window( HWND hwnd )
++{
++    static const WCHAR dark_mode_prop[] =
++        {'_','_','w','i','n','e','_','d','a','r','k','_','m','o','d','e',0};
++    HWND owner;
++
++    if (NtUserGetProp( hwnd, dark_mode_prop )) return TRUE;
++    /* menus and tooltips of such a window */
++    if ((NtUserGetWindowLongW( hwnd, GWL_STYLE ) & WS_CAPTION) == WS_CAPTION) return FALSE;
++    return (owner = NtUserGetWindowRelative( hwnd, GW_OWNER )) && NtUserGetProp( owner, dark_mode_prop );
++}
++
++static void copy_image_dark( const DWORD *src, DWORD *dst, int stride, const RECT *rect, DWORD alpha_bits )
++{
++    int x, y, i, luma, change[256];
++
++    /* white 255 -> 25, dialog background 245 -> 35, black 0 -> 252 */
++    for (i = 0; i < 256; i++) change[i] = (i > 245 ? 280 - i : 252 - i * 217 / 245) - i;
++
++    src += rect->top * stride;
++    dst += rect->top * stride;
++    for (y = rect->top; y < rect->bottom; y++, src += stride, dst += stride)
++    {
++        for (x = rect->left; x < rect->right; x++)
++        {
++            int r = (src[x] >> 16) & 0xff, g = (src[x] >> 8) & 0xff, b = src[x] & 0xff;
++
++            luma = (r * 77 + g * 150 + b * 29) >> 8;
++            r = max( 0, min( 255, r + change[luma] ));
++            g = max( 0, min( 255, g + change[luma] ));
++            b = max( 0, min( 255, b + change[luma] ));
++            dst[x] = (src[x] & 0xff000000) | (r << 16) | (g << 8) | b | alpha_bits;
++        }
++    }
++}
++
+ /***********************************************************************
+  *           x11drv_surface_flush
+  */
+@@ -1972,7 +2011,9 @@
+         }
+     }
+ 
+-    if (src != dst)
++    if (surface->dark)
++        copy_image_dark( color_bits, (DWORD *)ximage->data, ximage->bytes_per_line / sizeof(DWORD), dirty, alpha_bits );
++    else if (src != dst)
+     {
+         int map[256], *mapping = get_window_surface_mapping( ximage->bits_per_pixel, map );
+         int width_bytes = ximage->bytes_per_line;
+@@ -2056,7 +2097,7 @@
+     struct x11drv_image *image;
+     D3DDDIFORMAT d3d_format;
+     HBITMAP bitmap = 0;
+-    BOOL byteswap;
++    BOOL byteswap, dark;
+     UINT status;
+ 
+     memset( info, 0, sizeof(*info) );
+@@ -2071,7 +2112,11 @@
+     if (!(image = x11drv_image_create( info, vis ))) return NULL;
+ 
+     /* wrap the XImage data in a HBITMAP if we can write to the surface pixels directly */
+-    if ((byteswap = image_needs_byteswap( image->ximage, is_r8g8b8( vis ), info->bmiHeader.biBitCount )) ||
++    byteswap = image_needs_byteswap( image->ximage, is_r8g8b8( vis ), info->bmiHeader.biBitCount );
++    dark = !byteswap && !use_alpha && info->bmiHeader.biBitCount == 32 && is_dark_mode_window( hwnd );
++    if (dark)
++        TRACE( "hwnd %p uses dark mode, drawing through a copy\n", hwnd );
++    else if (byteswap ||
+         info->bmiHeader.biBitCount <= 8 || !(d3d_format = get_dib_d3dddifmt( info )))
+         WARN( "Cannot use direct rendering, falling back to copies\n" );
+     else
+@@ -2106,6 +2151,7 @@
+         surface = get_x11_surface( window_surface );
+         surface->image = image;
+         surface->byteswap = byteswap;
++        surface->dark = dark;
+         surface->window = window;
+         surface->gc = XCreateGC( gdi_display, window, 0, NULL );
+         XSetSubwindowMode( gdi_display, surface->gc, IncludeInferiors );

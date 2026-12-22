@@ -1,0 +1,28 @@
+Subject: comdlg32: Make No the default answer to "File already exists"
+
+As on Windows, so that pressing Enter in a Save dialog and again in the question does not replace a file.
+
+diff --git a/dlls/comdlg32/filedlg.c b/dlls/comdlg32/filedlg.c
+--- a/dlls/comdlg32/filedlg.c
++++ b/dlls/comdlg32/filedlg.c
+@@ -2991,7 +2991,7 @@
+ 
+ 	  LoadStringW(COMDLG32_hInstance, IDS_OVERWRITEFILE, lpstrOverwrite, 100);
+ 	  answer = MessageBoxW(hwnd, lpstrOverwrite, fodInfos->title,
+-			       MB_YESNO | MB_ICONEXCLAMATION);
++			       MB_YESNO | MB_ICONEXCLAMATION | MB_DEFBUTTON2);
+ 	  if (answer == IDNO || answer == IDCANCEL)
+ 	  {
+ 	    ret = FALSE;
+diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -303,7 +303,7 @@
+ 
+             LoadStringW(COMDLG32_hInstance, IDS_OVERWRITEFILE, buf, 100);
+             answer = MessageBoxW(This->dlg_hwnd, buf, This->custom_title,
+-                       MB_YESNO | MB_ICONEXCLAMATION);
++                       MB_YESNO | MB_ICONEXCLAMATION | MB_DEFBUTTON2);
+             if (answer == IDNO || answer == IDCANCEL)
+             {
+                 hr = E_FAIL;

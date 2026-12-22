@@ -312,6 +312,12 @@ bottom (1136) and the buttons holds the "Hide Folders" toolbar. SOLIDWORKS shrin
 and fills 1082..1151 with its own options, anchored on that toolbar's left edge and the Save
 button.
 
+**Dark mode** (patch 0060): screenshots taken inside Wine (`GetPixel`, `BitBlt`) show the light original, because the
+conversion happens in winex11. Check it with an X11 or desktop screenshot. SOLIDWORKS itself (`sldmfcu.dll`) reads
+`AppsUseLightTheme`; when that says dark, it draws the labels of its options differently, which left visible
+boxes. That is why the setting has its own registry value. Seen once: right after SOLIDWORKS started, the file
+name in Save As was filled in but not selected; it was selected in the next three tries.
+
 Wine's own differences that may matter:
 - `on_default_action` in `itemdlg.c` uses the whole typed string, path included, as the filter and does
   not browse to its folder part. The older `filedlg.c` uses `PathFindFileName`, browses, and selects
