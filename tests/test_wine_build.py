@@ -41,7 +41,7 @@ printf '%s\n' "$prefix" >> "$TRACE"
 ''')
         script(tools / "make", r'''
 if [[ "$1" == install ]]; then
-    prefix=$(sed -n 's/^prefix = //p' Makefile)
+    prefix=${2#DESTDIR=}$(sed -n 's/^prefix = //p' Makefile)
     mkdir -p "$prefix/bin" "$prefix/share/wine"
     touch "$prefix/share/wine/wine.inf"
     printf '#!/bin/sh\n[ "${FIXTURE_WINE_FAIL:-0}" = 0 ] || exit 1\necho fixture-wine\n' > "$prefix/bin/wine"
@@ -90,10 +90,13 @@ fi
         self.assertIn(f"srcdir = {moved_source}\n", (build / "Makefile").read_text())
         self.assertEqual(trace.read_text().splitlines(), [str(original)] + [str(relocated)] * 3)
 
-        self.assertIn("cannot run the installed Wine",
+        installed = (relocated / ".swl-build").read_text()
+        self.assertIn("cannot run the new Wine",
                       run(1, SWL_WINE_DIR=relocated.name, SWL_WINE_SRC=moved_source.name,
                           FIXTURE_WINE_FAIL="1"))
-        self.assertFalse((relocated / ".swl-build").exists())
+        self.assertEqual((relocated / ".swl-build").read_text(), installed)
+        self.assertEqual([p.name for p in root.glob("*install*")
+                          if p.suffix in (".new", ".old", ".previous")], [])
 
     def test_patch_updates_preserve_unchanged_timestamps_and_retry_cleanly(self):
         root = Path(self.enterContext(TemporaryDirectory()))
@@ -111,10 +114,6 @@ fi
 set -euo pipefail
 prefix=${1#--prefix=}
 printf 'srcdir = %s\nprefix = %s\nx86_64_CC = %s\n' "${0%/*}" "$prefix" "${x86_64_CC:-gcc}" > Makefile
-mkdir -p "$prefix/bin" "$prefix/share/wine"
-touch "$prefix/share/wine/wine.inf"
-printf '#!/bin/sh\necho fixture-wine\n' > "$prefix/bin/wine"
-chmod +x "$prefix/bin/wine"
 """)
         configure.chmod(0o755)
         stable = source / "stable.h"
@@ -146,7 +145,17 @@ chmod +x "$prefix/bin/wine"
         second_patch = make_patch(2, second_added)
         tools = root / "tools"
         tools.mkdir()
-        (tools / "make").symlink_to("/usr/bin/true")
+        make = tools / "make"
+        make.write_text(r"""#!/usr/bin/env bash
+set -euo pipefail
+[[ "${1:-}" == install ]] || exit 0
+prefix=${2#DESTDIR=}$(sed -n 's/^prefix = //p' Makefile)
+mkdir -p "$prefix/bin" "$prefix/share/wine"
+touch "$prefix/share/wine/wine.inf"
+printf '#!/bin/sh\necho fixture-wine\n' > "$prefix/bin/wine"
+chmod +x "$prefix/bin/wine"
+""")
+        make.chmod(0o755)
         env = os.environ | {
             "PATH": f"{tools}:/usr/bin:/bin", "SWL_DATA": str(root / "data"),
             "SWL_LOGS": str(root / "logs"), "SWL_WINE_BUILD": str(root / "build"),
@@ -200,6 +209,38 @@ chmod +x "$prefix/bin/wine"
         run()
         self.assertFalse(incomplete.exists())
         self.assertEqual(complete.stat().st_mtime_ns, object_time)
+
+        # The build before the last patch change is kept for a rollback.
+        current = (root / "install/.swl-build").read_text()
+        previous = (root / "install.previous/.swl-build").read_text()
+        self.assertNotEqual(current, previous)
+        self.assertIn(first_stamp.decode().strip(), previous)
+
+        # A newer Wine version replaces the source in the same clone; unchanged files keep their time.
+        upstream = root / "upstream"
+        subprocess.run(["git", "clone", "-q", source, upstream], check=True, capture_output=True)
+        git("remote", "add", "origin", str(upstream))
+        (upstream / "new in version 2.c").write_text("upstream addition\n")
+        (upstream / "gone.c").unlink(missing_ok=True)
+        for args in (["add", "."], ["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                    "commit", "-qm", "Next Wine"], ["tag", "fixture-2"]):
+            subprocess.run(["git", *args], cwd=upstream, check=True, capture_output=True)
+        env["SWL_WINE_TAG"] = "fixture-2"
+        self.assertIn("fixture -> fixture-2", run())
+        self.assertEqual((source / "new in version 2.c").read_text(), "upstream addition\n")
+        self.assertEqual(changed.read_text(), "patched source version 2\n")
+        self.assertEqual(second_added.read_text(), "new file for version 2\n")
+        self.assertEqual(stable.stat().st_mtime_ns, unchanged_time)
+        self.assertEqual(complete.stat().st_mtime_ns, object_time)
+        self.assertEqual(git("describe", "--tags", "--exact-match").decode().strip(), "fixture-2")
+        self.assertTrue((root / "install/.swl-build").read_text().startswith("fixture-2\n"))
+        self.assertNotIn("->", run())
+
+        # And back: files that only the newer version has disappear again.
+        env["SWL_WINE_TAG"] = "fixture"
+        run()
+        self.assertFalse((source / "new in version 2.c").exists())
+        self.assertEqual(changed.read_text(), "patched source version 2\n")
 
 
 if __name__ == "__main__":

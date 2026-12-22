@@ -14,6 +14,15 @@ Rebuild Wine after changing a patch with `scripts/02-build-wine.sh`. The script 
 stack before updating the source tree. Files with identical content and modes keep their timestamps
 so Wine can rebuild only the affected modules. Check the installed DLL when verifying a source change.
 
+The script installs to `wine-install.new` and swaps the folders when the new Wine is complete. The old one
+becomes `wine-install.previous`. It refuses while a Windows program is open in the prefix. To move to a newer
+Wine version, change `SWL_WINE_TAG` in `lib/common.sh`: the script fetches that tag into the existing source
+and applies the patches to it. If the new version has a different `wine.inf`, `scripts/04-populate-prefix.sh`
+lets Wine update the prefix and applies `config/wine-tweaks.reg` again.
+
+For users, all of this is `./update.sh`. It runs `scripts/04-populate-prefix.sh --no-copy` once whenever
+`config/wine-tweaks.reg` or that script changed, so put fixes for existing installations there.
+
 Never commit anything from `$SWL_DATA/reg/` or MSI logs: they contain the serial number.
 
 Run repository searches from the checkout. For Wine files, search a directory under `drive_c`

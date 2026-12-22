@@ -36,7 +36,12 @@ while (($#)); do
     esac
     shift
 done
+SW_EXE="$WINEPREFIX/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe"
+install_pending="$WINEPREFIX/.swl-media-install-pending"
 if [[ -z "$SETUP" && -z "$MEDIA" ]]; then
+    if [[ -f "$SW_EXE" && ! -f "$install_pending" ]]; then
+        swl_die "SOLIDWORKS is already installed. To update this project and its Wine, run ./update.sh"
+    fi
     usage >&2
     exit 1
 fi
@@ -84,8 +89,6 @@ if [[ $DEPS == 1 ]]; then
     "$REPO/scripts/00-install-deps.sh"
 fi
 
-SW_EXE="$WINEPREFIX/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe"
-install_pending="$WINEPREFIX/.swl-media-install-pending"
 needs_install=0
 if [[ ! -f "$SW_EXE" || -f "$install_pending" ]]; then
     needs_install=1
@@ -115,6 +118,13 @@ if [[ $needs_install == 1 ]]; then
     serial_length=$(LC_ALL=C tr -cd 'A-Za-z0-9' < "$SW_SERIAL_FILE" | wc -c)
     [[ $serial_length -eq 24 ]] || swl_die "serial number must contain 24 letters or digits"
 fi
+
+# The last steps end every program in the prefix.
+check_closed() {
+    [[ $needs_install == 1 ]] || ! swl_prefix_busy ||
+        swl_die "close SOLIDWORKS and the other Windows programs in $WINEPREFIX first"
+}
+check_closed
 
 step "2/7 patched Wine"
 if [[ -x "$SWL_WINE_DIR/bin/wine" && "$(cat "$SWL_WINE_DIR/.swl-build" 2>/dev/null)" == "$(swl_wine_build_id)" ]]; then
@@ -216,6 +226,7 @@ else
 fi
 
 step "6/7 finish the prefix"
+check_closed
 "$REPO/scripts/04-populate-prefix.sh" --no-copy
 
 step "7/7 menu entry"

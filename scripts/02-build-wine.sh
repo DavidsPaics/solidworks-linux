@@ -3,6 +3,8 @@
 #
 # Fetches $SWL_WINE_TAG from WineHQ, applies wine/patches/*.patch, and installs to
 # $SWL_WINE_DIR. Re-running rebuilds incrementally (uses ccache when installed).
+# The new Wine replaces the installed one only when it is complete; the old one is kept in
+# $SWL_WINE_DIR.previous (./update.sh --rollback).
 #
 # Build dependencies: scripts/00-install-deps.sh installs them.
 set -euo pipefail
@@ -25,8 +27,6 @@ if [[ ! -d "$SWL_WINE_SRC/.git" ]]; then
 fi
 
 cd "$SWL_WINE_SRC"
-have=$(git describe --tags --exact-match 2>/dev/null || true)
-[[ "$have" == "$SWL_WINE_TAG" ]] || swl_die "$SWL_WINE_SRC is at '$have', expected $SWL_WINE_TAG (remove it to re-clone)"
 exec {source_lock}<"$SWL_WINE_SRC"
 flock -n "$source_lock" || swl_die "another build is using Wine source at $SWL_WINE_SRC"
 mkdir -p "$SWL_WINE_BUILD"
@@ -34,6 +34,18 @@ if [[ ! "$SWL_WINE_BUILD" -ef "$SWL_WINE_SRC" ]]; then
     exec {build_lock}<"$SWL_WINE_BUILD"
     flock -n "$build_lock" || swl_die "another build is using $SWL_WINE_BUILD"
 fi
+
+# A newer Wine version: fetch it into the existing clone. The source changes together with the patches below.
+have=$(git describe --tags --exact-match 2>/dev/null || true)
+if [[ "$have" != "$SWL_WINE_TAG" ]]; then
+    if ! git rev-parse -q --verify "refs/tags/$SWL_WINE_TAG^{commit}" >/dev/null; then
+        swl_log "fetching $SWL_WINE_TAG"
+        git fetch -q --depth 1 origin "refs/tags/$SWL_WINE_TAG:refs/tags/$SWL_WINE_TAG" ||
+            swl_die "could not fetch $SWL_WINE_TAG into $SWL_WINE_SRC"
+    fi
+    swl_log "Wine source: ${have:-unknown version} -> $SWL_WINE_TAG"
+fi
+base=$(git rev-parse --verify "refs/tags/$SWL_WINE_TAG^{commit}")
 
 stamp="$SWL_WINE_SRC/.swl-patches"
 want=$(cat "$SWL_REPO"/wine/patches/*.patch | sha256sum | cut -d' ' -f1)
@@ -46,14 +58,16 @@ apply_wine_patches() (
 
     # Apply the complete series to a temporary index before changing any source files.
     export GIT_INDEX_FILE="$scratch/desired"
-    git read-tree HEAD
+    git read-tree "$base"
     swl_log "applying patches"
     for patch in "$SWL_REPO"/wine/patches/*.patch; do
         swl_log "  $(basename "$patch")"
         git apply --cached "$patch"
     done
     desired_tree=$(git write-tree)
-    git diff --cached --name-only --no-renames --diff-filter=A -z HEAD > "$scratch/desired-added"
+    git diff --cached --name-only --no-renames --diff-filter=A -z "$base" > "$scratch/desired-added"
+    # Relative to the source as it is now, a newer Wine version adds files of its own as well.
+    git diff --cached --name-only --no-renames --diff-filter=A -z HEAD > "$scratch/checkout-added"
 
     # Capture the current source, including files introduced by earlier patches. Git can then
     # check out the delta without rewriting sources whose final content and mode are unchanged.
@@ -68,9 +82,9 @@ apply_wine_patches() (
                 swl_die "a file added by a Wine patch was replaced by a directory: $path"
             fi
         done < "$added"
-        sort -zu -- "$added" "$scratch/desired-added" > "$scratch/pending-added"
+        sort -zu -- "$added" "$scratch/checkout-added" > "$scratch/pending-added"
     else
-        cp -- "$scratch/desired-added" "$scratch/pending-added"
+        cp -- "$scratch/checkout-added" "$scratch/pending-added"
     fi
     current_tree=$(git write-tree)
     git read-tree -n -m -u "$current_tree" "$desired_tree"
@@ -78,11 +92,17 @@ apply_wine_patches() (
     # Track both sets of added files during checkout so an interrupted update can be retried.
     mv -fT -- "$scratch/pending-added" "$added"
     git read-tree -m -u "$current_tree" "$desired_tree"
+    if [[ "$(git rev-parse HEAD)" != "$base" ]]; then
+        # Configure again, but keep the object files for an incremental build.
+        rm -f -- "$SWL_WINE_BUILD/Makefile"
+        git update-ref --no-deref HEAD "$base"
+        env -u GIT_INDEX_FILE git read-tree HEAD
+    fi
     mv -fT -- "$scratch/desired-added" "$added"
     printf '%s\n' "$want" > "$scratch/stamp"
     mv -fT -- "$scratch/stamp" "$stamp"
 )
-if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
+if [[ "$have" != "$SWL_WINE_TAG" || "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
     apply_wine_patches
 fi
 
@@ -178,19 +198,22 @@ if ! nice make -j"$(nproc)" 2>&1 | tee "$log" | build_progress "${total:-0}"; th
     grep -n -m 10 -A 4 -E ': (fatal )?error:' "$log" >&2 || tail -n 30 "$log" >&2
     swl_die "build failed, full log: $log"
 fi
+# Install next to the current Wine and swap the two directories at the end. If anything fails, or
+# SOLIDWORKS is open, the installed Wine stays as it is.
 swl_log "installing (log: $SWL_LOGS/wine-install.log)"
-rm -f "$SWL_WINE_DIR/.swl-build"
-make install > "$SWL_LOGS/wine-install.log" 2>&1 || swl_die "install failed, see $SWL_LOGS/wine-install.log"
-if ! installed_version=$("$SWL_WINE_DIR/bin/wine" --version) || [[ -z "$installed_version" ]]; then
-    swl_die "cannot run the installed Wine at $SWL_WINE_DIR/bin/wine"
+staging="$SWL_WINE_DIR.new"
+new="$staging$SWL_WINE_DIR"
+rm -rf -- "$staging"
+trap 'rm -rf -- "$staging"' EXIT
+make install DESTDIR="$staging" > "$SWL_LOGS/wine-install.log" 2>&1 ||
+    swl_die "install failed, see $SWL_LOGS/wine-install.log"
+if ! installed_version=$("$new/bin/wine" --version) || [[ -z "$installed_version" ]]; then
+    swl_die "cannot run the new Wine, the installed one was not changed"
 fi
 # Give the installed wine.inf a stable mtime (that of its source). Wine updates a prefix whenever
 # wine.inf is newer than the prefix's .update-timestamp; with native .NET in the prefix that update
 # pops up "rundll32.exe - This application could not be started" (wine.inf re-registers mscoree.dll).
-# This way only real wine.inf changes trigger an update.
-touch -r "$SWL_WINE_SRC/loader/wine.inf.in" "$SWL_WINE_DIR/share/wine/wine.inf"
-if [[ -f "$WINEPREFIX/.update-timestamp" && "$(cat "$WINEPREFIX/.update-timestamp")" != disable ]]; then
-    stat -c %Y "$SWL_WINE_DIR/share/wine/wine.inf" > "$WINEPREFIX/.update-timestamp"
-fi
-printf '%s\n' "$build_id" > "$SWL_WINE_DIR/.swl-build"
+touch -r "$SWL_WINE_SRC/loader/wine.inf.in" "$new/share/wine/wine.inf"
+printf '%s\n' "$build_id" > "$new/.swl-build"
+swl_swap_wine "$new"
 swl_log "installed: $installed_version in $SWL_WINE_DIR"

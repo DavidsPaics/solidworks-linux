@@ -21,7 +21,7 @@ from there instead.
 - [Status](#status): what works and what doesn't
 - [Requirements](#requirements) and [getting the installer](#getting-the-installer)
 - [Install](#install), or [copy from a Windows partition](#install-by-copying-from-a-windows-partition)
-- [Options](#options), [uninstall](#uninstall) and [troubleshooting](docs/TROUBLESHOOTING.md)
+- [Updating](#updating), [options](#options), [uninstall](#uninstall) and [troubleshooting](docs/TROUBLESHOOTING.md)
 - [How it works](docs/APPROACH.md) and [every change to Wine, with the reason](docs/FIXES.md)
 - [Contributing](CONTRIBUTING.md): what a pull request needs
 
@@ -164,6 +164,26 @@ profile recorded by the copy and refreshes the extracted registry when the copie
 For older copies with multiple profile directories, pass the matching `SWL_WIN_USER` to
 `scripts/04-populate-prefix.sh` or copy again.
 
+## Updating
+
+Close SOLIDWORKS, then run in the project folder:
+
+```bash
+./update.sh
+```
+
+It gets the newest version of this project, rebuilds the parts of Wine that changed, and applies new
+settings. SOLIDWORKS, your licence and your files stay as they are. If the build fails, the installed Wine
+is not touched. The launcher tells you when Wine is older than the project files.
+
+If something works worse than before, go back to the previous Wine:
+
+```bash
+./update.sh --rollback
+```
+
+The previous Wine takes up to 2 GB. You can delete it: `~/.local/share/solidworks-linux/wine-install.previous`.
+
 ## Uninstall
 
 Deactivate the licence first (*Help > Licenses > Deactivate*), then:
@@ -194,6 +214,7 @@ Problems and fixes: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 | Path | Contents |
 |---|---|
 | `install.sh` | the whole installation from the SOLIDWORKS installer |
+| `update.sh` | updates the project, Wine and the settings of an existing installation |
 | `bin/solidworks` | launcher; converts Linux paths to Windows paths, logs to `$SWL_DATA/logs` |
 | `bin/sw-wine` | runs a command in the SOLIDWORKS Wine environment (`bin/sw-wine winecfg`) |
 | `bin/sw-recover` | brings SOLIDWORKS windows back after a display change hid them |
