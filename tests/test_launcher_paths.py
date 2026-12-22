@@ -4,13 +4,45 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 
 
 class LauncherPathsTests(unittest.TestCase):
+    def test_stuck_sessions_are_found_through_a_live_thread(self):
+        # The main thread ends and a worker lives on: Linux shows the process as a zombie with
+        # threads, as SOLIDWORKS looked after crashing while exiting.
+        script = ("import ctypes, threading, time\n"
+                  "threading.Thread(target=time.sleep, args=(60,), daemon=True).start()\n"
+                  "time.sleep(0.2)\n"
+                  "ctypes.CDLL(None).pthread_exit(None)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix, other = Path(tmp) / "prefix", Path(tmp) / "other"
+            prefix.mkdir()
+            other.mkdir()
+            procs = []
+            try:
+                for name, wineprefix in (("SLDWORKS.exe", prefix), ("notepad.exe", prefix), ("SLDWORKS.exe", other)):
+                    procs.append(subprocess.Popen(
+                        ["bash", "-c", r'exec -a "C:\\Program Files\\$2" "$0" -c "$1"', sys.executable, script, name],
+                        env=os.environ | {"WINEPREFIX": str(wineprefix)}))
+                deadline = time.monotonic() + 10
+                while not all(Path(f"/proc/{p.pid}/stat").read_text().split()[2] == "Z" for p in procs):
+                    self.assertLess(time.monotonic(), deadline, "test processes did not reach the zombie state")
+                    time.sleep(0.05)
+                found = subprocess.run(["bash", "-ec", "source lib/common.sh; swl_stuck_processes sldworks.exe"],
+                                       cwd=REPO, env=os.environ | {"WINEPREFIX": str(prefix)},
+                                       capture_output=True, text=True, check=True).stdout.split()
+                self.assertEqual(found, [str(procs[0].pid)])
+            finally:
+                for proc in procs:
+                    proc.kill()
+                    proc.wait()
+
     def test_graphics_cache_is_cleared_on_native_gpu_change_and_failed_delete_retries(self):
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp)

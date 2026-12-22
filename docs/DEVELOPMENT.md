@@ -220,7 +220,10 @@ Further checks on 2026-12-22, all on the Intel laptop:
 - **Exit crash, seen once.** After using the Save As dialog, quitting through the API left a
   `<defunct>` SLDWORKS.exe with 140 threads. The log had `virtual_setup_exception stack overflow` on
   the main thread, then page faults executing at an unmapped address in four other threads.
-  `kill -9` was needed. The next session, with the same steps, exited cleanly.
+  `kill -9` was needed. The next session, with the same steps, exited cleanly. The faulting address
+  lay in `xul.dll` (Wine Gecko, behind mshtml), so Gecko threads ran on after it was unloaded.
+  `bin/solidworks` now ends such leftovers (`swl_stuck_processes`: a zombie main thread with live
+  threads, read through a live thread because the zombie's own cmdline is empty).
 - **SOLIDWORKS Plastics classes.** At start-up Plastics asks for the COM classes SimpoeEmptyActiveX
   `{CB957663-…}` (`SimpoeEmptyActiveXx64.ocx`) and SimpoeEmptyExe32 `{F2D99499-…}`. Neither is registered.
   The OCX's own `DllRegisterServer` writes other class IDs (`{1D414804-…}`, `{6BBC57AF-…}`), so this

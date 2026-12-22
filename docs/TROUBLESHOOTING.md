@@ -98,6 +98,15 @@ If the license text is blank when eDrawings first starts, use `bin/solidworks --
 working WebView2 runtime. Its startup helper asks the embedded browser to repaint after it appears.
 The helper builds on first use with `x86_64-w64-mingw32-gcc`.
 
+## SOLIDWORKS closed, but its process is still running
+
+Rarely, SOLIDWORKS crashes while exiting: the log ends with `virtual_setup_exception stack overflow`
+and `Unhandled page fault on execute access`. Its windows are gone, but `ps` shows
+`[SLDWORKS.exe] <defunct>` with many threads, which keep its memory and the Wine server alive.
+`bin/solidworks` ends such a leftover session at the next start ("ending a SOLIDWORKS session that
+did not exit cleanly"). To end it straight away, use `kill -9 <pid>`, or `bin/sw-wine wineserver -k`
+if nothing else runs in the prefix.
+
 ## Debug channels
 
 | `WINEDEBUG` | Shows |

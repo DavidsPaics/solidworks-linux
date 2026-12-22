@@ -209,6 +209,30 @@ swl_prefix_busy() {
     return 1
 }
 
+# Windows programs in this prefix whose main thread has ended while other threads keep running,
+# from the given executable names. SOLIDWORKS crashed once like this while exiting (a stack overflow
+# in its main thread, then Gecko threads faulting): its windows and UI thread were gone for good,
+# but 140 threads kept its memory and the wineserver alive. Linux then shows the process as a zombie
+# with threads; its own cmdline and environ are empty, so read them through one of the live threads.
+swl_stuck_processes() {
+    local pid task exe prefix name want
+    for pid in $(ps -u "$(id -u)" -o pid=,stat= 2>/dev/null | awk '$2 ~ /^Z/ {print $1}'); do
+        for task in "/proc/$pid/task/"*; do
+            [[ "${task##*/}" != "$pid" ]] || continue
+            IFS= read -r -d '' exe 2>/dev/null < "$task/cmdline" || continue
+            IFS= read -r -d '' prefix < <(grep -zm1 '^WINEPREFIX=' "$task/environ" 2>/dev/null) || continue
+            if [[ "${prefix#WINEPREFIX=}" -ef "$WINEPREFIX" ]]; then
+                name=${exe##*/}
+                name=${name##*\\}
+                for want in "$@"; do
+                    [[ "${name,,}" == "${want,,}" ]] && printf '%s\n' "$pid"
+                done
+            fi
+            break
+        done
+    done
+}
+
 # X11 queries can block while the compositor or XWayland is starting or restarting.
 swl_display_probe() {
     timeout --kill-after=1s 5s "$@" 2>/dev/null
