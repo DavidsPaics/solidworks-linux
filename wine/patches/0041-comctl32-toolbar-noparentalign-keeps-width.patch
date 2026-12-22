@@ -1,0 +1,23 @@
+Subject: comctl32: Keep the width of a CCS_NOPARENTALIGN toolbar in TB_AUTOSIZE
+
+"If CCS_TOP or CCS_BOTTOM is also used, the height is adjusted to the default, but the
+position and width remain the same." Wine made the toolbar as wide as its parent.
+SOLIDWORKS' Measure dialog creates its toolbars this way while the dialog is still narrow:
+the left toolbar's last button was cut off and the right one was laid out in the middle.
+
+diff --git a/dlls/comctl32/toolbar.c b/dlls/comctl32/toolbar.c
+--- a/dlls/comctl32/toolbar.c
++++ b/dlls/comctl32/toolbar.c
+@@ -3141,8 +3141,12 @@
+         if ((infoPtr->dwStyle & CCS_BOTTOM) == CCS_BOTTOM)
+             y = parent_rect.bottom - ( window_rect.bottom - window_rect.top);
+ 
++        /* "the height is adjusted to the default, but the position and width remain the same" */
+         if (infoPtr->dwStyle & CCS_NOPARENTALIGN)
++        {
+             uPosFlags |= SWP_NOMOVE;
++            cx = window_rect.right - window_rect.left - border.right;
++        }
+ 
+         if (!(infoPtr->dwStyle & CCS_NOMOVEY) && !(infoPtr->dwStyle & CCS_NODIVIDER))
+             y += GetSystemMetrics(SM_CYEDGE);

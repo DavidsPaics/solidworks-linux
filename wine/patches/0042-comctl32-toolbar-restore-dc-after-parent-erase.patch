@@ -1,0 +1,33 @@
+Subject: comctl32: Restore the toolbar DC after the parent erased its background
+
+A themed or transparent toolbar sends its parent WM_ERASEBKGND with its own DC. SOLIDWORKS'
+dialogs select a clip region that excludes their child windows and leave it selected, so
+every button drawn afterwards was clipped away (the Measure dialog's pin and expand buttons
+never appeared). Save the DC before and restore it afterwards.
+
+diff --git a/dlls/comctl32/toolbar.c b/dlls/comctl32/toolbar.c
+--- a/dlls/comctl32/toolbar.c
++++ b/dlls/comctl32/toolbar.c
+@@ -5442,6 +5442,7 @@
+ 	POINT pt, ptorig;
+ 	HDC hdc = (HDC)wParam;
+ 	HWND parent;
++	int saved;
+ 
+ 	RECT rcClient;
+ 
+@@ -5454,9 +5455,13 @@
+ 	pt.y = 0;
+ 	parent = GetParent(infoPtr->hwndSelf);
+ 	MapWindowPoints(infoPtr->hwndSelf, parent, &pt, 1);
++	/* The parent paints into our DC and may leave state behind: SOLIDWORKS' dialogs select a
++	 * clip region that excludes their child windows, which hid every button drawn afterwards. */
++	saved = SaveDC (hdc);
+ 	OffsetWindowOrgEx (hdc, pt.x, pt.y, &ptorig);
+ 	ret = SendMessageW (parent, WM_ERASEBKGND, wParam, lParam);
+-	SetWindowOrgEx (hdc, ptorig.x, ptorig.y, 0);
++	if (saved) RestoreDC (hdc, saved);
++	else SetWindowOrgEx (hdc, ptorig.x, ptorig.y, 0);
+     }
+     if (!ret)
+ 	ret = DefWindowProcW (infoPtr->hwndSelf, WM_ERASEBKGND, wParam, lParam);
