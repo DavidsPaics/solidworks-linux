@@ -227,6 +227,73 @@ swl_prefix_busy() {
     return 1
 }
 
+# The wine.inf time this prefix was set up with. Wine writes the file with a Windows line ending.
+swl_prefix_stamp() { tr -d '\r' 2>/dev/null < "$WINEPREFIX/.update-timestamp"; }
+
+# Replace the installed Wine with the complete one in directory $1. The old one is kept in
+# $SWL_WINE_DIR.previous if it is a different build, so ./update.sh --rollback can bring it back.
+swl_swap_wine() {
+    local new="$1" dir previous old inf stamp
+    dir=$(realpath -m -- "$SWL_WINE_DIR")
+    previous="$dir.previous" old="$dir.old" inf=share/wine/wine.inf
+    if swl_prefix_busy; then
+        swl_die "SOLIDWORKS or another Windows program is open, so Wine was not replaced. Close it and run this again."
+    fi
+    if [[ -d "$dir" ]]; then
+        # Wine's services outlive SOLIDWORKS, and a new Wine cannot use the old wineserver.
+        if swl_wineserver_running && [[ -x "$dir/bin/wineserver" ]]; then
+            "$dir/bin/wineserver" -k || true
+        fi
+        rm -rf -- "$old"
+        mv -T -- "$dir" "$old"
+    fi
+    if ! mv -T -- "$new" "$dir"; then
+        [[ ! -d "$old" ]] || mv -T -- "$old" "$dir"
+        swl_die "could not put the new Wine in place, the installed one was not changed"
+    fi
+    [[ -d "$old" ]] || return 0
+    # Only a changed wine.inf calls for an update of the prefix (scripts/04 does it).
+    if [[ -f "$WINEPREFIX/.update-timestamp" ]] && stamp=$(swl_prefix_stamp) &&
+       [[ "$stamp" == "$(stat -c %Y "$old/$inf")" ]] && cmp -s "$old/$inf" "$dir/$inf"; then
+        stat -c %Y "$dir/$inf" > "$WINEPREFIX/.update-timestamp"
+    fi
+    if [[ -f "$old/.swl-build" ]] && ! cmp -s "$old/.swl-build" "$dir/.swl-build"; then
+        rm -rf -- "$previous"
+        mv -T -- "$old" "$previous"
+    else
+        rm -rf -- "$old"
+    fi
+}
+
+# True if the installed Wine has another wine.inf than the one this prefix was set up with.
+swl_prefix_outdated() {
+    local stamp
+    [[ -f "$WINEPREFIX/.update-timestamp" ]] || return 1
+    stamp=$(swl_prefix_stamp)
+    [[ "$stamp" != disable && "$stamp" != "$(stat -c %Y "$SWL_WINE_DIR/share/wine/wine.inf" 2>/dev/null)" ]]
+}
+
+# Identify the prefix settings that scripts/04 applies.
+swl_settings_id() {
+    cat "$SWL_REPO/config/wine-tweaks.reg" "$SWL_REPO/scripts/04-populate-prefix.sh" | sha256sum | cut -d' ' -f1
+}
+
+# Tell the user when Wine is older than this checkout: always in the terminal, and once for each
+# version on the desktop, because the menu entry has no terminal.
+swl_check_wine_build() {
+    local want seen="$SWL_DATA/.swl-update-notice"
+    [[ -f "$SWL_WINE_DIR/.swl-build" ]] || return 0
+    want=$(swl_wine_build_id)
+    [[ "$(cat "$SWL_WINE_DIR/.swl-build")" != "$want" ]] || return 0
+    swl_warn "Wine does not match this version of the project. Close SOLIDWORKS and run $SWL_REPO/update.sh"
+    [[ "$(cat "$seen" 2>/dev/null)" != "$want" ]] || return 0
+    printf '%s\n' "$want" > "$seen" || return 0
+    if command -v notify-send >/dev/null; then
+        notify-send -a SOLIDWORKS "SOLIDWORKS: finish the update" \
+            "Newer Wine fixes are ready to install. Close SOLIDWORKS and run $SWL_REPO/update.sh" 2>/dev/null || true
+    fi
+}
+
 # Windows programs in this prefix whose main thread has ended while other threads keep running,
 # from the given executable names. SOLIDWORKS crashed once like this while exiting (a stack overflow
 # in its main thread, then Gecko threads faulting): its windows and UI thread were gone for good,

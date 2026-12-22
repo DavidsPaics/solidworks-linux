@@ -108,6 +108,7 @@ done
 
 swl_gst_registry
 if [[ $app == solidworks ]]; then
+    swl_check_wine_build
     swl_gl_identity
     swl_realview
     swl_sw_settings

@@ -194,6 +194,8 @@ swl_use_wine() { :; }
 swl_check_screen_layout() { echo layout >> "$ORDER"; }
 swl_sync_dpi() { echo dpi >> "$ORDER"; }
 swl_sync_theme() { :; }
+swl_check_wine_build() { :; }
+swl_stuck_processes() { :; }
 swl_prepare_webview2_runtime() { :; }
 swl_gl_identity() { :; }
 swl_gst_registry() { :; }

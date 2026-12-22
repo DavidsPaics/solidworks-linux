@@ -7,6 +7,7 @@
 #  2. links/copies program files into drive_c (program folders as hard links: no extra space)
 #  3. imports the registry data and service definitions
 #  always:
+#  - lets Wine update the prefix if the installed Wine has a changed wine.inf
 #  - creates the FlexNet trusted storage folder, imports the Wine tweaks (config/wine-tweaks.reg)
 #  - installs fonts copied from Windows, if any
 set -euo pipefail
@@ -23,6 +24,14 @@ if [[ $COPY == 0 && ! -f "$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.e
     swl_die "SOLIDWORKS is neither installed in the prefix (scripts/03b) nor copied (scripts/01)"
 fi
 PU="$USER"   # Wine profile name
+
+rm -f -- "$WINEPREFIX/.swl-settings"   # an interrupted run is repeated by the next update
+if swl_prefix_outdated; then
+    swl_log "updating the prefix for $(wine --version)"
+    # Without these overrides Wine registers its own mscoree over the native .NET.
+    WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}mscoree,mshtml=d" wine wineboot -u
+    wineserver -k || true   # finishes pending file changes; waiting would never end (FlexNet service)
+fi
 
 import_reg() {
     local file="$1" win_path
@@ -158,4 +167,5 @@ if ! compgen -G "$C/windows/Fonts/segoeui*.ttf" >/dev/null; then
     done
 fi
 wineserver -k 2>/dev/null || true   # services (FlexNet) keep running, so -w would never return
+swl_settings_id > "$WINEPREFIX/.swl-settings"
 swl_log "prefix populated"
