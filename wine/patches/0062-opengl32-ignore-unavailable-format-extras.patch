@@ -1,0 +1,90 @@
+Subject: opengl32: Find a pixel format when no format has an accumulation buffer or copying swaps
+
+wglChoosePixelFormatARB returned no format if the application asked for an accumulation buffer or
+WGL_SWAP_COPY_ARB. The drivers on Windows offer both, Mesa offers neither. SOLIDWORKS' Performance Pipeline
+2020 asks for both without needing them, doesn't check the result, and then drew without a context: the
+graphics area stayed empty.
+
+If the strict search finds nothing, an accumulation buffer was requested and no format has one, search again
+without these two attributes. The chosen format still reports what it really has. A request for copying swaps
+alone still finds nothing, as wine's tests expect.
+
+diff --git a/dlls/opengl32/wgl.c b/dlls/opengl32/wgl.c
+--- a/dlls/opengl32/wgl.c
++++ b/dlls/opengl32/wgl.c
+@@ -2078,6 +2078,41 @@
+     if (i == ctx->num_attribs) ++ctx->num_attribs;
+ }
+ 
++static BOOL is_accum_attrib( int attrib )
++{
++    return attrib == WGL_ACCUM_BITS_ARB || attrib == WGL_ACCUM_RED_BITS_ARB || attrib == WGL_ACCUM_GREEN_BITS_ARB ||
++           attrib == WGL_ACCUM_BLUE_BITS_ARB || attrib == WGL_ACCUM_ALPHA_BITS_ARB;
++}
++
++static BOOL has_accum_formats( const struct wgl_pixel_format *formats, UINT num_formats )
++{
++    for (UINT i = 0; i < num_formats; ++i) if (formats[i].pfd.cAccumBits) return TRUE;
++    return FALSE;
++}
++
++/* Collect the formats that have all requested attributes, return whether there are any */
++static BOOL find_formats( const struct wgl_pixel_format **array, const struct wgl_pixel_format *formats, UINT num_formats,
++                          const struct compare_formats_ctx *ctx, BOOL is_memdc, BOOL ignore_legacy )
++{
++    UINT i;
++
++    for (i = 0; i < num_formats; ++i)
++    {
++        if (is_memdc && formats[i].pfd.cColorBits == 16 && formats[i].pfd.cGreenBits != 5) array[i] = NULL;
++        else array[i] = &formats[i];
++    }
++
++    for (i = 0; i < ctx->num_attribs; ++i)
++    {
++        int attrib = ctx->attribs[2 * i], value = ctx->attribs[2 * i + 1];
++        if (ignore_legacy && (is_accum_attrib( attrib ) || (attrib == WGL_SWAP_METHOD_ARB && value == WGL_SWAP_COPY_ARB))) continue;
++        filter_format_array( array, num_formats, attrib, value );
++    }
++
++    for (i = 0; i < num_formats; ++i) if (array[i]) return TRUE;
++    return FALSE;
++}
++
+ static const char *debugstr_pixel_format( const struct wgl_pixel_format *fmt )
+ {
+     if (!fmt) return "(null)";
+@@ -2120,20 +2155,21 @@
+         compare_formats_ctx_set_attrib( &ctx, attribs_float[i], attribs_float[i + 1] );
+     }
+ 
+-    /* Initialize the format_array with (pointers to) all wgl formats */
+     format_array = malloc( num_wgl_formats * sizeof(*format_array) );
+     if (!format_array) return FALSE;
+-    for (i = 0; i < num_wgl_formats; ++i)
+-    {
+-        struct wgl_pixel_format *format = wgl_formats + i;
+-        if (is_memdc && format->pfd.cColorBits == 16 && format->pfd.cGreenBits != 5) format_array[i] = NULL;
+-        else format_array[i] = &wgl_formats[i];
+-    }
+-
+-    /* Remove formats that are not acceptable */
+-    for (i = 0; i < ctx.num_attribs; ++i)
+-        filter_format_array( format_array, num_wgl_formats, ctx.attribs[2 * i],
+-                             ctx.attribs[2 * i + 1] );
++
++    if (!find_formats( format_array, wgl_formats, num_wgl_formats, &ctx, is_memdc, FALSE ))
++    {
++        /* Mesa has no accumulation buffers anymore, the drivers on Windows do. SOLIDWORKS asks for one and
++         * for copying swaps, needs neither, and doesn't expect to get no format. */
++        for (i = 0; i < ctx.num_attribs; ++i)
++            if (is_accum_attrib( ctx.attribs[2 * i] ) && ctx.attribs[2 * i + 1] > 0) break;
++        if (i < ctx.num_attribs && !has_accum_formats( wgl_formats, num_wgl_formats ))
++        {
++            WARN( "No format has an accumulation buffer, searching without one\n" );
++            find_formats( format_array, wgl_formats, num_wgl_formats, &ctx, is_memdc, TRUE );
++        }
++    }
+ 
+     /* Some attributes we always want to sort by (values don't matter for sorting) */
+     compare_formats_ctx_set_attrib( &ctx, WGL_ACCELERATION_ARB, 0 );

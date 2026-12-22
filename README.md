@@ -33,7 +33,7 @@ work. All 59 scripted feature checks pass (`tests/run-api-sweep.sh`).
 
 Known problems (details in [docs/STATUS.md](docs/STATUS.md)):
 
-- Very short clicks on ribbon buttons are sometimes ignored.
+- Very short clicks on ribbon buttons were sometimes ignored on the Arch Linux/AMD computer; not seen on the Fedora/Intel laptop.
 - SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work. The 3DEXPERIENCE sign-in page opens, but signing in and the PDM connector haven't been tested.
 
 Tested on Fedora 45 (KDE, Intel + NVIDIA laptop) with the installer, and on Arch Linux (KDE, AMD)

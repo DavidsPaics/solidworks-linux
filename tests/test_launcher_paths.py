@@ -133,6 +133,33 @@ swl_sync_dpi
             subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, check=True)
             self.assertEqual(trace.read_text().splitlines(), ["120", "120", "-k", "-w"])
 
+    def test_new_renderer_is_turned_on_once_and_only_with_the_wine_fix(self):
+        script = r'''
+source lib/common.sh
+wine() { printf '%s\n' "${*: -2:1}" >> "$TRACE"; }
+swl_sw_settings
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dll = root / "wine/lib/wine/x86_64-windows/opengl32.dll"
+            dll.parent.mkdir(parents=True)
+            trace = root / "trace"
+            fixed = b"MZ searching without one\0"
+            # Wine build, SWL_PERF_PIPELINE, value written (None = SOLIDWORKS' own option decides)
+            for wine, setting, written in (
+                (b"MZ", "", "0"), (fixed, "", "1"), (fixed, "", None), (fixed, "0", "0"), (fixed, "", None),
+                (b"MZ", "", "0"), (fixed, "", "1"), (b"MZ", "1", "1"), (fixed, "yes", None),
+            ):
+                with self.subTest(wine=wine, setting=setting):
+                    dll.write_bytes(wine)
+                    trace.unlink(missing_ok=True)
+                    subprocess.run(["bash", "-ec", script], cwd=REPO, capture_output=True, check=True,
+                                   env=os.environ | {"WINEPREFIX": tmp, "SWL_WINE_DIR": str(root / "wine"),
+                                                     "TRACE": str(trace), "SWL_GPU": "all",
+                                                     "SWL_PERF_PIPELINE": setting})
+                    self.assertEqual(trace.read_text().split() if trace.exists() else [],
+                                     [] if written is None else [written])
+
     def test_file_dialogs_follow_the_desktop_theme(self):
         script = r'''
 source lib/common.sh

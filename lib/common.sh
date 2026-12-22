@@ -401,14 +401,26 @@ swl_realview() {
     WINEDEBUG=-all wine reg add "$key" /v Workarounds /t REG_DWORD /d 0x30408 /f >/dev/null 2>&1 || true
 }
 
-# SOLIDWORKS settings that must differ from Windows under Wine (applied on every start).
-#  - "Use Performance Pipeline 2020" (Tools > Options > Performance > Enhanced graphics performance):
-#    the OpenGL 4 pipeline renders a black viewport under Wine for now. SWL_PERF_PIPELINE=1 to allow it.
+# "Use Performance Pipeline 2020" (Tools > Options > Performance > Enhanced graphics performance):
+# SOLIDWORKS' OpenGL 4 renderer. It draws nothing if Wine lacks patch 0062, so it stays off there.
+# With the patch it is turned on once; after that the option in SOLIDWORKS decides.
+# SWL_PERF_PIPELINE=0 or 1 sets it for this and later starts.
 swl_sw_settings() {
-    if [[ "${SWL_PERF_PIPELINE:-0}" != 1 ]]; then
-        WINEDEBUG=-all wine reg add 'HKCU\Software\SolidWorks\SOLIDWORKS 2026\Performance' \
-            /v 'Use Performance Pipeline 2020' /t REG_DWORD /d 0 /f >/dev/null 2>&1 || true
+    local value="${SWL_PERF_PIPELINE:-}" marker="$WINEPREFIX/.swl-performance-pipeline"
+    if [[ -z "$value" ]]; then
+        if ! grep -qs 'searching without one' "$SWL_WINE_DIR/lib/wine/x86_64-windows/opengl32.dll"; then
+            value=0
+            rm -f "$marker"
+        elif [[ ! -e "$marker" ]]; then
+            value=1
+        else
+            return 0
+        fi
     fi
+    [[ "$value" == [01] ]] || { swl_warn "SWL_PERF_PIPELINE must be 0 or 1, not '$value'"; return 0; }
+    WINEDEBUG=-all wine reg add 'HKCU\Software\SolidWorks\SOLIDWORKS 2026\Performance' \
+        /v 'Use Performance Pipeline 2020' /t REG_DWORD /d "$value" /f >/dev/null 2>&1 || return 0
+    [[ "$value" == 0 && -z "${SWL_PERF_PIPELINE:-}" ]] || touch "$marker"
 }
 
 # A fixed runtime bypasses the Evergreen updater. Remember an explicitly supplied Linux directory
