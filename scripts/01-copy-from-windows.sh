@@ -12,7 +12,11 @@ M="$SWL_WIN_MNT"
 WU="${SWL_WIN_USER:-$USER}"
 swl_valid_windows_user "$WU" || swl_die "SWL_WIN_USER must name one Windows profile directory"
 U="$M/Users/$WU"
-[[ -d "$U" ]] || swl_die "Windows profile $U not found (set SWL_WIN_USER)"
+if [[ ! -d "$U" ]]; then
+    profiles=$(find "$M/Users" -mindepth 1 -maxdepth 1 -type d ! -name Public ! -name 'Default*' ! -name 'All Users' \
+        -printf "'%f' " 2>/dev/null) || true
+    swl_die "there is no Windows user '$WU' on $M. Set SWL_WIN_USER to one of these: ${profiles:-(none found)}"
+fi
 [[ -f "$M/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe" ]] ||
     swl_die "SLDWORKS.exe not found on the Windows partition at $M"
 H="$SWL_WINCOPY/hives"
@@ -25,12 +29,15 @@ flock "$copy_lock"
 # If interrupted, the app files, user data, and registry hives may be from different runs.
 touch -- "$H/.swl-copy-incomplete"
 
+progress=()
+[[ ! -t 1 ]] || progress=(--info=progress2 --no-inc-recursive)
+
 cp_tree() {
     local rel="$1"
     if [[ ! -e "$M/$rel" ]]; then swl_log "skip (not present): $rel"; return; fi
     mkdir -p "$SWL_WINCOPY/$(dirname "$rel")"
     swl_log "copy: $rel"
-    rsync -a "$M/$rel" "$SWL_WINCOPY/$(dirname "$rel")/"
+    rsync -a "${progress[@]}" "$M/$rel" "$SWL_WINCOPY/$(dirname "$rel")/"
 }
 
 cp_tree "Program Files/SOLIDWORKS Corp/SOLIDWORKS"

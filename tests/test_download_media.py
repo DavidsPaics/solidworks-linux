@@ -31,13 +31,13 @@ class DownloadMediaTests(unittest.TestCase):
         tools = root / "wine/bin"
         self.script(tools / "wine", ":")
         self.script(tools / "wineserver", ":")
-        self.script(tools / "python3", '[[ $* == "-I - 9222" ]] && exit "${PORT_RC:-0}"')
+        self.script(tools / "python3", '[[ $* == "-I - 9222 "* ]] && exit "${PORT_RC:-0}"')
         self.script(tools / "7z", r'''
 printf 'extract\n' >> "$TRACE"
 printf 'fixture program' > "${3#-o}/sldim\\sldIM.exe"
 exit "$EXTRACT_RC"
 ''')
-        self.script(self.data / "venv/bin/python", '[[ $1 == -c ]] || printf "driver\\n" >> "$TRACE"')
+        self.script(self.data / "venv/bin/python", '[[ $1 == -c ]] || { printf "driver\\n" >> "$TRACE"; exit "${DRIVER_RC:-0}"; }')
         serial = root / "serial"
         serial.write_text("0" * 24)
         self.env = os.environ | {
@@ -61,7 +61,7 @@ exit "$EXTRACT_RC"
         result = subprocess.run(
             [REPO / "scripts/03a-download-media.sh", self.setup],
             env=self.env | {"EXTRACT_RC": str(extract_rc)},
-            capture_output=True, text=True, timeout=10,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
         )
         self.assertEqual(result.returncode, status, result.stderr)
         return self.trace.read_text().splitlines(), result.stderr
@@ -100,6 +100,16 @@ exit "$EXTRACT_RC"
         calls, error = self.run_downloader(0, status=1)
         self.assertEqual(calls, ["extract"])
         self.assertIn("MicrosoftEdgeWebView2RuntimeInstallerX64.exe not found", error)
+
+    def test_refused_serial_number_from_a_file_is_reported_without_a_retry(self):
+        self.env |= {"DRIVER_RC": "4", "SWL_SERIAL_ASKED": "1"}
+        calls, error = self.run_downloader(0, status=1)
+        self.assertEqual(calls, ["extract", "driver"])
+        self.assertIn("the Installation Manager refused the serial number", error)
+
+    def test_crashed_manager_is_restarted_up_to_four_times(self):
+        self.env["DRIVER_RC"] = "3"
+        self.assertEqual(self.run_downloader(0, status=1)[0], ["extract"] + ["driver"] * 4)
 
     def test_unavailable_devtools_port_stops_before_unpacking(self):
         self.env["PORT_RC"] = "1"

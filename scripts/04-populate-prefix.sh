@@ -143,7 +143,7 @@ for r in "$SWL_REGOUT"/*.reg; do
 done
 # Windows paths under the old profile name -> this prefix's profile
 if [[ "$WU" != "$PU" ]]; then
-    swl_warn "Windows profile '$WU' differs from '$PU': user paths in settings may need fixing"
+    swl_warn "your Windows user name '$WU' is not '$PU': SOLIDWORKS may still look for files in C:\\Users\\$WU. If something is not found, check Tools > Options > File Locations."
 fi
 fi  # COPY
 

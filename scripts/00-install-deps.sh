@@ -21,6 +21,7 @@ fedora)
     # builddep reads wine's source package: needs the source repositories
     if ! $SUDO dnf -y builddep wine --enablerepo=fedora-source --enablerepo=updates-source --skip-unavailable; then
         # some systems have OpenCL-ICD-Loader, which conflicts with ocl-icd-devel: OpenCL is optional
+        swl_warn "that did not work, trying again without the optional OpenCL packages"
         $SUDO dnf -y builddep wine --enablerepo=fedora-source --enablerepo=updates-source --skip-unavailable \
             --exclude='ocl-icd*'
     fi

@@ -98,6 +98,23 @@ if [[ ! -f "$SW_EXE" || -f "$install_pending" ]]; then
     fi
 fi
 
+# Find what would stop the installation later on, before the long steps.
+if [[ -n "$SETUP" && $needs_install == 1 ]] && command -v 7z >/dev/null; then
+    version=$(swl_setup_version "$SETUP") || version=""
+    case "$version" in
+        "$SWL_SW_YEAR "*) swl_log "setup file: SOLIDWORKS $version" ;;
+        "") swl_die "this is not a SOLIDWORKS setup file, or the download is incomplete: $SETUP" ;;
+        *) swl_die "this is the setup file for SOLIDWORKS $version, but this project needs $SWL_SW_YEAR: $SETUP" ;;
+    esac
+fi
+if [[ $needs_install == 1 ]]; then
+    # About 50 GB in all (see README), less what an earlier, unfinished run has already written.
+    space=50
+    [[ -z "$MEDIA" ]] || space=$((space - 12))
+    [[ ! -d "$SWL_DATA" ]] || space=$((space - $(du -sk -- "$SWL_DATA" 2>/dev/null | cut -f1) / 1048576))
+    swl_check_space $((space > 5 ? space : 5))
+fi
+
 # Collect the serial before the Wine build, and share it with steps 4 and 5.
 tmp_serial=""
 cleanup() { if [[ -n "$tmp_serial" ]]; then rm -f "$tmp_serial"; fi; }
@@ -106,17 +123,16 @@ if [[ $needs_install == 1 ]]; then
     if [[ -n "${SW_SERIAL_FILE:-}" ]]; then
         [[ -f "$SW_SERIAL_FILE" && -r "$SW_SERIAL_FILE" ]] || swl_die "SW_SERIAL_FILE must point to a readable file"
     else
-        read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " serial ||
-            swl_die "Could not read the serial number. Set SW_SERIAL_FILE for a noninteractive install."
-        echo
         tmp_serial=$(mktemp)
         chmod 600 "$tmp_serial"
-        printf '%s\n' "$serial" > "$tmp_serial"
-        unset serial
-        export SW_SERIAL_FILE="$tmp_serial"
+        swl_ask_serial "$tmp_serial" ||
+            swl_die "Could not read the serial number. Set SW_SERIAL_FILE for a noninteractive install."
+        # Step 4 may ask again if the Installation Manager refuses it, and step 5 uses the same file.
+        export SW_SERIAL_FILE="$tmp_serial" SWL_SERIAL_ASKED=1
     fi
     serial_length=$(LC_ALL=C tr -cd 'A-Za-z0-9' < "$SW_SERIAL_FILE" | wc -c)
-    [[ $serial_length -eq 24 ]] || swl_die "serial number must contain 24 letters or digits"
+    [[ $serial_length -eq 24 ]] ||
+        swl_die "the serial number must contain 24 letters or digits, not $serial_length (in $SW_SERIAL_FILE)"
 fi
 
 # The last steps end every program in the prefix.
@@ -169,12 +185,13 @@ else
         fi
     fi
     if [[ -z "$MEDIA" ]]; then
-        if ! "$REPO/scripts/03a-download-media.sh" "$SETUP" "${EULA[@]}"; then
-            swl_die "Download did not finish. If complete media is already available, rerun with --media DIR."
+        if ! SWL_FROM_INSTALL=1 "$REPO/scripts/03a-download-media.sh" "$SETUP" "${EULA[@]}"; then
+            swl_die "The download step did not finish, see above. Run the same command again to continue: finished steps are skipped and downloaded files are kept. If you already have all installation files, use --media DIR."
         fi
         # The manager does not expose a verified destination; list possible folders but
         # never infer which version it downloaded from timestamps or unrelated changes.
         declare -A listed=()
+        complete=()
         wine_user="$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"
         roots=("$wine_user/Downloads/SOLIDWORKS Downloads" "$wine_user/Documents/SOLIDWORKS Downloads")
         if [[ -n "${HOME:-}" ]]; then
@@ -187,12 +204,21 @@ else
                 [[ -z "${listed[$d]:-}" ]] || continue
                 listed["$d"]=1
                 if media_complete "$d" 2>/dev/null; then
-                    swl_log "possible media directory (confirm version): $d"
+                    swl_log "complete installation files (check the version): $d"
+                    complete+=("$d")
                 fi
             done
         done
         if [[ -t 0 ]]; then
-            read -r -p "Enter the downloaded SOLIDWORKS media directory: " MEDIA
+            default=""
+            [[ ${#complete[@]} != 1 ]] || default="${complete[0]}"
+            while true; do
+                [[ -z "$default" ]] || swl_log "press Enter to use $default"
+                read -r -p "Folder with the downloaded SOLIDWORKS files: " MEDIA || swl_die "no folder was entered"
+                MEDIA=$(swl_typed_path "${MEDIA:-$default}")
+                if [[ -d "$MEDIA" ]] && dir=$(swl_media_root "$MEDIA") && swl_core_msi "$dir" >/dev/null; then break; fi
+                swl_warn "no SOLIDWORKS installation files found in: ${MEDIA:-(nothing entered)}"
+            done
         else
             swl_die "Choose the downloaded version and rerun with --media DIR (and the same setup executable to remember the selection)."
         fi

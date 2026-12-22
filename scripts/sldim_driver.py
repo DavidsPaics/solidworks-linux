@@ -31,6 +31,9 @@ TEXT = "document.body ? document.body.innerText : ''"
 LICENSE_ACCEPTED = "document.getElementById('checkBox_%d')?.checked === true" % CHK_LICENSE
 
 
+SERIAL_REJECTED = 4  # exit status: the Installation Manager refused the serial number
+
+
 def log(*a):
     print("[sldim]", *a, flush=True)
 
@@ -114,6 +117,52 @@ def heading(text):
     return next((line.strip() for line in text.splitlines() if line.strip()), "")
 
 
+def message_box(port):
+    """Text of the message box the Installation Manager shows over its page, or ""."""
+    try:
+        for p in cdp.pages(port):
+            if "HtmlDialog" in p.get("url", ""):
+                with cdp.Page(p, port=port, timeout=5) as d:
+                    return d.eval(TEXT, deadline=time.monotonic() + 5) or ""
+    except cdp.TRANSPORT_ERRORS + (RuntimeError,):
+        pass
+    return ""
+
+
+def printable(text, serial):
+    """Page text as one short line, without the serial number (the messages quote it)."""
+    text = re.sub(r"[\s-]*".join(serial), "(serial number)", text, flags=re.I)
+    return " ".join(text.split())[:300]
+
+
+def serial_refused(message):
+    """True if a message box says that the serial number is wrong, not that the server has a problem."""
+    return bool(re.search(r"mistyped|invalid|not valid|expired", message, re.I)
+                and not re.search(r"connect|server|temporary|try again", message, re.I))
+
+
+def wait_after_serial(im, port, serial, timeout=300):
+    """Return the heading of the page after the serial number check.
+    Exit with SERIAL_REJECTED if the Installation Manager refuses the serial number."""
+    start = noted = time.monotonic()
+    title = ""
+    while time.monotonic() - start < timeout:
+        message = message_box(port)
+        if message:
+            log("the Installation Manager says:", printable(re.sub(r"\s*OK\s*$", "", message), serial))
+            sys.exit(SERIAL_REJECTED if serial_refused(message) else 1)
+        title = heading(im.text())
+        if re.search(r"Summary|System Check|warning", title, re.I):
+            return title
+        if time.monotonic() - noted >= 30:
+            noted = time.monotonic()
+            log(f"still checking the serial number ({noted - start:.0f} s)")
+        time.sleep(1)
+    log(f"the serial number check did not finish (page: {printable(title, serial)}). "
+        "Check the internet connection and try again")
+    sys.exit(1)
+
+
 def dismiss_reboot_warning(port):
     """sldIM warns when Windows reports a pending reboot (installers under Wine leave the marker
     behind; scripts/03a clears it with 'wineboot -r' first). OK = continue the installation."""
@@ -148,12 +197,16 @@ def do_download(a, im):
         parts = json.dumps([s[i:i + 4] for i in range(0, 24, 4)])
         im.action("(function(p){for(var i=0;i<6;i++){var e=document.getElementById('EDIT'+i);"
                   "OnHTML_EDIT(e,i,98); e.value=p[i]; OnHTML_EDIT(e,i,99); OnHTML_EDIT(e,i,97);} return 1})(%s)" % parts)
-        del s, parts
+        del parts
         im.button(BTN_NEXT)
         log("serial number entered; checking it with the server")
-        h = im.wait_heading(r"Summary|System Check|warning", 300)
+        h = wait_after_serial(im, a.port, s)
+        if not h.startswith("Summary"):
+            log("unexpected page after checking the serial number:", printable(im.text(), s))
+            sys.exit(1)
+        del s
     if not h.startswith("Summary"):
-        log("unexpected page after checking the serial number; see the Installation Manager")
+        log("unexpected page; see the Installation Manager")
         sys.exit(1)
 
     if "Download only" not in im.text():
@@ -234,7 +287,7 @@ def im_log_says_done(a):
 
 
 def watch(im, a, *, start_deadline=None):
-    last = ""
+    last, changed, noted = "", time.monotonic(), time.monotonic()
     while True:
         time.sleep(15)
         try:
@@ -268,9 +321,13 @@ def watch(im, a, *, start_deadline=None):
                 return 1
         pct = re.findall(r"(\d+)\s*%", t)
         progress = pct[-1] + "%" if pct else "waiting for download progress"
+        now = time.monotonic()
         if progress != last:
             log(progress)
-            last = progress
+            last, changed, noted = progress, now, now
+        elif now - noted >= 60:
+            log(f"{progress}, still running (no change for {(now - changed) / 60:.0f} min)")
+            noted = now
 
 
 def main():

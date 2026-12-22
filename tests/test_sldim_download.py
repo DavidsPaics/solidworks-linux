@@ -23,6 +23,60 @@ with patch.dict(sys.modules, {"cdp": cdp, "websocket": transport}):
 COMPLETION = "Successfully downloaded all files\r\n"
 
 
+class SerialNumberTests(unittest.TestCase):
+    SERIAL = "0000AAAA1111BBBB2222CCCC"
+    REFUSED = f"This serial number might have been mistyped: {SERIAL}. Go back and check for typing mistakes.\n\nOK \xa0"
+
+    def wait(self, *, messages=("",), pages=("Serial Number",), timeout=300):
+        """Run wait_after_serial with a clock that moves 1 s per sleep. The last message and page repeat."""
+        clock, printed = [0.0], []
+        def following(values):
+            values = list(values)
+            return lambda *_: values.pop(0) if len(values) > 1 else values[0]
+        manager = Mock()
+        manager.text.side_effect = following(pages)
+        with patch.object(driver.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)), \
+                patch.object(driver.time, "monotonic", lambda: clock[0]), \
+                patch.object(driver, "message_box", following(messages)), \
+                patch.object(driver, "log", lambda *a: printed.append(" ".join(a))):
+            try:
+                result = driver.wait_after_serial(manager, 1, self.SERIAL, timeout)
+            except SystemExit as stop:
+                result = stop.code
+        self.assertNotIn(self.SERIAL, "".join(printed))
+        return result, printed, clock[0]
+
+    def test_refused_serial_number_stops_at_once_and_is_not_printed(self):
+        result, printed, seconds = self.wait(messages=["", "", self.REFUSED])
+        self.assertEqual(result, driver.SERIAL_REJECTED)
+        self.assertLess(seconds, 5)
+        self.assertEqual(printed, ["the Installation Manager says: This serial number might have been mistyped: "
+                                   "(serial number). Go back and check for typing mistakes."])
+
+    def test_server_problem_is_not_a_refused_serial_number(self):
+        for message in (
+            "A Serial number could not be verified because of a temporary problem connecting to the server.",
+            "The serial number may be invalid, or too many connections to the server are open.",
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(self.wait(messages=[message])[0], 1)
+
+    def test_waits_through_other_pages_and_shows_that_it_is_working(self):
+        result, printed, _ = self.wait(pages=["Serial Number"] * 40 + ["Please wait"] * 25 + ["Summary"])
+        self.assertEqual(result, "Summary")
+        self.assertEqual(printed, ["still checking the serial number (30 s)", "still checking the serial number (60 s)"])
+
+    def test_check_that_never_ends_is_reported(self):
+        result, printed, _ = self.wait()
+        self.assertEqual(result, 1)
+        self.assertIn("did not finish (page: Serial Number)", printed[-1])
+
+    def test_serial_number_is_removed_in_any_spelling(self):
+        grouped = " ".join(self.SERIAL[i:i + 4] for i in range(0, 24, 4)).lower()
+        self.assertEqual(driver.printable(f"Number\xa0{grouped} is\n wrong", self.SERIAL),
+                         "Number (serial number) is wrong")
+
+
 class DownloadCompletionTests(unittest.TestCase):
     def setUp(self):
         directory = Path(self.enterContext(TemporaryDirectory()))

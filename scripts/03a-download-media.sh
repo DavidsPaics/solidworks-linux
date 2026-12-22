@@ -27,22 +27,27 @@ swl_prefix_busy && swl_die "close Windows programs in $WINEPREFIX before startin
 swl_prepare_webview2_runtime 1
 
 export SWL_WEBVIEW2_DEBUG_PORT="${SWL_WEBVIEW2_DEBUG_PORT:-9222}"
-check_debug_port() {
-    python3 -I - "$SWL_WEBVIEW2_DEBUG_PORT" <<'PY'
+check_debug_port() {  # check_debug_port [seconds to wait until it is free]
+    python3 -I - "$SWL_WEBVIEW2_DEBUG_PORT" "${1:-0}" <<'PY'
 import re
 import socket
 import sys
+import time
 
-value = sys.argv[1]
+value, deadline = sys.argv[1], time.monotonic() + int(sys.argv[2])
 if not re.fullmatch(r"[0-9]{1,5}", value) or not 1 <= int(value) <= 65535:
     sys.exit("SWL_WEBVIEW2_DEBUG_PORT must be a port number between 1 and 65535")
-try:
-    with socket.socket() as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(("127.0.0.1", int(value)))
-except OSError as error:
-    sys.exit(f"DevTools port {value} is unavailable on 127.0.0.1 ({error.strerror}). "
-             "Choose a free SWL_WEBVIEW2_DEBUG_PORT and retry.")
+while True:
+    try:
+        with socket.socket() as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("127.0.0.1", int(value)))
+        break
+    except OSError as error:
+        if time.monotonic() >= deadline:
+            sys.exit(f"DevTools port {value} is unavailable on 127.0.0.1 ({error.strerror}). "
+                     "Choose a free SWL_WEBVIEW2_DEBUG_PORT and retry.")
+        time.sleep(0.5)
 PY
 }
 check_debug_port
@@ -93,9 +98,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 if [[ -z "${SW_SERIAL_FILE:-}" ]]; then
     tmp_serial=$(mktemp); chmod 600 "$tmp_serial"
-    read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " s; echo
-    printf '%s\n' "$s" > "$tmp_serial"; unset s
-    SW_SERIAL_FILE="$tmp_serial"
+    swl_ask_serial "$tmp_serial" || swl_die "could not read the serial number (set SW_SERIAL_FILE)"
+    SW_SERIAL_FILE="$tmp_serial" SWL_SERIAL_ASKED=1
 fi
 
 # 1. unpack the Installation Manager (a self-extracting zip: sldim/ + setup.exe)
@@ -173,9 +177,9 @@ wine_user="$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"
 IMLOGS="$wine_user/AppData/Roaming/SOLIDWORKS/Installation Logs"
 # sldIM can crash part-way through a download under Wine; a new run resumes (finished files are
 # verified by checksum and kept), so try a few times.
-rc=3
-for attempt in 1 2 3 4; do
-    check_debug_port
+rc=3 attempt=1
+while ((attempt <= 4)); do
+    check_debug_port 30  # after a retry, the previous run's browser needs a few seconds to exit
     swl_log "starting the Installation Manager, attempt $attempt (log: $SWL_LOGS/sldim.log)"
     (
         cd "$IMDIR/sldim"
@@ -189,12 +193,22 @@ for attempt in 1 2 3 4; do
     wait "$driver_pid" || rc=$?
     driver_pid=""
     stop_manager || swl_die "could not close the Installation Manager (see $SWL_LOGS/sldim.log)"
+    if [[ $rc == 4 ]]; then
+        # A typing mistake. Only a serial number that was typed in this session is asked for again.
+        [[ "${SWL_SERIAL_ASKED:-0}" == 1 && -t 0 ]] ||
+            swl_die "the Installation Manager refused the serial number. Correct it and run the same command again."
+        swl_warn "the Installation Manager refused the serial number. Check it and enter it again."
+        swl_ask_serial "$SW_SERIAL_FILE" || swl_die "could not read the serial number"
+        continue
+    fi
     [[ $rc == 3 ]] || break
+    attempt=$((attempt + 1))
 done
 case "$rc" in
     0) # The download also went through Wine's IE cache. Leave the cache alone if an app is using it.
        if ! swl_prefix_busy; then rm -rf -- "$wine_user/AppData/Local/Microsoft/Windows/INetCache/"*; fi
-       swl_log "download finished; use the media directory shown by the Installation Manager"
-       swl_log "next: ./install.sh --media DIR" ;;
+       swl_log "download finished"
+       [[ "${SWL_FROM_INSTALL:-0}" == 1 ]] ||
+           swl_log "next: ./install.sh --media DIR, with the folder shown by the Installation Manager" ;;
     *) swl_die "Installation Manager step failed (see $SWL_LOGS/sldim.log and $IMLOGS)" ;;
 esac
