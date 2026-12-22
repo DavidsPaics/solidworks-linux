@@ -1,0 +1,144 @@
+Subject: comdlg32: Host the item dialog's folder view in DirectUIHWND
+
+On Windows the folder view is inside a DirectUIHWND window inside a DUIViewWndClassName window.
+SOLIDWORKS looks for both, shrinks them and places its own controls (Quick Filter, mode,
+configuration, display state, references) in the space; without them its controls stay at size 0x0.
+
+It subclasses the dialog in the first OnFolderChange event and does this in WM_SIZE, so send one
+after the initial navigation. Leave the host windows alone when a layout update doesn't move them.
+Name the navigation toolbar as on Windows: SOLIDWORKS takes an unnamed one for the toolbar at the
+bottom of Windows' Save dialogs and would place controls over the file name.
+
+diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -120,6 +120,8 @@
+     IShellItem *psi_folder;
+ 
+     HWND dlg_hwnd;
++    HWND duiview_hwnd, directui_hwnd; /* hosts of the explorer browser */
++    RECT duiview_rc; /* where update_layout put duiview_hwnd, applications may have resized it */
+     IExplorerBrowser *peb;
+     DWORD ebevents_cookie;
+ 
+@@ -1900,8 +1902,13 @@
+     /* FIXME: The Save Dialog uses a slightly different layout. */
+     hdwp = BeginDeferWindowPos(7);
+ 
+-    if(hdwp && This->peb)
+-        IExplorerBrowser_SetRect(This->peb, &hdwp, ebrowser_rc);
++    if(hdwp && This->peb && !EqualRect(&This->duiview_rc, &ebrowser_rc))
++    {
++        This->duiview_rc = ebrowser_rc;
++        DeferWindowPos(hdwp, This->duiview_hwnd, NULL, ebrowser_rc.left, ebrowser_rc.top,
++                       ebrowser_rc.right - ebrowser_rc.left, ebrowser_rc.bottom - ebrowser_rc.top,
++                       SWP_NOZORDER | SWP_NOACTIVATE);
++    }
+ 
+     if(hdwp && This->cctrls_hwnd)
+         DeferWindowPos(hdwp, This->cctrls_hwnd, NULL,
+@@ -1943,6 +1950,62 @@
+     return;
+ }
+ 
++/* On Windows the folder view is in a DirectUIHWND window inside a DUIViewWndClassName window.
++ * Applications look for them to make room for their own controls: SOLIDWORKS shrinks both and
++ * doesn't place its controls if they are missing. The explorer browser follows their size. */
++static LRESULT CALLBACK browser_host_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
++{
++    FileDialogImpl *This = (FileDialogImpl *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
++
++    switch(msg)
++    {
++    case WM_NCCREATE:
++        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTW *)lparam)->lpCreateParams);
++        break;
++    case WM_SIZE:
++    {
++        RECT rc;
++
++        GetClientRect(hwnd, &rc);
++        if(hwnd == This->duiview_hwnd)
++            SetWindowPos(This->directui_hwnd, NULL, 0, 0, rc.right, rc.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
++        else if(hwnd == This->directui_hwnd && This->peb)
++            IExplorerBrowser_SetRect(This->peb, NULL, rc);
++        return 0;
++    }
++    }
++    return DefWindowProcW(hwnd, msg, wparam, lparam);
++}
++
++static HRESULT create_browser_host(FileDialogImpl *This)
++{
++    static const WCHAR *classes[] = { L"DUIViewWndClassName", L"DirectUIHWND" };
++    HWND parent = This->dlg_hwnd;
++    WNDCLASSW wc;
++    UINT i;
++
++    for(i = 0; i < ARRAY_SIZE(classes); i++)
++    {
++        if(!GetClassInfoW(COMDLG32_hInstance, classes[i], &wc))
++        {
++            memset(&wc, 0, sizeof(wc));
++            wc.lpfnWndProc   = browser_host_wndproc;
++            wc.hInstance     = COMDLG32_hInstance;
++            wc.hCursor       = LoadCursorW(0, (LPWSTR)IDC_ARROW);
++            wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
++            wc.lpszClassName = classes[i];
++            if(!RegisterClassW(&wc)) return E_FAIL;
++        }
++        parent = CreateWindowExW(WS_EX_CONTROLPARENT, classes[i], NULL,
++                                 WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
++                                 0, 0, 0, 0, parent, 0, COMDLG32_hInstance, This);
++        if(!parent) return E_FAIL;
++        if(!i) This->duiview_hwnd = parent;
++        else This->directui_hwnd = parent;
++    }
++    return S_OK;
++}
++
+ static HRESULT init_explorerbrowser(FileDialogImpl *This)
+ {
+     IShellItem *psi_folder;
+@@ -1964,7 +2027,9 @@
+ 
+     IExplorerBrowser_SetOptions(This->peb, EBO_SHOWFRAMES | EBO_NOBORDER);
+ 
+-    hr = IExplorerBrowser_Initialize(This->peb, This->dlg_hwnd, &rc, NULL);
++    hr = create_browser_host(This);
++    if(SUCCEEDED(hr))
++        hr = IExplorerBrowser_Initialize(This->peb, This->directui_hwnd, &rc, NULL);
+     if(FAILED(hr))
+     {
+         ERR("Failed to initialize the ExplorerBrowser control.\n");
+@@ -2007,7 +2072,9 @@
+     int height;
+     int navUpImgIndex;
+ 
+-    htoolbar = CreateWindowExW(0, TOOLBARCLASSNAMEW, NULL, TBSTYLE_FLAT | WS_CHILD | WS_VISIBLE,
++    /* Named as on Windows. SOLIDWORKS takes an unnamed toolbar for the one at the bottom of
++     * Windows' Save dialogs, and would place controls over the file name. */
++    htoolbar = CreateWindowExW(0, TOOLBARCLASSNAMEW, L"Navigation buttons", TBSTYLE_FLAT | WS_CHILD | WS_VISIBLE,
+                                0, 0, 0, 0,
+                                hwnd, (HMENU)IDC_NAV_TOOLBAR, NULL, NULL);
+ 
+@@ -2103,6 +2170,7 @@
+ {
+     FileDialogImpl *This = (FileDialogImpl*)lParam;
+     HWND hitem;
++    RECT rc;
+ 
+     TRACE("(%p, %p)\n", This, hwnd);
+ 
+@@ -2203,6 +2271,11 @@
+ 
+     if ((hitem = GetDlgItem(This->dlg_hwnd, IDC_FILENAME)))
+         SetFocus(hitem);
++
++    /* Windows sizes the dialog after the initial navigation. SOLIDWORKS subclasses it in the first
++     * OnFolderChange event and places its controls in WM_SIZE. */
++    if (GetClientRect(hwnd, &rc))
++        SendMessageW(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
+ 
+     return FALSE;
+ }

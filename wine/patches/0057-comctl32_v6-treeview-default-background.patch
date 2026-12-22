@@ -1,0 +1,22 @@
+Subject: comctl32_v6: Return the color in use from TVM_GETBKCOLOR
+
+A v6 tree view on Windows 11 returns the window color by default, not -1 as v5 does. SOLIDWORKS
+fills the lower part of the Material dialog's search box with that value; -1 paints black, on
+Windows too.
+
+diff --git a/dlls/comctl32/treeview.c b/dlls/comctl32/treeview.c
+--- a/dlls/comctl32/treeview.c
++++ b/dlls/comctl32/treeview.c
+@@ -2028,7 +2028,12 @@
+ TREEVIEW_GetBkColor(const TREEVIEW_INFO *infoPtr)
+ {
+     TRACE("\n");
++#if __WINE_COMCTL32_VERSION == 6
++    /* v6 returns the color that is in use, v5 returns -1 for the default */
++    return (LRESULT)GETBKCOLOR(infoPtr->clrBk);
++#else
+     return (LRESULT)infoPtr->clrBk;
++#endif
+ }
+ 
+ static LRESULT

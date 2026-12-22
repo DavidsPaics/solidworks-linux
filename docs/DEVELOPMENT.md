@@ -251,20 +251,7 @@ Further checks on 2026-12-22, all on the Intel laptop:
     in one visible `DeferWindowPos` batch. With patch 0043, which changes only how such a batch is
     applied, the page comes out clean, so the leftovers came from the second pass.
   - A general table in a drawing: double-click edits a cell, Tab moves to the next, Enter commits.
-- **Material dialog: black bar under the search box** (open, needs a Windows reference).
-  - Where the colour comes from:
-    - SOLIDWORKS' `uiSearchControl_c` (sldmfcu.dll) is 45 logical px tall.
-    - `OnPaint` first fills the whole control with `CDC::FillSolidRect(m_clrBk)` (member at +0x108), then draws the 29 px search box image on top.
-    - The Material dialog (sldmatu.dll+0x3d4ba8) sets `m_clrBk` from `TVM_GETBKCOLOR` on the material tree, right after `SetWindowTheme(tree, L"EXPLORER")`.
-  - What Wine does:
-    - Wine's tree view returns -1 (system colour), so the fill colour is 0xFFFFFFFF.
-    - Wine draws that as `PALETTEINDEX(0xFFFF)`, out of range, so palette entry 0: black.
-  - Why this is not changed yet:
-    - Wine's tests, generated on Windows, show odd high bytes count as PALETTEINDEX for brushes, and out-of-range indexes use entry 0.
-    - Wine's tree view test of the default background colour runs only for comctl32 v5.
-    - So either Windows' v6 tree reports a real colour after the Explorer theme, or Windows draws an ETO_OPAQUE fill with 0xFFFFFFFF differently.
-  - `tests/native/bkcolorref.c` prints both on whatever system it runs on (and writes `bkcolorref.txt`). Under Wine: -1, and black for every 0xFFFFFFFF fill. The Windows output decides the fix.
-  - Found with an import-table probe that logs drawing calls between `BeginPaint` and `EndPaint` of one window, plus a stack trace at `SetBkColor(CLR_INVALID)`.
+- **Material dialog: black bar under the search box**: fixed by patch 0057, from the Windows reference.
 - **Sheet format previews look square.** In Sheet Format/Size and Sheet Properties, an A3 or A0 preview
   is almost square. Hooks on the drawing calls show SOLIDWORKS stretching the format's stored preview
   into the preview box with `StretchDIBits` (destination 215×156, source 1420×718, `BI_RLE8`). Decoded
@@ -272,32 +259,30 @@ Further checks on 2026-12-22, all on the Intel laptop:
   The distortion comes from SOLIDWORKS' choice of rectangle, so Windows should look the same. Not a Wine
   bug as far as can be seen.
 
-### File Open dialog
+### File dialogs
 
-SOLIDWORKS uses Wine's `IFileDialog`. Opening files works, but the dialog differs from Windows:
-- SOLIDWORKS' own controls (Mode, Configurations, Display States, References, Quick Filter) never
-  appear.
-- The type box ends on "All Files (*.*)", or empty. The pattern in the file-name box is gone since patch
-  0053, which also means that step 4 below no longer applies its filter; all files are listed.
+SOLIDWORKS uses Wine's `IFileDialog` and adds its own controls as children of the dialog window.
+`tests/windows/sw-reference.cmd` records the window trees on real Windows; it was run on Windows 11 with
+SOLIDWORKS 2026 SP4.1 (2026-12-22), and patches 0057 and 0058 come from that report.
 
-A `trace+commdlg` log plus a user32 relay trace (2026-12-22) show what SOLIDWORKS does:
-- **Setup.** `SetFileTypes` (35 types), `SetFileTypeIndex(1)`, `SetFolder`, about 15
-  `IFileDialogCustomize` controls, mostly added with state `CDCS_ENABLED` only, i.e. hidden.
-  `EnableOpenDropDown` ("Open" / "Open Read-only"), `SetOptions(0x120a)`, `Show`.
-- **In `OnFolderChange`:**
-  1. queries an undocumented interface `{84bccd23-5fde-4cdb-aea4-af64b83d78ab}` (Wine: `E_NOINTERFACE`);
-  2. takes the dialog window with `IOleWindow::GetWindow` and enumerates and subclasses its children;
-  3. calls `GetDlgItem` for 0x470 (types), 0x47c (file-name combo), 0x480 (file-name edit) and IDOK,
-     and creates and hides its own child windows;
-  4. then sets the file-name edit to `*.*`, sends `CB_SETCURSEL(34)` ("All Files") to the type combo and
-     posts `WM_COMMAND(IDOK)`: the "type a pattern and press Enter" filter trick.
-- **Selecting a file** makes SOLIDWORKS relabel four custom controls, but it never makes them visible
-  through `SetControlState`. It probably shows them by manipulating windows directly, which depends on
-  the layout of Windows' (DirectUI) dialog.
+**Open** works like on Windows since patch 0058. What SOLIDWORKS (`sldfileopen.dll`) does:
+- In the first `OnFolderChange` it finds `DUIViewWndClassName` and `DirectUIHWND` by enumerating the
+  dialog's children, subclasses the dialog, creates its controls (ids 55000 to 55004, panel 12345), sets the
+  name box to `*.*` and selects "All Files".
+- In `WM_SIZE` it calls the original procedure first. If both windows, the type box (0x470) and the name box
+  (0x47c or 0x480) exist, it moves the bottom of both windows up and places its controls above the type box.
+- At Wine's default size the dialog is narrower than on Windows and the References button is cut off; it
+  shows when the dialog is made wider.
+- Seen once: after resizing the dialog in one jump with `xdotool`, the Quick Filter buttons were blank.
+  Resizing with the mouse always repainted them.
 
-A fix needs a Windows reference to see which windows SOLIDWORKS expects. `tests/windows/sw-reference.cmd`
-collects it: double-click it on Windows with SOLIDWORKS running. It records the window tree and a picture
-of the Open and Save As dialogs, plus the colours that `bkcolorref.c` checks. Tried under Wine only so far.
+**Save As** (open): the options "Save as", "Save as copy and continue", "Save as copy and open", "Include all
+referenced components", prefix, suffix and Advanced exist but have size 0x0. SOLIDWORKS places them relative to
+the first unnamed `ToolbarWindow32` child of the dialog, which is the toolbar at the bottom left on Windows
+(its left edge), and to the Save button (three rows upwards from its top). Wine has no such toolbar, and its
+file name row is in the way: on Windows the name and type rows are inside `DirectUIHWND`, above that space.
+So Wine's Save dialog needs that layout first.
+
 Wine's own differences that may matter:
 - `on_default_action` in `itemdlg.c` uses the whole typed string, path included, as the filter and does
   not browse to its folder part. The older `filedlg.c` uses `PathFindFileName`, browses, and selects
