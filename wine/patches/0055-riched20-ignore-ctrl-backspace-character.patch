@@ -1,0 +1,16 @@
+Subject: riched20: Don't insert the character of Ctrl+Backspace
+
+The key press has already deleted the word.
+
+diff --git a/dlls/riched20/editor.c b/dlls/riched20/editor.c
+--- a/dlls/riched20/editor.c
++++ b/dlls/riched20/editor.c
+@@ -2749,7 +2749,7 @@
+   if (editor->bEmulateVersion10 && wstr == '\r')
+       handle_enter(editor);
+ 
+-  if ((unsigned)wstr >= ' ' || wstr == '\t')
++  if (((unsigned)wstr >= ' ' && wstr != 0x7f /* Ctrl+Backspace */) || wstr == '\t')
+   {
+     ME_Cursor cursor = editor->pCursors[0];
+     ME_Paragraph *para = cursor.para;

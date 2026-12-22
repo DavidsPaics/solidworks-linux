@@ -9,18 +9,21 @@ real cursor and needs write access to /dev/uinput.
   echo "click 1200 800" > FIFO           X11 (Xwayland) coordinates
 
 Commands: move X Y | glide X Y | down [btn] | up [btn] | click X Y [btn] | dclick X Y | drag X1 Y1 X2 Y2 [btn]
-          | wheel N (positive = away from user) | quit   btn: left|right|middle
+          | wheel N (positive = away from user) | mark ID | quit   btn: left|right|middle
           | key NAME[+NAME...]  e.g. key enter, key ctrl+a, key shift+tab, key esc
           | type TEXT           letters, digits, space and US-layout symbols (\\ : _ ( ) ...)
 glide moves in small steps from the last position, the way a real mouse moves; move jumps.
 Use glide after picking an edge with Smart Dimension: SOLIDWORKS doesn't attach the dimension
 to a cursor whose first move after the pick is one long jump.
+Commands are queued: a script that sleeps after "glide" may be ahead of the pointer. Send
+"mark ID" and wait for the line "mark ID" on the server's output to know the queue is done.
 The keyboard is a second virtual device, created at the first key or type command. It types
 by key position, so the desktop's layout applies: digits and . , - are the same in most layouts.
 
 Layout: SWL_XSCALE (Xwayland pixels per logical pixel, default 1.0) and
 SWL_LOGICAL (logical desktop size "WxH") map X11 coordinates to the compositor's space.
 """
+import fcntl
 import math
 import os
 import stat
@@ -79,6 +82,11 @@ def open_command_fifo(path):
         # On Linux, opening both ends keeps the server alive between writers.
         command_fd = os.open(f"/proc/self/fd/{fd}", os.O_RDWR)
         try:
+            # two servers on one FIFO would each get some of the commands
+            try:
+                fcntl.flock(command_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError(f"another server already reads {path}") from None
             if created and owner != uid:
                 os.fchown(command_fd, owner, -1)
             return os.fdopen(command_fd, "r", encoding="utf-8", errors="replace")
@@ -204,6 +212,8 @@ def serve(commands, ui, width, height, make_keyboard=None):
                 codes = [[KEYS[n] for n in chord] for chord in chords]  # validate all before typing
                 for c in codes:
                     press(c)
+            elif command == "mark":
+                print("mark", args[1], flush=True)
             elif command == "quit":
                 return
             else:

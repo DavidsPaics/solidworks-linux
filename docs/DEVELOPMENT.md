@@ -277,7 +277,8 @@ Further checks on 2026-12-22, all on the Intel laptop:
 SOLIDWORKS uses Wine's `IFileDialog`. Opening files works, but the dialog differs from Windows:
 - SOLIDWORKS' own controls (Mode, Configurations, Display States, References, Quick Filter) never
   appear.
-- The type box ends on "All Files (*.*)", or empty, with a pattern in the file-name box.
+- The type box ends on "All Files (*.*)", or empty. The pattern in the file-name box is gone since patch
+  0053, which also means that step 4 below no longer applies its filter; all files are listed.
 
 A `trace+commdlg` log plus a user32 relay trace (2026-12-22) show what SOLIDWORKS does:
 - **Setup.** `SetFileTypes` (35 types), `SetFileTypeIndex(1)`, `SetFolder`, about 15
@@ -294,7 +295,9 @@ A `trace+commdlg` log plus a user32 relay trace (2026-12-22) show what SOLIDWORK
   through `SetControlState`. It probably shows them by manipulating windows directly, which depends on
   the layout of Windows' (DirectUI) dialog.
 
-A fix needs a Windows reference (`Spy++` on the real dialog) to see which windows SOLIDWORKS expects.
+A fix needs a Windows reference to see which windows SOLIDWORKS expects. `tests/windows/sw-reference.cmd`
+collects it: double-click it on Windows with SOLIDWORKS running. It records the window tree and a picture
+of the Open and Save As dialogs, plus the colours that `bkcolorref.c` checks. Tried under Wine only so far.
 Wine's own differences that may matter:
 - `on_default_action` in `itemdlg.c` uses the whole typed string, path included, as the filter and does
   not browse to its folder part. The older `filedlg.c` uses `PathFindFileName`, browses, and selects
@@ -419,6 +422,12 @@ If the writer fails, it shows its message box while holding a lock that the main
 Still open: twice, the first Play with Save as AVI ticked in a newly opened Animation PropertyManager wrote nothing and left only Stop enabled, with no worker thread and no AVIFile call. Stop, then Play again, wrote the file. Not seen in two first runs since (one with patch 0049, one with both).
 
 The AVI path box was empty in a study loaded from a file; Play then shows "File path cannot be empty". In a study created in the same session it was pre-filled. This looks like SOLIDWORKS' own behaviour; not checked on Windows.
+
+### Checked UX oddities that are not Wine bugs
+
+- Mass Properties and Equations open in the top-left corner the first time. SOLIDWORKS shows them at the template's (0, 0) itself; Wine creates them hidden there, as Windows does. The position is remembered per dialog under `HKCU\Software\SolidWorks\SOLIDWORKS 2026\User Interface\Dialogs` (`ui..._c` values).
+- The "Distance" tooltip stays over the Modify box while typing: it is a tracking tooltip, which SOLIDWORKS has to hide.
+- Seen once, not reproduced: old ribbon pixels over the feature tree after opening a part, when the CommandManager had been undocked and docked again.
 
 ### Per-document windows
 

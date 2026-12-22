@@ -1,0 +1,26 @@
+Subject: comctl32_v6: Delete the previous word on Ctrl+Backspace in edit controls
+
+Windows 10 1809 and later do this; the key was ignored.
+
+diff --git a/dlls/comctl32_v6/edit.c b/dlls/comctl32_v6/edit.c
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -3072,6 +3072,18 @@
+ 				/* delete character left of caret */
+ 				EDIT_EM_SetSel(es, (UINT)-1, 0, FALSE);
+ 				EDIT_MoveBackward(es, TRUE);
++				EDIT_WM_Clear(es);
++			}
++		}
++		break;
++	case 0x7f: /* Ctrl+Backspace */
++		if (!(es->style & ES_READONLY)) {
++			if (es->selection_start != es->selection_end)
++				EDIT_WM_Clear(es);
++			else {
++				/* delete the word left of caret */
++				EDIT_EM_SetSel(es, (UINT)-1, 0, FALSE);
++				EDIT_MoveWordBackward(es, TRUE);
+ 				EDIT_WM_Clear(es);
+ 			}
+ 		}

@@ -158,7 +158,7 @@ class UInput:
                         time.sleep(0.01)
                 with os.fdopen(writer, "w") as commands:
                     # the first glide has no last position and jumps; the second takes 3 steps of 6.7 px
-                    commands.write("glide 0 0\nglide 20 0\nglide nan 0\nquit\n")
+                    commands.write("glide 0 0\nglide 20 0\nglide nan 0\nmark a1\nquit\n")
                 stdout, stderr = process.communicate(timeout=5)
             finally:
                 if process.poll() is None:
@@ -167,5 +167,16 @@ class UInput:
         self.assertIn("coordinates must be finite", stderr)
         self.assertEqual(stdout.splitlines(), [
             "started", "3 0 0", "3 1 0",
-            "3 0 874", "3 1 0", "3 0 1748", "3 1 0", "3 0 2621", "3 1 0", "closed",
+            "3 0 874", "3 1 0", "3 0 1748", "3 1 0", "3 0 2621", "3 1 0", "mark a1", "closed",
         ])
+
+    def test_second_server_on_the_same_fifo_refuses_to_start(self):
+        with subprocess.Popen(self.command, env=self.env, text=True, stdout=subprocess.PIPE) as process:
+            try:
+                self.assertEqual(process.stdout.readline(), "started\n")
+                second = subprocess.run(self.command, env=self.env, text=True, capture_output=True, timeout=5)
+                self.assertEqual(second.returncode, 1)
+                self.assertIn("another server already reads", second.stderr)
+                self.assertEqual(second.stdout, "")
+            finally:
+                process.kill()

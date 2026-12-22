@@ -53,6 +53,7 @@ Passing:
 - save/export: SLDPRT, STEP, IGES, X_T, X_B, STL, 3MF, SAT, EPRT, PDF
 - drawings: new, standard 3 views, isometric view, save as PDF/DXF/DWG/SLDDRW; View Palette thumbnails (patches 0035, 0036; before them it showed only the view names)
 - drawings: Smart Dimension on view edges and sheet sketch lines (2026-12-22): the preview follows the cursor and the text lands at the click. An earlier report that it landed at the window corner came from the test pointer's jumps; see DEVELOPMENT.md
+- text entry (2026-12-22): Modify box, renaming in the feature tree (F2, slow double-click, Esc) and Save As behave as on Windows: name filled in and selected, Ctrl+A, Ctrl+Left/Right, Ctrl+Backspace (patches 0052 to 0055)
 - assemblies: new, insert two components, save, export STEP
 
 What was wrong in the script and is fixed (2026-12-09):

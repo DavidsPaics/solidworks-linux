@@ -1,0 +1,17 @@
+Subject: win32u: Don't translate the position of WM_MOUSEHWHEEL
+
+Like WM_MOUSEWHEEL it has screen coordinates and no non-client variant. Wine converted the
+position to client coordinates, and over a non-client area it changed the message number.
+
+diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -2753,7 +2753,7 @@
+     message = msg->message;
+     wparam = msg->wParam;
+     /* Note: windows has no concept of a non-client wheel message */
+-    if (message != WM_MOUSEWHEEL)
++    if (message != WM_MOUSEWHEEL && message != WM_MOUSEHWHEEL)
+     {
+         if (hittest != HTCLIENT)
+         {
