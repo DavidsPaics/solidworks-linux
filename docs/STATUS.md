@@ -52,7 +52,7 @@ Passing:
   offset plane, loft, helix, extruded sketch text, sheet-metal base flange
 - save/export: SLDPRT, STEP, IGES, X_T, X_B, STL, 3MF, SAT, EPRT, PDF
 - drawings: new, standard 3 views, isometric view, save as PDF/DXF/DWG/SLDDRW; View Palette thumbnails (patches 0035, 0036; before them it showed only the view names)
-- drawings, open (2026-12-22): Smart Dimension in a drawing view gets the right value, but the text lands at the document window's top-left corner instead of the click point, and the preview doesn't follow the cursor; see DEVELOPMENT.md
+- drawings: Smart Dimension on view edges and sheet sketch lines (2026-12-22): the preview follows the cursor and the text lands at the click. An earlier report that it landed at the window corner came from the test pointer's jumps; see DEVELOPMENT.md
 - assemblies: new, insert two components, save, export STEP
 
 What was wrong in the script and is fixed (2026-12-09):

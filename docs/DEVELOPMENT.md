@@ -48,7 +48,9 @@ uinput virtual pointer instead (`tests/vpointer.py serve FIFO`, then `SWL_VP_FIF
 python-evdev and write access to `/dev/uinput`; on Fedora the desktop user has that through an ACL,
 so no sudo is needed (`$SWL_DATA/venv/bin/pip install evdev`). On a 125 % desktop pass
 `SWL_XSCALE=1.25 SWL_LOGICAL=2048x1280` (logical size from `kscreen-doctor -o`). Ribbon tooltips only
-appear when the pointer moves onto a button in small steps, as a hand does; a single jump shows none. It moves
+appear when the pointer moves onto a button in small steps, as a hand does; a single jump shows none.
+The same goes for Smart Dimension: after picking an edge, move with `glide X Y` (small steps from the last
+position), not `move`, or the dimension is not attached to the cursor (see below). It moves
 the real cursor, so nobody may use the mouse while a test runs. The same server types: `key enter`,
 `key ctrl+a`, `key shift+tab`, `type 25.4`, `type Z:\home\user\a_b.SLDPRT` (a second uinput device, created at
 the first key; it types by key position with US-layout shift symbols, so the desktop's keyboard layout
@@ -387,11 +389,22 @@ unversioned class on Windows.
 
 Its MSI fails with error 1627. Run it with `WINEDEBUG=+msi` and look for the failing action.
 
-### Drawing dimensions land at the document window's corner (open)
+### Drawing dimensions at the document window's corner (test-pointer artifact, not a Wine bug)
 
-In a drawing (Make Drawing from Part, Front view from the View Palette, A-size sheet at 1:1), Smart Dimension on a view edge creates the dimension with the right value: RD1 = 72 mm, the straight part of the 75 mm side below the 3 mm fillet. But its text is not where you click. During placement the preview doesn't follow the cursor. Every dimension ends up at sheet position (−241.11, 298.22) mm, whatever the click point and with or without Rapid dimensioning. Mapped back to the screen, that is about (0, 124): the top-left corner of the document window's client area, so the point SOLIDWORKS uses is its client (0, 0).
+Smart Dimension in a drawing placed every dimension text at the graphics window's client (0, 0) (sheet
+(−80.67, 218.06) mm at the test zoom), and no preview followed the cursor, while the test pointer jumped
+straight from the picked edge to the placement point. SOLIDWORKS doesn't attach the dimension to the
+cursor when the first move after the pick is one long jump. A single 1-pixel move first is enough;
+after that, jumps are followed. A relative uinput mouse (it moves like a hand) and `vpointer.py glide`
+both place the text at the click:
 
-What works: selecting the edge (the API reports a drawing view and an edge; the edge highlights with its tooltip), the hover tooltips, and dropping a view from the View Palette, which lands under the cursor. A probe on `GetCursorPos`, `GetPhysicalCursorPos`, `GetMessagePos`, `GetMouseMovePointsEx`, `ScreenToClient`, `MapWindowPoints`, the DPI point conversions and `GetPointerInfo` (regular import tables only, not delay-load ones) shows correct cursor positions. Among the callers is SOLIDWORKS' annotation module `annotationcplu.ni.dll` (a .NET native image), once at the click. A `wglMakeCurrent` probe shows no context failures during placement, beyond SOLIDWORKS' usual try of its window context on a memory DC without a pixel format. Next steps: probe delay-load imports, and the managed side (`Control.MousePosition` / `PointToClient` / `Control.FromHandle`). Tool: `tests/dotnet/dimpos.cs`, which prints sheet, view outlines and dimension text positions.
+- D2 on a sheet sketch line lands at (193.42, 21.34) mm for a click at about (194, 20.7) mm.
+- RD1 on a view edge lands at (122.94, 52.66) mm for a click at about (123.5, 52.1) mm.
+
+Before this was found, hot-patch probes on the cursor, point-mapping, DPI, key-state, queue-state,
+raw-input and OpenGL calls all returned the right values, and no exceptions were thrown during
+placement. In parts, the dimension lands at the click either way. `tests/dotnet/dimpos.cs` prints the
+sheet size, view outlines and dimension text positions.
 
 ### Simulation animation: Save as AVI (open)
 

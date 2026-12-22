@@ -8,10 +8,13 @@ real cursor and needs write access to /dev/uinput.
   tests/vpointer.py serve FIFO           run the device, read commands from a private FIFO
   echo "click 1200 800" > FIFO           X11 (Xwayland) coordinates
 
-Commands: move X Y | down [btn] | up [btn] | click X Y [btn] | dclick X Y | drag X1 Y1 X2 Y2 [btn]
+Commands: move X Y | glide X Y | down [btn] | up [btn] | click X Y [btn] | dclick X Y | drag X1 Y1 X2 Y2 [btn]
           | wheel N (positive = away from user) | quit   btn: left|right|middle
           | key NAME[+NAME...]  e.g. key enter, key ctrl+a, key shift+tab, key esc
           | type TEXT           letters, digits, space and US-layout symbols (\\ : _ ( ) ...)
+glide moves in small steps from the last position, the way a real mouse moves; move jumps.
+Use glide after picking an edge with Smart Dimension: SOLIDWORKS doesn't attach the dimension
+to a cursor whose first move after the pick is one long jump.
 The keyboard is a second virtual device, created at the first key or type command. It types
 by key position, so the desktop's layout applies: digits and . , - are the same in most layouts.
 
@@ -121,11 +124,18 @@ def serve(commands, ui, width, height, make_keyboard=None):
         ui.syn()
         time.sleep(0.03)
 
+    def step_to(x, y):
+        ui.write(e.EV_ABS, e.ABS_X, x)
+        ui.write(e.EV_ABS, e.ABS_Y, y)
+        ui.syn()
+        time.sleep(0.008)
+
     def button(b, down):
         ui.write(e.EV_KEY, b, 1 if down else 0)
         ui.syn()
         time.sleep(0.05)
 
+    last = None  # last pointer position sent, X11 coordinates
     for line in commands:
         args = line.split()
         if not args:
@@ -134,11 +144,23 @@ def serve(commands, ui, width, height, make_keyboard=None):
         try:
             if command == "move":
                 move(*position(args[1], args[2]))
+                last = (float(args[1]), float(args[2]))
+            elif command == "glide":
+                x, y = float(args[1]), float(args[2])
+                target = position(x, y)
+                if last is not None:
+                    steps = max(1, math.ceil(math.hypot(x - last[0], y - last[1]) / 8))
+                    for step in range(1, steps):
+                        fraction = step / steps
+                        step_to(*position(last[0] + (x - last[0]) * fraction, last[1] + (y - last[1]) * fraction))
+                move(*target)
+                last = (x, y)
             elif command in ("down", "up"):
                 button(BTN[args[1] if len(args) > 1 else "left"], command == "down")
             elif command in ("click", "dclick"):
                 b = BTN[args[3] if command == "click" and len(args) > 3 else "left"]
                 move(*position(args[1], args[2]))
+                last = (float(args[1]), float(args[2]))
                 for _ in range(1 if command == "click" else 2):
                     button(b, True)
                     button(b, False)
@@ -160,6 +182,7 @@ def serve(commands, ui, width, height, make_keyboard=None):
                         move(*coordinates)
                 finally:
                     button(b, False)
+                last = (x2, y2)
             elif command == "wheel":
                 n = int(args[1])
                 for _ in range(abs(n)):
