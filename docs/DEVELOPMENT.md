@@ -238,6 +238,12 @@ Further checks on 2026-12-22, all on the Intel laptop:
   lists matches as you type. Down and Enter start the chosen command without moving the model view.
 - **View Palette drag and drop.** Dragging a view from the palette onto a drawing sheet places it and
   starts Projected View, as on Windows.
+- **Hole Wizard and Table.**
+  - Choosing the slot hole type left pieces of the old layout in the Slot length and Options rows.
+    SOLIDWORKS relays the page out twice. The first time it uses `WM_SETREDRAW` and then
+    `RedrawWindow(RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW)`, which works. The second time it
+    moves every control in one visible `DeferWindowPos` batch. Fixed by patch 0043.
+  - A general table in a drawing: double-click edits a cell, Tab moves to the next, Enter commits.
 - **Sheet format previews look square.** In Sheet Format/Size and Sheet Properties, an A3 or A0 preview
   is almost square. Hooks on the drawing calls show SOLIDWORKS stretching the format's stored preview
   into the preview box with `StretchDIBits` (destination 215×156, source 1420×718, `BI_RLE8`). Decoded
