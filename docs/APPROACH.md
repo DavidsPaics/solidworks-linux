@@ -1,5 +1,8 @@
 # Approach and design decisions
 
+Why this project runs SOLIDWORKS under Wine rather than in a virtual machine, how the two
+installation routes work, and how licensing and graphics are handled.
+
 ## Why Wine
 
 | Option | Why not |

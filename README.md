@@ -1,16 +1,29 @@
 # solidworks-linux
 
-Run SOLIDWORKS 2026 on Linux with Wine. No virtual machine: SOLIDWORKS draws with your GPU through
-the normal Linux OpenGL driver.
+**Run SOLIDWORKS 2026 natively on Linux with a patched build of Wine** — no virtual machine and no
+GPU passthrough. SOLIDWORKS draws with your GPU through the normal Linux OpenGL driver; this project
+carries the Wine source patches it needs to install and run.
+
+[![License: MIT / LGPL-2.1](https://img.shields.io/badge/license-MIT%20%2F%20LGPL--2.1-blue.svg)](#license)
+&nbsp;·&nbsp; Wine 11.23 &nbsp;·&nbsp; tested on Fedora 45 and Arch Linux
 
 `install.sh` takes the SOLIDWORKS installer (`SolidWorksSetup2026.exe`) and your serial number,
-builds a Wine with the fixes SOLIDWORKS needs, downloads and installs SOLIDWORKS with it, and adds
-a menu entry. You don't need Windows. If SOLIDWORKS is already installed on a Windows partition of
-the same computer, it can be copied from there instead.
+builds the patched Wine, downloads and installs SOLIDWORKS with it, and adds a menu entry — no
+Windows required. If SOLIDWORKS is already installed on a Windows partition of the same computer,
+it can be copied from there instead.
 
 > Not affiliated with or endorsed by Dassault Systèmes. SOLIDWORKS is a trademark of Dassault Systèmes.
 > You need your own SOLIDWORKS licence; nothing here bypasses or changes licensing.
 > SOLIDWORKS does not support running under Wine.
+
+## Contents
+
+- [Status](#status) — what works, and the known problems
+- [Requirements](#requirements)
+- [Getting the installer](#getting-the-installer)
+- [Install](#install) (or [install by copying from a Windows partition](#install-by-copying-from-a-windows-partition))
+- [Options](#options) and [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [How it works](docs/APPROACH.md) and the [full list of changes](docs/FIXES.md)
 
 ## Status
 
