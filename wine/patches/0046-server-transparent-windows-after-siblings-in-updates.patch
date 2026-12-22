@@ -1,0 +1,77 @@
+Subject: server: Paint siblings below a transparent window before it and its children
+
+A WS_EX_TRANSPARENT window is painted after the siblings below it that need painting at the
+same time, because they do not clip it out and would paint over it. Wine applied that only
+to WM_PAINT from the message loop, and only when the transparent window itself needed
+painting: the child walk of UpdateWindow / RDW_UPDATENOW ignored it, and children of a
+transparent window did not wait for the siblings below it.
+
+SOLIDWORKS' Material dialog has transparent property pages and a transparent "Select a
+material" label above a tab control: the label never showed, and after the first selection
+the page is painted by itself (RDW_UPDATENOW) while the tab control is invalid too; its
+controls came next from the message loop and the tab control then painted over all of them.
+
+diff --git a/server/window.c b/server/window.c
+--- a/server/window.c
++++ b/server/window.c
+@@ -1206,14 +1206,17 @@
+         if (ret) break;
+     }
+ 
+-    if (is_transparent( ret ))
+-    {
+-        /* transparent window, check for non-transparent sibling to paint first */
+-        for (ptr = get_next_window(ret); ptr; ptr = get_next_window(ptr))
+-        {
+-            if (!is_visible( ptr ) || is_transparent( ptr )) continue;
+-            if (ptr->thread != thread) continue;
+-            if (win_needs_repaint( ptr )) return ptr;
++    if (ret && is_transparent( ptr ))
++    {
++        /* transparent window, or one of its children: check for non-transparent sibling of
++         * the transparent window to paint first, otherwise it paints over them afterwards */
++        struct window *sibling;
++
++        for (sibling = get_next_window( ptr ); sibling; sibling = get_next_window( sibling ))
++        {
++            if (!is_visible( sibling ) || is_transparent( sibling )) continue;
++            if (sibling->thread != thread) continue;
++            if (win_needs_repaint( sibling )) return sibling;
+         }
+     }
+     return ret;
+@@ -1864,12 +1867,28 @@
+             continue;
+         }
+         if (!is_visible( ptr )) continue;
+-        if ((ret = get_update_flags( ptr, flags )) != 0)
+-        {
+-            *child = ptr;
+-            break;
+-        }
+-        if ((ret = get_child_update_flags( ptr, NULL, flags, child ))) break;
++        if ((ret = get_update_flags( ptr, flags )) != 0) *child = ptr;
++        else ret = get_child_update_flags( ptr, NULL, flags, child );
++        if (!ret) continue;
++
++        if (is_transparent( ptr ))
++        {
++            /* as in find_child_to_repaint: siblings below a transparent window that need
++             * painting too are painted first, so that they don't paint over it afterwards */
++            struct window *sibling;
++            unsigned int sibling_ret;
++
++            for (sibling = get_next_window( ptr ); sibling; sibling = get_next_window( sibling ))
++            {
++                if (!is_visible( sibling ) || is_transparent( sibling )) continue;
++                if ((sibling_ret = get_update_flags( sibling, flags )))
++                {
++                    *child = sibling;
++                    return sibling_ret;
++                }
++            }
++        }
++        break;
+     }
+     return ret;
+ }
