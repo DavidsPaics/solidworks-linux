@@ -342,8 +342,35 @@ the time, up to 709 threads. Wine's thread pool was the cause; with patch 0063 t
 - `WINEDEBUG=+threadpool` showed new worker threads starting although the others were idle. The channel can
   also be switched on in a running process, by changing the flag byte in front of the channel's name in ntdll.
 - Wine keeps idle pool threads for 60 seconds, so compare numbers at rest only after more than a minute.
-- At rest, SOLIDWORKS kept about 9 MB more per round. Most of the handles that stay open come from drawings,
-  about 5 for each one opened. This has not been investigated further.
+- At rest, SOLIDWORKS kept about 9 MB more per round. This is not a leak in a single action: opening and
+  closing a part, an assembly or a drawing, rotating, Mass Properties and Save As were each repeated eight
+  times (Save As six times), and none kept more than 0.25 MB. Each drawing or assembly leaves about
+  5 handles open, which is far from the limit of a million.
+- Each open document takes about 550 MB of graphics memory in a 2560×1406 graphics area. SOLIDWORKS' newer
+  renderer reserves a 275 MB buffer (80 bytes per pixel) and a dozen textures of the size of the window. Wine
+  only passes these requests on.
+
+### Server requests
+
+Every request to the wineserver makes SOLIDWORKS wait for another process. `wineserver -d` lists them. To see
+them for one action in a running session, set the server's `debug_level` variable to 1 for a moment through
+`/proc/PID/mem`; the list goes to the log of `bin/solidworks`. Requests of SOLIDWORKS' main thread:
+
+| Action | Before patch 0064 | With patch 0064 |
+|---|---|---|
+| Mouse once across the model | 42,000 | 10,000 |
+| New part | 116,000 | 76,000 |
+
+Processor time of SOLIDWORKS and the wineserver together, each in a freshly started session:
+
+| Action | Before | After |
+|---|---|---|
+| 5.6 s of mouse movement over a box | 5.3 s | 2.2 s |
+| 8 s idle | 0.36 s | 0.27 s |
+
+`EditSketch` through the API took 436 ms before and 291 ms after (one run each). A new part still takes about
+0.9 s. Its other requests are mostly registry reads for icons and the dark mode setting; they add up to only
+about 50 ms.
 
 ### File dialogs
 
