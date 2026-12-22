@@ -28,7 +28,7 @@ Linux container.
 | Drawings | Works |
 | RealView | Works (needs the GPU identity the launcher sets, see [FIXES.md](FIXES.md)) |
 | Simulation, Toolbox, Flow Simulation, Plastics | Work or load (see Add-ins) |
-| 3DEXPERIENCE | Not tried yet |
+| 3DEXPERIENCE | Sign-in page opens in SOLIDWORKS (2026-12-22); signing in and the PDM connector are not tested (needs a platform account) |
 | Per-document windows (Ctrl+Tab, Alt+Tab, one taskbar entry each) | Not done |
 
 ## API feature sweep

@@ -111,7 +111,11 @@ renderer the test exercised.
    and the Wine build were checked, in a container).
 2. Core functions: the UI and the everyday modelling tools without bugs, and every sketch and feature
    tool in `tests/api/feature_sweep.vbs`.
-3. 3DEXPERIENCE: connecting SOLIDWORKS to the platform (versioning). Not started.
+3. 3DEXPERIENCE: connecting SOLIDWORKS to the platform (versioning). The sign-in page opens in
+   SOLIDWORKS; signing in is not tested. The connector (Collaborative Designer for SOLIDWORKS) is not on
+   the SP5.4 media: the platform installs it through the 3DEXPERIENCE Launcher, so this needs a tester with
+   a platform. ezeren76neptune/solidworks-wine runs the Launcher under Wine; its service has to be marked
+   interactive (service `Type` 0x110), or its confirmation box stays on a hidden desktop.
 4. Everything else: add-ins, per-document windows, a broad bug check.
 
 ## Open investigations
