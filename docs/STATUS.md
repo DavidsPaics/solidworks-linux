@@ -87,25 +87,25 @@ contents. Tools from that investigation: `tests/dotnet/booltest.cs` (Parasolid b
 
 ## Add-ins (installer route, 2026-12-09)
 
-`scripts/03b-install-from-media.sh <media> flow plastics cam exchange` installs the add-ins, and
+The installer includes Flow Simulation and Plastics by default since 2026-12-22 (tested with mocked
+packages; the packages themselves were installed by name on 2026-12-09, not yet in a full fresh install).
 `scripts/swregister.py` (run by 03b) redoes SOLIDWORKS' COM registrations: regsvr32, RegAsm (64-bit,
-and 32-bit for x86-only assemblies), type libraries (the MSI registered them for win32 only), and the
-add-in entries SOLIDWORKS normally gets from the Installation Manager (Simulation, Motion, Toolbox
-Library). 104 of 115 registrations succeed; log in `$SWL_DATA/logs/swregister.log`.
-For Motion and Toolbox Library, the registration script matches the installed DLL's full path in
-Wine's live 64-bit COM registry. If an installed add-in has no matching COM class or a registry
-write fails, the script reports the failed entry and continues with the remaining add-ins. The
-installer logs a warning and completes the installation.
+and 32-bit for x86-only assemblies), type libraries (the MSI registered them for win32 only) and
+Simulation's add-in entry. 104 of 115 registrations succeed; log in `$SWL_DATA/logs/swregister.log`.
+
+*Tools > Add-ins* lists the same Premium add-ins as the registry of a Windows installation, each once. On
+2026-12-22 all twelve were switched on together in that dialog and loaded. Loading is not a test of
+every function; the table says what was used.
 
 | Add-in | Install | In SOLIDWORKS |
 |---|---|---|
 | Simulation | (core) | works: loads at startup; a static study (material, fixture, force) meshes, solves and reports stresses, through the API (`tests/dotnet/simtest.cs`) and through the UI (Run This Study, patch 0047) |
-| Motion | (core) | loads (not used yet) |
+| Motion, Routing, FeatureWorks, MBD, Utilities, Toolbox Utilities, CircuitWorks | (core) | load (not used yet) |
 | Toolbox Library | (core) | works: 19 standards installed (1,844 parts in `C:\SOLIDWORKS Data\browser`); Toolbox parts open |
 | Flow Simulation | yes | loads (not used yet) |
 | Plastics | yes | loads (not used yet) |
-| TolAnalyst, ScanTo3D, Autotrace, Presentation Manager | (core) | load |
-| Costing, Design Checker, Green analysis | (core) | registered, load not confirmed |
+| TolAnalyst, ScanTo3D, Design Checker, Autotrace, Presentation Manager | (core) | load |
+| Costing, Green analysis | (core) | registered, load not confirmed |
 | CAM | yes | no: "SOLIDWORKS CAM detected an issue with SQLite Database Engine". Its add-in asks for class `{6015E885-0B0D-11D6-A982-00062999E55F}`; `cwapiu.dll` registers a year-versioned `{6015E885-0B0D-11D6-2012-2018CE99E55F}` instead |
 | 3DEXPERIENCE Exchange | yes | registered, not tested |
 | 3DEXPERIENCE Marketplace | no (msiexec 1627) | — |

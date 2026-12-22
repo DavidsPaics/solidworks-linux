@@ -7,12 +7,13 @@ source "$REPO/lib/common.sh"
 usage() {
     cat <<'EOF'
 Usage
-  ./install.sh SETUP.exe [--accept-eula] [--no-deps]
-  ./install.sh --media DIR [SETUP.exe] [--no-deps]
+  ./install.sh SETUP.exe [--accept-eula] [--no-addins] [--no-deps]
+  ./install.sh --media DIR [SETUP.exe] [--no-addins] [--no-deps]
 
   --media DIR    Install from existing media. Pass SETUP.exe as well to
                  remember the media folder for retries with that executable.
   --accept-eula  Accept the SOLIDWORKS licence agreement for the download.
+  --no-addins    Leave out Flow Simulation and Plastics (3.6 GB).
   --no-deps      Skip installing the required system packages with sudo.
 
 Set SW_SERIAL_FILE to a private file with your serial number for a
@@ -24,6 +25,7 @@ SETUP="" MEDIA="" EULA=() DEPS=1
 while (($#)); do
     case "$1" in
         --accept-eula) EULA=(--accept-eula) ;;
+        --no-addins) export SWL_ADDINS=0 ;;
         --no-deps) DEPS=0 ;;
         --media)
             [[ $# -ge 2 && -n "$2" ]] || swl_die "--media requires a directory"

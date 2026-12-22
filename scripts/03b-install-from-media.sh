@@ -9,8 +9,9 @@
 #    swwi/data/solidworks.msi, eDrawings/, cam/, PreReqs/VBA/, ...
 #  - an administrative image or an older extracted installation set: SOLIDWORKS/SolidWorks.Msi,
 #    directly or under 64bit/.
-# Products (default: cef loginmgr vba core edrawings; name others to add them; flow and plastics
-# work, cam installs but does not load, marketplace fails, visualize is untested):
+# Products (default: cef loginmgr vba core edrawings flow plastics, as far as the media has them;
+# SWL_ADDINS=0 leaves out flow and plastics; name others to add them: cam installs but does not
+# load, marketplace fails, exchange and visualize are untested):
 #   core cef loginmgr vba edrawings flow plastics cam exchange marketplace visualize
 # The serial number is read from the file $SW_SERIAL_FILE, from $SW_SERIAL, or prompted for. It is
 # passed to msiexec only and never written to a file by this script (MSI logs contain
@@ -62,9 +63,10 @@ declare -A MSIS=(
     [visualize]="visualize/SOLIDWORKS Visualize.msi"
 )
 ORDER=(cef loginmgr vba core edrawings flow plastics cam exchange marketplace visualize)
-# tested under Wine; the add-ins (flow plastics cam exchange marketplace visualize) are installed
-# only when named on the command line
+# tested under Wine; the others (cam exchange marketplace visualize) are installed only when named
+# on the command line
 DEFAULT_PRODUCTS=(cef loginmgr vba core edrawings)
+[[ "${SWL_ADDINS:-1}" == 0 ]] || DEFAULT_PRODUCTS+=(flow plastics)
 
 find_msi() {  # find_msi <product> -> relative path of its MSI, or nothing
     local c IFS='|'

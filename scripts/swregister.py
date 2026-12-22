@@ -254,15 +254,12 @@ def main():
     return 1 if failed_packages or failed_addins or (needs_tlb and not tool) else 0
 
 
-# Add-ins whose Tools > Add-Ins entry SOLIDWORKS' installer writes from values it is given (OEM registry
-# rows with [CWCLSID], [CMCLSID]) or that SOLIDWORKS itself sets up. Simulation's DllRegisterServer cannot
-# run outside SOLIDWORKS (it needs the application object), so its COM class is written here too.
-# (title, DLL below the SOLIDWORKS folder, CLSID or None = find it from the DLL's registered class)
-ADDINS = [
-    ("SOLIDWORKS Simulation", r"Simulation\cosworks.dll", "{8E35F50D-F754-48C5-992C-1F4144A9E591}"),
-    ("SOLIDWORKS Motion", "cmotionsw.dll", None),
-    ("SOLIDWORKS Toolbox Library", r"Toolbox\SwBrowser.dll", None),
-]
+# Simulation's DllRegisterServer cannot run outside SOLIDWORKS (it needs the application object). Its entry
+# usually comes from the MSI; write the same one in case that failed. This is how Windows has it: an entry in
+# SolidWorks\AddIns as well would show the add-in twice in Tools > Add-Ins. Motion's DLL and the MSI's
+# Registry table register the other add-ins.
+# (title, DLL below the SOLIDWORKS folder, CLSID)
+ADDINS = [("SOLIDWORKS Simulation", r"Simulation\cosworks.dll", "{C8F79410-CD71-4061-A2E4-B6BF17CCB27F}")]
 
 
 def reg_add(key, value, data, typ="REG_SZ"):
@@ -274,61 +271,19 @@ def reg_add(key, value, data, typ="REG_SZ"):
     return rc == 0
 
 
-def registered_servers():
-    """Map installed DLL paths to their CLSIDs in the live 64-bit registry."""
-    root = r"HKEY_LOCAL_MACHINE\Software\Classes\CLSID"
-    try:
-        result = subprocess.run([WINE, "reg", "query", root, "/s", "/ve", "/reg:64"],
-                                check=True, capture_output=True, text=True, errors="replace", timeout=60)
-    except (OSError, subprocess.SubprocessError) as exc:
-        print(f"cannot query 64-bit in-process COM servers: {exc}", file=sys.stderr)
-        return {}
-    inproc = re.compile(re.escape(root) + r"\\(\{[0-9A-F-]{36}\})\\InprocServer32\n"
-                        r"[ \t]+[^\n]+?[ \t]+REG_SZ[ \t]+([^\n]+)", re.IGNORECASE)
-    servers = {}
-    for clsid, dll in inproc.findall(result.stdout):
-        dll = dll.strip().strip('"').removeprefix("\\\\?\\")
-        servers.setdefault(ntpath.normcase(ntpath.normpath(dll)), clsid)
-    return servers
-
-
 def addin_entries():
     sw = r"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS"
-    servers = None
     ok = fail = 0
     for title, rel, clsid in ADDINS:
         dll = sw + "\\" + rel
         if not os.path.exists(os.path.join(PREFIX, "drive_c", "Program Files", "SOLIDWORKS Corp", "SOLIDWORKS", *rel.split("\\"))):
             continue
-        if clsid:
-            key = r"HKLM\Software\Classes\CLSID" + "\\" + clsid
-            server_key = key + r"\InprocServer32"
-            if not (reg_add(key, None, title)
-                    and reg_add(server_key, None, dll)
-                    and reg_add(server_key, "ThreadingModel", "Apartment")):
-                fail += 1
-                continue
-        else:
-            if servers is None:
-                servers = registered_servers()
-            clsid = servers.get(ntpath.normcase(dll))
-            if not clsid:
-                # The core MSI registers the Toolbox server relative to INSTALLDIR.
-                clsid = servers.get(ntpath.normcase(rel))
-                if clsid:
-                    server_key = rf"HKLM\Software\Classes\CLSID\{clsid}\InprocServer32"
-                    if not reg_add(server_key, None, dll):
-                        fail += 1
-                        continue
-        if not clsid:
-            print(f"no class registered for {title} ({rel})", file=sys.stderr)
-            fail += 1
-            continue
-        key = r"HKLM\Software\SolidWorks\AddIns" + "\\" + clsid
-        application = r"HKLM\Software\SolidWorks\Applications" + "\\" + title
-        if not (reg_add(key, None, 0, "REG_DWORD")
-                and reg_add(key, "Title", title)
-                and reg_add(key, "Description", title)
+        key = r"HKLM\Software\Classes\CLSID" + "\\" + clsid
+        server_key = key + r"\InprocServer32"
+        application = r"HKLM\Software\SolidWorks\SOLIDWORKS 2026\Applications" + "\\" + title
+        if not (reg_add(key, None, title)
+                and reg_add(server_key, None, dll)
+                and reg_add(server_key, "ThreadingModel", "Apartment")
                 and reg_add(application, "CLSID", clsid)):
             fail += 1
             continue
