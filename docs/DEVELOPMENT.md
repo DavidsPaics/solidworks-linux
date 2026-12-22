@@ -199,6 +199,10 @@ Further checks on 2026-12-22, all on the Intel laptop:
     shows tooltips; Edit Sketch works.
   - The mate pop-up toolbar becomes the active window with focus on its first button; Enter accepts the
     mate, and the Mate PropertyManager stays open for the next one.
+  - The S-key Shortcut Bar opens at the cursor with focus in its "Search All Commands" box, and lists
+    matches as you type.
+  - Renaming in the FeatureManager tree with F2 opens the edit box with the name selected. Enter and a
+    click elsewhere commit the new name; Esc cancels.
 - **Ribbon after scripts.** After parts are built through the API, the ribbon's feature commands stay grey
   until the pointer moves over the graphics area.
 - **Modify box opened by a script.** With "Input Value On Dimension Creation" on, `AddDimension2`
