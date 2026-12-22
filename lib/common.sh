@@ -11,6 +11,8 @@ SWL_DATA="${SWL_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/solidworks-linux}"
 SWL_WIN_MNT="${SWL_WIN_MNT:-}"            # e.g. /run/media/$USER/Windows; auto-detected if empty
 SWL_WIN_USER="${SWL_WIN_USER:-}"          # Windows profile name; defaults to the Linux user name
 
+SWL_SW_YEAR=2026                          # the SOLIDWORKS version this project installs
+
 # Wine
 SWL_WINE_TAG="${SWL_WINE_TAG:-wine-11.23}"
 SWL_WINE_SRC="${SWL_WINE_SRC:-$SWL_DATA/wine-src}"
@@ -94,6 +96,96 @@ swl_gst_registry() {
 swl_log()  { printf '\033[1;34m[swl]\033[0m %s\n' "$*" >&2; }
 swl_warn() { printf '\033[1;33m[swl] warning:\033[0m %s\n' "$*" >&2; }
 swl_die()  { printf '\033[1;31m[swl] error:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# Run a long command that shows nothing itself. Its output goes to a log; the terminal shows the
+# elapsed time and how much was written to the disk, so that a slow step does not look hung.
+swl_busy() {  # <what it does> <log> <command...>
+    local what="$1" log="$2" rc=0 ticker start=$SECONDS; shift 2
+    mkdir -p -- "$(dirname -- "$log")"
+    swl_log "$what"
+    swl_ticker "$what" & ticker=$!
+    "$@" >>"$log" 2>&1 || rc=$?
+    kill "$ticker" 2>/dev/null || true
+    wait "$ticker" 2>/dev/null || true
+    [[ ! -t 2 ]] || printf '\r\033[K' >&2
+    if [[ $rc == 0 && $((SECONDS - start)) -ge 5 ]]; then
+        swl_log "$what: done in $(swl_minutes $((SECONDS - start)))"
+    fi
+    return "$rc"
+}
+swl_minutes() { printf '%d:%02d min' $(($1 / 60)) $(($1 % 60)); }
+swl_used_kb() { df -k --output=used -- "$SWL_DATA" 2>/dev/null | tail -n 1 | tr -d ' '; }
+swl_ticker() {
+    local what="$1" start=$SECONDS main=$$ before used written pause=60
+    # End the sleep too: it would keep this script's lock files and output open.
+    trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM
+    before=$(swl_used_kb)
+    [[ ! -t 2 ]] || pause=2                 # one line that is updated; otherwise a line every minute
+    while true; do
+        sleep "$pause" &
+        wait $!
+        kill -0 "$main" 2>/dev/null || return 0
+        used=$(swl_used_kb) written=""
+        if [[ -n "$before" && -n "$used" ]] && ((used - before > 50000)); then
+            written=$(LC_ALL=C awk -v k=$((used - before)) 'BEGIN { printf ", %.1f GB written", k / 1048576 }')
+        fi
+        if [[ -t 2 ]]; then
+            printf '\r\033[K\033[1;34m[swl]\033[0m   still working: %s%s' "$(swl_minutes $((SECONDS - start)))" "$written" >&2
+        else
+            swl_log "  $what: still working, $(swl_minutes $((SECONDS - start)))$written"
+        fi
+    done
+}
+
+# Ask for the serial number until it can be right, and write it to file $1. It is shown while typing,
+# as in the Windows installer, because a mistake is only found after Wine and .NET are installed.
+swl_ask_serial() {
+    local file="$1" typed serial
+    while true; do
+        read -rp "SOLIDWORKS serial number (24 letters or digits, spaces are fine): " typed || return 1
+        serial=$(LC_ALL=C tr -cd 'A-Za-z0-9' <<< "$typed")
+        if [[ ${#serial} == 24 ]]; then
+            printf '%s\n' "$serial" > "$file"
+            return 0
+        elif [[ -z "$serial" ]]; then
+            swl_warn "nothing was entered"
+        elif [[ ${#serial} == 48 && "${serial:0:24}" == "${serial:24}" ]]; then
+            swl_warn "that is the serial number twice, please enter it once"
+        else
+            swl_warn "the serial number must contain 24 letters or digits, not ${#serial}"
+        fi
+    done
+}
+
+# A path as people type or paste it: with quotes, spaces around it, or ~ for the home folder.
+swl_typed_path() {
+    local path="$1"
+    path="${path#"${path%%[![:space:]]*}"}" path="${path%"${path##*[![:space:]]}"}"
+    case "$path" in \"*\"|\'*\') path="${path:1:${#path}-2}" ;; esac
+    case "$path" in "~"|"~/"*) path="$HOME${path:1}" ;; file://*) path="${path#file://}" ;; esac
+    printf '%s\n' "$path"
+}
+
+# Print the version of a SOLIDWORKS setup file, for example "2026 SP05.4". Needs 7z.
+swl_setup_version() {
+    7z e -so -- "$1" 'sldim/sldim.xml' 'sldim\sldim.xml' 2>/dev/null | tr -d '\0' |
+        LC_ALL=C grep -aoE '20[0-9]{2} SP[0-9]+(\.[0-9]+)?' | sort | uniq -c | sort -rn | awk 'NR == 1 { print $2, $3 }'
+}
+
+# Stop early if the disk that holds $SWL_DATA has less than $1 GB left.
+swl_check_space() {
+    local need="$1" dir="$SWL_DATA" free answer
+    while [[ ! -d "$dir" ]]; do dir=$(dirname -- "$dir"); done
+    free=$(($(df -k --output=avail -- "$dir" | tail -n 1) / 1048576))
+    ((free < need)) || return 0
+    [[ "${SWL_IGNORE_SPACE:-0}" != 1 ]] || return 0
+    swl_warn "only $free GB are free for $SWL_DATA, and this needs about $need GB"
+    if [[ -t 0 ]]; then
+        read -rp "Continue anyway? [y/N] " answer || answer=""
+        [[ "$answer" != [yY]* ]] || return 0
+    fi
+    swl_die "free some space, or set SWL_DATA to a folder on another disk (SWL_IGNORE_SPACE=1 skips this check)"
+}
 
 swl_valid_windows_user() {
     [[ -n "$1" && "$1" != . && "$1" != .. && "$1" != */* &&

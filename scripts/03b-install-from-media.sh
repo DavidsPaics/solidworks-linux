@@ -97,10 +97,14 @@ if [[ $want_serial == 1 ]]; then
     swl_check_spatial_media "$MEDIA/$CORE_MSI" || swl_die "SOLIDWORKS media is incomplete: $MEDIA"
     if [[ -n "${SW_SERIAL_FILE:-}" ]]; then SW_SERIAL=$(tr -cd 'A-Za-z0-9' < "$SW_SERIAL_FILE")
     elif [[ -z "${SW_SERIAL:-}" ]]; then
-        read -rsp "SOLIDWORKS serial number (24 characters, spaces allowed): " SW_SERIAL; echo
+        serial_file=$(mktemp)
+        chmod 600 "$serial_file"
+        swl_ask_serial "$serial_file" || { rm -f -- "$serial_file"; swl_die "could not read the serial number"; }
+        SW_SERIAL=$(cat "$serial_file")
+        rm -f -- "$serial_file"
     fi
-    SW_SERIAL="${SW_SERIAL// /}"
-    [[ ${#SW_SERIAL} -eq 24 ]] || swl_die "serial number must be 24 characters"
+    SW_SERIAL="${SW_SERIAL//[ -]/}"
+    [[ ${#SW_SERIAL} -eq 24 ]] || swl_die "the serial number must contain 24 letters or digits, not ${#SW_SERIAL}"
 fi
 
 WORK="$SWL_DATA/msiwork"
@@ -159,9 +163,10 @@ run_msi() (  # run_msi <msi windows path> <name> [properties...]
     if ! log_path=$(winepath -w "$raw_log") || [[ -z "$log_path" ]]; then
         swl_die "$name: could not convert the MSI log path for Wine"
     fi
-    swl_log "installing $name"
-    local rc=0
-    wine msiexec /i "$msi" /qn /norestart /l*v "$log_path" "$@" || rc=$?
+    local rc=0 line
+    # msiexec's own output stays in the private folder too: it can quote the command line.
+    swl_busy "installing $name" "$log_dir/output" \
+        wine msiexec /i "$msi" /qn /norestart /l*v "$log_path" "$@" || rc=$?
     # MSI logs record properties (including the serial number): keep only the outcome.
     # Wine writes ASCII logs, Windows' msiexec UTF-16 ones.
     local text=cat
@@ -180,6 +185,9 @@ run_msi() (  # run_msi <msi windows path> <name> [properties...]
         # POSIX exposes the low byte. Windows 1641 and 3010 also mean success.
         0|105|194) ;;
         *)
+            while IFS= read -r line; do
+                printf '%s\n' "${line//"${SW_SERIAL:-(none)}"/(serial number)}" >&2
+            done < <(tail -n 5 -- "$log_dir/output" 2>/dev/null)
             if [[ "$name" == SOLIDWORKS || $explicit_products == 1 ]]; then
                 swl_die "$name MSI failed with exit $rc (see $log.summary)"
             fi
@@ -190,8 +198,8 @@ run_msi() (  # run_msi <msi windows path> <name> [properties...]
 
 # Runtimes the Installation Manager would install
 if [[ -f "$MEDIA/Microsoft_C++_2022_Redistributable_(x64)/vc_redist.x64.exe" ]]; then
-    swl_log "Visual C++ 2022 runtime (x64)"
-    wine "$(winepath -w "$MEDIA/Microsoft_C++_2022_Redistributable_(x64)/vc_redist.x64.exe")" /install /quiet /norestart || true
+    swl_busy "Visual C++ 2022 runtime (x64)" "$SWL_LOGS/vcredist.log" \
+        wine "$(winepath -w "$MEDIA/Microsoft_C++_2022_Redistributable_(x64)/vc_redist.x64.exe")" /install /quiet /norestart || true
 fi
 # WebView2 runtime (welcome dialog, sign-in, 3DEXPERIENCE pages), bundled with the Installation Manager
 if ! swl_has_webview2_runtime; then
@@ -282,10 +290,10 @@ install_core() {
     zip="$MEDIA/$(dirname "$rel")/spatialiop.zip"
     local spatial_dir="$swdir/spiop/files" spatial_pending="$swdir/spiop/files/.swl-extract-incomplete"
     if [[ -f "$zip" && ( ! -d "$spatial_dir/code" || -e "$spatial_pending" ) ]]; then
-        swl_log "unpacking Spatial interoperability libraries"
         mkdir -p "$spatial_dir"
         touch "$spatial_pending"
-        7z x -y -o"$spatial_dir" "$zip" >/dev/null
+        swl_busy "unpacking Spatial interoperability libraries" "$SWL_LOGS/spatial.log" \
+            7z x -y -o"$spatial_dir" "$zip" || swl_die "could not unpack $zip, see $SWL_LOGS/spatial.log"
         rm -f "$spatial_pending"
     fi
     toolbox_data
@@ -299,7 +307,11 @@ toolbox_data() {
     local tb="$C/SOLIDWORKS Data" zips="$MEDIA/Toolbox" exe="C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldtoolboxupdater.exe"
     [[ -d "$zips" && -f "$tb/ToolboxStandards.xml" ]] || { swl_warn "Toolbox: no standards to install"; return 0; }
     [[ -f "$tb/browser/ToolboxFiles.index" ]] && { swl_log "Toolbox standards already installed"; return 0; }
-    swl_log "installing Toolbox standards (~400 MB, a few minutes)"
+    swl_busy "installing Toolbox standards (about 400 MB)" "$SWL_LOGS/toolbox.log" run_toolbox_updater
+    [[ -f "$tb/browser/ToolboxFiles.index" ]] && swl_log "Toolbox standards: $(ls "$tb/browser" | grep -vc '\.index$') installed" \
+        || swl_warn "Toolbox standards were not installed (rerun scripts/03b ... core to retry)"
+}
+run_toolbox_updater() {  # uses the variables of toolbox_data
     WINEPATH="C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS" wine "$exe" 'C:\SOLIDWORKS Data' "$(winepath -w "$zips")" >/dev/null 2>&1 &
     local pid=$! last="" now i
     for ((i = 0; i < 360; i++)); do                   # at most 30 minutes
@@ -311,8 +323,6 @@ toolbox_data() {
         last=$now; sleep 25                            # give it time to finish writing
     done
     kill "$pid" 2>/dev/null || true
-    [[ -f "$tb/browser/ToolboxFiles.index" ]] && swl_log "Toolbox standards: $(ls "$tb/browser" | grep -vc '\.index$') installed" \
-        || swl_warn "Toolbox standards were not installed (rerun scripts/03b ... core to retry)"
 }
 
 for p in "${PRODUCTS[@]}"; do
@@ -341,8 +351,9 @@ for p in core flow plastics cam; do
     msis+=("$STAGED_MEDIA/$rel")
 done
 if ((${#msis[@]})); then
-    swl_log "registering components and add-ins (log: $SWL_LOGS/swregister.log)"
-    if ! python3 -I "$SWL_REPO/scripts/swregister.py" "${msis[@]}" > "$SWL_LOGS/swregister.log" 2>&1; then
+    rm -f -- "$SWL_LOGS/swregister.log"
+    if ! swl_busy "registering components and add-ins" "$SWL_LOGS/swregister.log" \
+         python3 -I "$SWL_REPO/scripts/swregister.py" "${msis[@]}"; then
         swl_warn "COM registration did not finish cleanly. See $SWL_LOGS/swregister.log."
     fi
     swl_log "$(tail -1 "$SWL_LOGS/swregister.log")"

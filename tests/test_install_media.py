@@ -2,11 +2,13 @@
 
 import hashlib
 import os
+import pty
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from zipfile import ZipFile
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -20,7 +22,7 @@ class InstallMediaTests(unittest.TestCase):
         self.install = checkout / "install.sh"
         self.trace = self.root / "trace"
         self.setup = self.root / "Setup fixture.exe"
-        self.setup.write_text("test installer")
+        self.setup_file("2026 SP05.4")
         for name in ("install.sh", "lib/common.sh"):
             target = checkout / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -66,6 +68,7 @@ printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "SWL_DATA": str(self.root / "data"),
             "SWL_GPU": "all",
+            "SWL_IGNORE_SPACE": "1",
             "SWL_WINE_DIR": str(wine),
             "SWL_WINE_TAG": "wine-fixture",
             "SW_SERIAL_FILE": str(serial),
@@ -73,6 +76,10 @@ printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
             "USER": "swl-test",
             "WINEPREFIX": str(prefix),
         }
+
+    def setup_file(self, version):
+        with ZipFile(self.setup, "w") as archive:
+            archive.writestr("sldim/sldim.xml", f'<x a="SOLIDWORKS {version}"/><x a="{version}"/>')
 
     def script(self, path, body):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -163,6 +170,39 @@ printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
         self.assertIn("core[1].cab", error)
         msi.with_name("CORE[1].CAB").touch()
         self.assertEqual(self.run_install("--media", folder)[0], [str(folder)])
+
+    def test_folder_prompt_on_a_terminal_retries_and_offers_the_complete_folder(self):
+        found = self.home / "Downloads/SOLIDWORKS Downloads/SOLIDWORKS 2026 SP05.4"
+        self.media(found, "SOLIDWORKS/SolidWorks.Msi")
+        for typed, expected in (("~/nowhere\n\n", found), (f"  '{found}' \n", found)):
+            with self.subTest(typed=typed):
+                shutil.rmtree(self.root / "data", ignore_errors=True)  # forget the folder of the last round
+                keyboard, terminal = pty.openpty()
+                self.addCleanup(os.close, keyboard)
+                os.write(keyboard, typed.encode())
+                self.trace.write_text("")
+                result = subprocess.run(
+                    [self.install, "--no-deps", self.setup], cwd=self.root, env=self.env,
+                    stdin=terminal, capture_output=True, text=True, timeout=10,
+                )
+                os.close(terminal)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.trace.read_text().splitlines(), ["download", str(expected)])
+                if "nowhere" in typed:
+                    self.assertIn(f"installation files found in: {self.home}/nowhere", result.stderr)
+
+    def test_problems_are_reported_before_the_long_steps(self):
+        self.setup_file("2027 SP0")
+        trace, error = self.run_install(self.setup, status=1)
+        self.assertIn("setup file for SOLIDWORKS 2027 SP0, but this project needs 2026", error)
+        self.setup.write_text("<html>an error page saved as .exe</html>")
+        self.assertIn("not a SOLIDWORKS setup file", self.run_install(self.setup, status=1)[1])
+        self.setup_file("2026 SP05.4")
+        self.env.pop("SWL_IGNORE_SPACE")
+        self.script(self.bin / "df", "printf 'Avail\\n%s\\n' $((20 * 1048576))")
+        trace, error = self.run_install(self.setup, status=1)
+        self.assertRegex(error, r"only 20 GB are free .* needs about 50 GB")
+        self.assertEqual(trace, [])
 
     def test_missing_serial_input_stops_before_wine_build(self):
         folder = self.root / "Downloaded media"

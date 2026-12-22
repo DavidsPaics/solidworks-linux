@@ -77,21 +77,24 @@ cd solidworks-linux
 What happens:
 
 1. `sudo` installs the build dependencies and tools (`scripts/00-install-deps.sh`). Pass
-   `--no-deps` if the required packages are already installed. A new install then asks for your
-   serial number before building Wine.
+   `--no-deps` if the required packages are already installed. A new install then checks the setup
+   file and the free disk space, and asks for your serial number before building Wine.
 2. Wine is built with this project's patches into `~/.local/share/solidworks-linux`. Nothing is
    installed system-wide.
 3. A Wine prefix is created with .NET Framework 4.8, the Visual C++ runtime and MSXML.
 4. The script starts the SOLIDWORKS Installation Manager and fills in its pages ("Download only",
-   your serial). On the summary page, read the licence agreement, tick "I accept" and press
-   "Download Now". If you accept the agreement, `--accept-eula` skips this stop. The download then
-   runs by itself.
+   your serial). If it refuses the serial number, you can enter it again. On the summary page, read
+   the licence agreement, tick "I accept" and press "Download Now". If you accept the agreement,
+   `--accept-eula` skips this stop. The download then runs by itself.
 5. Enter the folder for the downloaded SOLIDWORKS version. The installer lists complete media
-   folders it finds in the usual download locations. It installs SOLIDWORKS, eDrawings, VBA,
-   Toolbox and the sign-in components from the folder you select.
+   folders it finds in the usual download locations. If there is only one, press Enter to use it. It
+   installs SOLIDWORKS, eDrawings, VBA, Toolbox and the sign-in components from the folder you
+   select.
 6. The script applies Wine settings, sets up the licensing folder and configures fonts.
 7. A SOLIDWORKS entry is added to your application menu. It also opens `.sldprt`, `.sldasm` and
    `.slddrw` files.
+
+Long steps show the elapsed time and the disk space written, so you can see that they are still running.
 
 If a step fails, fix the cause and run the same command again. The installer reuses the built Wine,
 prepared prefix and selected media when they still match the installation.

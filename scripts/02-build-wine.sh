@@ -200,12 +200,12 @@ if ! nice make -j"$(nproc)" 2>&1 | tee "$log" | build_progress "${total:-0}"; th
 fi
 # Install next to the current Wine and swap the two directories at the end. If anything fails, or
 # SOLIDWORKS is open, the installed Wine stays as it is.
-swl_log "installing (log: $SWL_LOGS/wine-install.log)"
 staging="$SWL_WINE_DIR.new"
 new="$staging$SWL_WINE_DIR"
 rm -rf -- "$staging"
 trap 'rm -rf -- "$staging"' EXIT
-make install DESTDIR="$staging" > "$SWL_LOGS/wine-install.log" 2>&1 ||
+rm -f -- "$SWL_LOGS/wine-install.log"
+swl_busy "installing Wine" "$SWL_LOGS/wine-install.log" make install DESTDIR="$staging" ||
     swl_die "install failed, see $SWL_LOGS/wine-install.log"
 if ! installed_version=$("$new/bin/wine" --version) || [[ -z "$installed_version" ]]; then
     swl_die "cannot run the new Wine, the installed one was not changed"
