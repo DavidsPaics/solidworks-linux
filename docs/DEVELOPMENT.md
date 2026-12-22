@@ -228,6 +228,22 @@ Further checks on 2026-12-22, all on the Intel laptop:
   `{CB957663-…}` (`SimpoeEmptyActiveXx64.ocx`) and SimpoeEmptyExe32 `{F2D99499-…}`. Neither is registered.
   The OCX's own `DllRegisterServer` writes other class IDs (`{1D414804-…}`, `{6BBC57AF-…}`), so this
   looks the same on Windows.
+- **Equations dialog.** Works with mouse and keyboard:
+  - Adding a global variable: Tab moves to the value cell with "=" filled in, and the "Quick Hits"
+    list opens. Down, Right and Enter pick a variable from it.
+  - With a cell in edit mode, a double-click on the part shows its dimensions, and a click on one
+    inserts `"D1@Boss-Extrude1"`.
+  - OK rebuilds the part at once.
+- **Command search.** In Commands mode (chosen from the search box's drop-down) the top-right search
+  lists matches as you type. Down and Enter start the chosen command without moving the model view.
+- **View Palette drag and drop.** Dragging a view from the palette onto a drawing sheet places it and
+  starts Projected View, as on Windows.
+- **Sheet format previews look square.** In Sheet Format/Size and Sheet Properties, an A3 or A0 preview
+  is almost square. Hooks on the drawing calls show SOLIDWORKS stretching the format's stored preview
+  into the preview box with `StretchDIBits` (destination 215×156, source 1420×718, `BI_RLE8`). Decoded
+  independently, that preview holds the sheet in its right proportions, centred between wide margins.
+  The distortion comes from SOLIDWORKS' choice of rectangle, so Windows should look the same. Not a Wine
+  bug as far as can be seen.
 
 ### File Open dialog
 
@@ -313,7 +329,8 @@ The commands run: three Down presses in the list rotated the model view behind t
 Wine's own comment in `translate_accelerator` lists "window is disabled" among the reasons for not
 sending `WM_COMMAND`, but the code applies it only to menu items. What Windows does here (no
 `WM_COMMAND` to a disabled window? returning FALSE so the list gets the key?) needs a Windows test
-before changing `TranslateAccelerator`.
+before changing `TranslateAccelerator`. Microsoft's documentation lists a disabled window only
+among the cases in which `WM_INITMENU`/`WM_INITMENUPOPUP` are not sent, which is what Wine does.
 
 ### Menu bar shows a cropped second copy of the ribbon
 
