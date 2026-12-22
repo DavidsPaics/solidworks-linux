@@ -2,11 +2,13 @@
 
 These rules apply to everyone who opens a pull request, including coding agents.
 
-## Include screenshots in every pull request
+## Show visible changes with screenshots
 
-- Show the problem before the change and the result after it, in the pull request description.
+If a change looks different on screen, put a picture from before and one from after it in the pull request
+description. Changes without a visible difference, such as documentation, scripts or speed, don't need
+pictures or charts.
+
 - Take them in the running program, not from a mock-up. Say which desktop and GPU they are from.
-- If the change isn't visible on screen, show the test result before and after instead.
 - Check each picture before you upload it. It must not show a serial number, account details or private
   files.
 
