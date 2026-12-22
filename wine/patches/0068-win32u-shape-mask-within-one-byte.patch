@@ -1,0 +1,21 @@
+Subject: win32u: Fix the shape mask for region rectangles within one byte
+
+set_surface_shape_rect() sets the bits of one rectangle in the 1 bpp mask of a window with a region. When the left
+and the right edge lie in the same byte, it kept the bits to the right of the rectangle instead of those inside:
+the rectangle 24-26 became 26-32, and 0-3 became 3-8. The branch for wider rectangles uses the inverted right mask
+correctly.
+
+SOLIDWORKS' large tooltips have a region with an arrow. Beside its tip was a black line.
+
+diff --git a/dlls/win32u/dce.c b/dlls/win32u/dce.c
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -367,7 +367,7 @@
+     if (r_mask == 0xff) { r--; r_mask = 0; } /* avoid writing to the next byte */
+ 
+     if (rect->right - rect->left == 8 * stride) memset( begin, 0xff, end - begin );
+-    else if (l == r) for (bits = begin; bits < end; bits += stride) bits[l] |= l_mask & r_mask;
++    else if (l == r) for (bits = begin; bits < end; bits += stride) bits[l] |= l_mask & ~r_mask;
+     else if (l < r)
+     {
+         for (bits = begin; bits < end; bits += stride)

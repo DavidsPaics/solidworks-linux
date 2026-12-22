@@ -1,7 +1,7 @@
 # Status
 
 What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0065`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+patches `0001`–`0069`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -11,7 +11,7 @@ patches `0001`–`0065`. Open investigations and plans are in [DEVELOPMENT.md](D
 | GPU | Intel Arrow Lake iGPU (Mesa iris) + NVIDIA RTX 5070 Laptop (kept asleep) | AMD Radeon RX 9060 XT (Mesa radeonsi) |
 | Display | 2048×1280 at 120 dpi | multi-monitor, fractional scaling |
 | SOLIDWORKS | 2026 SP5.4 Student, installed with `install.sh`, not yet activated (grace period) | 2026 SP4.1 Student, copied from Windows, activated |
-| Wine | `wine-11.23` + `wine/patches/0001`–`0065` | `wine-11.23` + `0001`–`0015` (not retested with the later patches) |
+| Wine | `wine-11.23` + `wine/patches/0001`–`0069` | `wine-11.23` + `0001`–`0015` (not retested with the later patches) |
 
 The Arch package list of `scripts/00-install-deps.sh` and the Wine build were also checked in an Arch
 Linux container.
@@ -61,6 +61,9 @@ SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work; see [Add-ins](#add-i
 
 | Problem | Fix |
 |---|---|
+| Text was measured wider than it was drawn: gaps in values, labels off center, wrong underlines | Patches 0066 and 0067 |
+| A black line beside the arrow of the large tooltips | Patch 0068 |
+| Enter did nothing in the Animation Wizard | Patch 0069 |
 | SOLIDWORKS sometimes froze for good while opening a document | Patch 0065 |
 | Moving the mouse over a model kept one processor core busy | Patch 0064 more than halves the processor time |
 | Threads and file descriptors piled up in a long session | Patch 0063 |
@@ -90,10 +93,10 @@ every function; the table says what was used.
 | Simulation | (core) | works: loads at startup; a static study (material, fixture, force) meshes, solves and reports stresses, through the API (`tests/dotnet/simtest.cs`) and through the UI (Run This Study, patch 0047) |
 | Motion, Routing, FeatureWorks, MBD, Utilities, Toolbox Utilities, CircuitWorks | (core) | load (not used yet) |
 | Toolbox Library | (core) | works: 19 standards installed (1,844 parts in `C:\SOLIDWORKS Data\browser`); Toolbox parts open |
-| Flow Simulation | yes | loads (not used yet) |
+| Flow Simulation | yes | works: the ball valve tutorial project meshes, solves on all cores (47 iterations in 2 s) and shows a pressure cut plot (2026-12-23) |
 | Plastics | yes | loads (not used yet) |
 | TolAnalyst, ScanTo3D, Design Checker, Autotrace, Presentation Manager | (core) | load |
-| Costing, Green analysis | (core) | registered, load not confirmed |
+| Costing, Sustainability | (core) | work: Costing estimates a milled part, Sustainability shows its four charts (2026-12-23) |
 | CAM | yes | no: "SOLIDWORKS CAM detected an issue with SQLite Database Engine". Its add-in asks for class `{6015E885-0B0D-11D6-A982-00062999E55F}`; `cwapiu.dll` registers a year-versioned `{6015E885-0B0D-11D6-2012-2018CE99E55F}` instead |
 | 3DEXPERIENCE Exchange | yes | registered, not tested |
 | 3DEXPERIENCE Marketplace | no (msiexec 1627) | — |
