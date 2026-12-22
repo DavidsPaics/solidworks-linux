@@ -272,6 +272,30 @@ For the View Palette (patches 0035, 0036) the useful steps were:
 
 A relay trace slows start-up a lot (about 3 minutes); remove `HKCU\Software\Wine\Debug\RelayInclude` afterwards.
 
+For the Measure dialog (patches 0041, 0042), hooks on the running SOLIDWORKS were enough, without a
+restart:
+- A `WH_CBT` hook (`HCBT_CREATEWND`) logged the `CreateWindowEx` arguments of every control. SOLIDWORKS
+  created the toolbars at 276×38 and 52×38. A `WH_CALLWNDPROCRET` hook on the toolbars then showed
+  comctl32 resizing them to 205 pixels.
+- With the same hook on the dialog's `WM_NOTIFY`, `NM_CUSTOMDRAW` (`CDDS_PREPAINT`) came back as
+  `CDRF_NOTIFYITEMDRAW`, but no item notifications followed. `GetClipBox` on the notification's DC
+  was empty: the parent had selected a clip region while erasing the toolbar's background.
+- A hook DLL stays loaded in SOLIDWORKS after `UnhookWindowsHookEx`. Give each new build of it a new
+  file name, or the old code runs again.
+
+### Measure dialog
+
+The Measure box opens collapsed (406×40: toolbar and selection box) as on Windows. The ⌄ button at
+the right end of its toolbar expands it to show the selection list and the results. Before patches
+0041 and 0042 that button was invisible, so results were only visible in the status bar. Still open:
+SOLIDWORKS creates the toolbars at y = −12, so the top 8 pixels of the icons are cut off. The
+Windows layout of this row hasn't been compared yet.
+
+Minimizing the Measure window with KWin's title bar button hid it for good before patch 0039
+(KWin offers minimize on every window). A Measure window left open when SOLIDWORKS exits is
+restored at the next start, before any document is open. It then stays titled "Measure", with greyed
+buttons. Closing it and starting Measure again gives a working one. Not compared with Windows.
+
 ### Menu bar shows a cropped second copy of the ribbon
 
 Not investigated. Probably a surface or invalidation bug (compare patch 0008).
