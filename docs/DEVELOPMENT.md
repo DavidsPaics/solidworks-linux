@@ -327,7 +327,8 @@ removed the last candidates (`WGL_ACCUM_BITS_ARB`). Patch 0062 fixes this. Good 
 
 Test on 2026-12-22: 40 rounds in one session, each opening a part, an assembly and a drawing, rotating, using
 Mass Properties and Save As, and building a part. No round failed, but threads and file descriptors grew all
-the time, up to 709 threads. Wine's thread pool was the cause (patch 0063). How it was found:
+the time, up to 709 threads. Wine's thread pool was the cause; with patch 0063 the same test stays at about
+200. How it was found:
 
 - `WINEDEBUG=+threadpool` showed new worker threads starting although the others were idle. The channel can
   also be switched on in a running process, by changing the flag byte in front of the channel's name in ntdll.
