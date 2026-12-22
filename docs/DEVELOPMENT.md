@@ -296,6 +296,22 @@ Minimizing the Measure window with KWin's title bar button hid it for good befor
 restored at the next start, before any document is open. It then stays titled "Measure", with greyed
 buttons. Closing it and starting Measure again gives a working one. Not compared with Windows.
 
+### Keys in the drop-down lists of the Options dialog's Units grid
+
+A click on a Decimals cell in Document Properties > Units opens an in-place combo box. Its list is
+SOLIDWORKS' own window: an unowned popup (`Afx:...:800`, created with the desktop as parent) with a
+`ComboLBox` (no `LBS_COMBOBOX`) inside. Choosing with the mouse works. Down, Up and Esc do nothing.
+Hooks showed:
+- Wine delivers `WM_KEYDOWN` to the list, which has the focus.
+- SOLIDWORKS' message loop never dispatches it. Its main frame's `PreTranslateMessage` (MFC tries the
+  main window's accelerators for keys in windows outside it) turns Down into `WM_COMMAND` 0x18526 for
+  the main frame, and Esc into 0x1810e for the document window.
+- The main frame is disabled by the modal dialog. Wine's `TranslateAccelerator` still sends the
+  command to it, because it only checks for a disabled window when the command is a menu item.
+
+What Windows does here (no `WM_COMMAND` to a disabled window? returning FALSE so the list gets the
+key?) needs a Windows test before changing `TranslateAccelerator`.
+
 ### Menu bar shows a cropped second copy of the ribbon
 
 Not investigated. Probably a surface or invalidation bug (compare patch 0008).
