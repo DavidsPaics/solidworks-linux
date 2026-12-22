@@ -36,3 +36,16 @@ Windows Registry Editor Version 5.00
 ; the document when it can't resolve the Recent folder. SOLIDWORKS' own recent-files list is separate.
 [HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer]
 "NoRecentDocsHistory"=dword:00000001
+
+; Remove add-in entries that scripts/swregister.py wrote before 2026-12-22. Windows has none of them, and
+; they showed Simulation, Motion and Toolbox Library two or three times in Tools > Add-Ins.
+[-HKEY_LOCAL_MACHINE\Software\Classes\CLSID\{8E35F50D-F754-48C5-992C-1F4144A9E591}]
+[-HKEY_LOCAL_MACHINE\Software\SolidWorks\AddIns\{8E35F50D-F754-48C5-992C-1F4144A9E591}]
+[-HKEY_LOCAL_MACHINE\Software\SolidWorks\AddIns\{AAA617DC-B47F-4C15-94D4-268597EF8534}]
+[-HKEY_LOCAL_MACHINE\Software\SolidWorks\AddIns\{ED783340-D5DB-11D4-BD5A-00C04F019809}]
+[-HKEY_LOCAL_MACHINE\Software\SolidWorks\Applications\SOLIDWORKS Simulation]
+[-HKEY_LOCAL_MACHINE\Software\SolidWorks\Applications\SOLIDWORKS Motion]
+[-HKEY_LOCAL_MACHINE\Software\SolidWorks\Applications\SOLIDWORKS Toolbox Library]
+[-HKEY_CURRENT_USER\Software\SolidWorks\AddInsStartup\{8E35F50D-F754-48C5-992C-1F4144A9E591}]
+[-HKEY_CURRENT_USER\Software\SolidWorks\AddInsStartup\{AAA617DC-B47F-4C15-94D4-268597EF8534}]
+[-HKEY_CURRENT_USER\Software\SolidWorks\AddInsStartup\{ED783340-D5DB-11D4-BD5A-00C04F019809}]

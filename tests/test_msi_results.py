@@ -40,6 +40,7 @@ class MsiResultTests(unittest.TestCase):
         }
         self.env.pop("SW_SERIAL_FILE", None)
         self.env.pop("SWL_MEDIA_INSTALL_LOCKED", None)
+        self.env.pop("SWL_ADDINS", None)
         scripts = {
             "cp": r'''
 if [[ ${MSI_COPY_FAIL:-0} == 1 && ${@: -2:1} == */eDrawings.msi ]]; then
@@ -77,6 +78,7 @@ for fd in /proc/$$/fd/*; do [[ ! "$fd" -ef "$WINEPREFIX" ]]; done
 result=1
 rc=${MSI_EXIT:-0}
 if [[ $3 == */eDrawings/eDrawings.msi ]]; then rc=${EDRAWINGS_EXIT:-$rc}; fi
+if [[ $3 == *"/SOLIDWORKS Flow Simulation.msi" ]]; then rc=${FLOW_EXIT:-$rc}; fi
 if [[ $rc == 67 ]]; then result=0; fi
 {
     if [[ $rc == 67 && ${3,,} == */solidworks.msi ]]; then
@@ -155,6 +157,25 @@ exit "$rc"
         output = self.run_installer()
         self.assertIn("edrawings MSI failed with exit 67", output)
         self.assertIn("installed. Next", output)
+
+    def test_default_install_includes_the_addins_in_the_media(self):
+        for name in ("Flow Simulation/SOLIDWORKS Flow Simulation.msi", "plastics/SOLIDWORKS Plastics.msi",
+                     "cam/SOLIDWORKS CAM.msi"):
+            (self.media / name).parent.mkdir()
+            (self.media / name).touch()
+        output = self.run_installer()
+        self.assertIn("products: core flow plastics\n", output)
+        for name in ("flow", "plastics"):
+            self.assertIn(f"{name}: msiexec exit 0", output)
+
+        self.env["FLOW_EXIT"] = "67"
+        output = self.run_installer()
+        self.assertIn("flow MSI failed with exit 67", output)
+        self.assertIn("plastics: msiexec exit 0", output)
+        self.assertIn("installed. Next", output)
+
+        self.env["SWL_ADDINS"] = "0"
+        self.assertIn("products: core\n", self.run_installer())
 
     def test_unreadable_or_empty_features_never_start_the_package(self):
         drawing_msi = self.media / "eDrawings/eDrawings.msi"

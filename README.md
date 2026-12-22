@@ -47,7 +47,7 @@ with a copy of a Windows install.
   `install.sh --no-deps`.
 - A GPU with a working OpenGL driver: Mesa for Intel and AMD, or NVIDIA's driver.
 - The SOLIDWORKS installer and a serial number (see below).
-- About 45 GB of free disk space and 1.5–2 hours. Most of the time goes into compiling Wine,
+- About 50 GB of free disk space and 1.5–2 hours. Most of the time goes into compiling Wine,
   installing .NET and downloading about 10 GB.
 
 ## Getting the installer
@@ -122,8 +122,12 @@ Start SOLIDWORKS from the menu, or with `bin/solidworks`. The first time:
 
 ### Add-ins
 
-Simulation, Motion and Toolbox are installed with SOLIDWORKS. Flow Simulation and Plastics are
-downloaded but must be installed separately:
+The installer sets up the usual add-ins: Simulation, Motion, Toolbox, Routing, FeatureWorks, MBD,
+Utilities, CircuitWorks, Design Checker, ScanTo3D and TolAnalyst come with SOLIDWORKS; Flow Simulation
+and Plastics are installed after it (`--no-addins` leaves these two out). Turn add-ins on or off in
+*Tools > Add-ins*. SOLIDWORKS CAM does not work yet.
+
+If you installed before Flow Simulation and Plastics were included, add them with
 
 ```bash
 scripts/03b-install-from-media.sh ~/Downloads/"SOLIDWORKS Downloads"/"SOLIDWORKS 2026 SP05.4" flow plastics
