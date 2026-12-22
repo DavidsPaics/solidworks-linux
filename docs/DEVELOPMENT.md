@@ -387,6 +387,12 @@ unversioned class on Windows.
 
 Its MSI fails with error 1627. Run it with `WINEDEBUG=+msi` and look for the failing action.
 
+### Drawing dimensions land at the document window's corner (open)
+
+In a drawing (Make Drawing from Part, Front view from the View Palette, A-size sheet at 1:1), Smart Dimension on a view edge creates the dimension with the right value: RD1 = 72 mm, the straight part of the 75 mm side below the 3 mm fillet. But its text is not where you click. During placement the preview doesn't follow the cursor. Every dimension ends up at sheet position (−241.11, 298.22) mm, whatever the click point and with or without Rapid dimensioning. Mapped back to the screen, that is about (0, 124): the top-left corner of the document window's client area, so the point SOLIDWORKS uses is its client (0, 0).
+
+What works: selecting the edge (the API reports a drawing view and an edge; the edge highlights with its tooltip), the hover tooltips, and dropping a view from the View Palette, which lands under the cursor. A probe on `GetCursorPos`, `GetPhysicalCursorPos`, `GetMessagePos`, `GetMouseMovePointsEx`, `ScreenToClient`, `MapWindowPoints`, the DPI point conversions and `GetPointerInfo` (regular import tables only, not delay-load ones) shows correct cursor positions. Among the callers is SOLIDWORKS' annotation module `annotationcplu.ni.dll` (a .NET native image), once at the click. A `wglMakeCurrent` probe shows no context failures during placement, beyond SOLIDWORKS' usual try of its window context on a memory DC without a pixel format. Next steps: probe delay-load imports, and the managed side (`Control.MousePosition` / `PointToClient` / `Control.FromHandle`). Tool: `tests/dotnet/dimpos.cs`, which prints sheet, view outlines and dimension text positions.
+
 ### Simulation animation: Save as AVI (open)
 
 Simulation results → Animate → Save as AVI file writes the AVI from a worker thread. `DgxPost.dll` uses `AVIFileOpenW`, `AVIMakeCompressedStream` (default "DIB ", uncompressed) and `AVIStreamWrite` with 16-bit 2560×1401 frames, about 70 MB for the default 5 frames. Options... is Wine's `AVISaveOptions` with its own "Video Compression" dialog; for it SOLIDWORKS creates a temporary `F<digits>.avi` in its working directory.
