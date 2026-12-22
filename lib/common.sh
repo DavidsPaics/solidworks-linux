@@ -70,8 +70,26 @@ swl_select_gpu() {
         export VK_DRIVER_FILES="$(IFS=:; echo "${files[*]}")"
         export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
     fi
+    # CUDA: GStreamer's nvcodec plugin (loaded by winegstreamer, see below) opens /dev/nvidia0
+    # through libcuda and keeps it open. No Windows program here can use CUDA (Wine has no
+    # nvcuda.dll); this only keeps host libraries inside Wine processes off the dGPU.
+    export CUDA_VISIBLE_DEVICES=
 }
 swl_select_gpu
+
+# GStreamer plugin cache. winegstreamer starts GStreamer inside the Wine process with the
+# registry fork disabled, so when the cache is out of date every plugin is loaded into that
+# process to rescan it. With CUDA visible, nvcodec then keeps the NVIDIA GPU awake until
+# SOLIDWORKS exits. Wine gets a cache of its own: what Wine records (CUDA hidden, its own Vulkan
+# drivers) must not end up in the desktop's cache, and the two environments would otherwise
+# keep invalidating each other's entries. bin/solidworks brings it up to date before starting
+# Wine, through GStreamer's plugin-scanner helper process (swl_gst_registry).
+export GST_REGISTRY_1_0="${SWL_GST_REGISTRY:-$SWL_DATA/gstreamer-registry.x86_64.bin}"
+swl_gst_registry() {
+    command -v gst-inspect-1.0 >/dev/null || return 0
+    timeout 120 gst-inspect-1.0 coreelements >/dev/null 2>&1 ||
+        swl_warn "could not update the GStreamer plugin cache $GST_REGISTRY_1_0"
+}
 
 swl_log()  { printf '\033[1;34m[swl]\033[0m %s\n' "$*" >&2; }
 swl_warn() { printf '\033[1;33m[swl] warning:\033[0m %s\n' "$*" >&2; }

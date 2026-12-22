@@ -104,6 +104,7 @@ for a in "$@"; do
     args+=("$converted")
 done
 
+swl_gst_registry
 if [[ $app == solidworks ]]; then
     swl_gl_identity
     swl_realview
