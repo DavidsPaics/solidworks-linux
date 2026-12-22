@@ -476,6 +476,38 @@ The AVI path box was empty in a study loaded from a file; Play then shows "File 
 - The "Distance" tooltip stays over the Modify box while typing: it is a tracking tooltip, which SOLIDWORKS has to hide.
 - Seen once, not reproduced: old ribbon pixels over the feature tree after opening a part, when the CommandManager had been undocked and docked again.
 
+### Scripting SOLIDWORKS through its API
+
+Mistakes in the first version of `tests/api/feature_sweep.vbs` (fixed 2026-12-09), useful to anyone writing
+SOLIDWORKS macros:
+
+- `ModelDoc2.SimpleHole2` and `ModelDoc2.InsertDome` (old one-call methods) create nothing in 2026:
+  the sweep uses `FeatureManager.SimpleHole2`, and runs Dome and Base Flange the way a click does
+  (`RunCommand` + PropertyManager OK). `InsertSheetMetalBaseFlange2` also returns nothing, with or
+  without a `CustomBendAllowance`; the command works.
+- `FeatureCut4`'s 2nd argument is "flip side to cut", the 3rd the direction: cuts from a plane that
+  lies on a face of the body need `Dir=True` to go into it.
+- SOLIDWORKS 2026 turns the view normal to each new sketch by default, and `SelectByID2` picks along
+  the view direction, so later face picks by coordinates missed. The sweep turns
+  `swAutoNormalToSketchMode` off while it runs.
+- 2π was written as `6.283185307`. A "full" revolve with that angle stops about 1e-8 rad short of
+  360°, which leaves a gap below Parasolid's tolerance at the sketch plane. Every cut that crossed that
+  gap failed with "Operation failed due to geometric condition", which looked like a Wine bug in
+  revolved cuts (see below). The sweep now uses 2π to full precision, and `tests/api/seam_cut.vbs`
+  shows the difference.
+- The circular-pattern axis was the Z axis instead of the disk's Y axis. This was hidden while the cut
+  before it failed.
+
+#### "Cuts involving revolved bodies fail" was not a Wine bug
+
+From 2026-12-02 to 2026-12-09 revolved cuts, and cuts into revolved parts, were listed in STATUS.md as a Wine
+bug. The cause was the truncated 2π in the test scripts (above): the API-made disks had a tiny gap at
+their seam, and only cuts through that gap failed. With 2π at full precision all
+cases work. Ruled out along the way, which is still useful to know: Wine's C and C++ runtimes, the FP
+control state that Parasolid sees, CPU feature reporting, thread count, timing calls, and heap
+contents. Tools from that investigation: `tests/dotnet/booltest.cs` (Parasolid booleans through
+`Body2.Operations2`) and the gdb notes in the next section.
+
 ## Looking inside Parasolid
 
 `pskernel.dll` exports Parasolid's PK interface, so gdb can break on any `PK_*` function (export

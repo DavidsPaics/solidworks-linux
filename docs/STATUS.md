@@ -28,99 +28,9 @@ Linux container.
 | Large assemblies | Works (tested with the ShellEco car assembly, copy route) |
 | Drawings | Works |
 | Graphics | Works with SOLIDWORKS' newer renderer ("Use Performance Pipeline 2020") on Intel since patch 0062, and with the older one. RealView works; it needs the GPU identity the launcher sets, see [FIXES.md](FIXES.md) |
-| Simulation, Toolbox, Flow Simulation, Plastics | Work or load (see Add-ins) |
+| Simulation, Toolbox, Flow Simulation, Plastics | Work or load, see [Add-ins](#add-ins-installer-route-2026-12-09) |
 | 3DEXPERIENCE | Sign-in page opens in SOLIDWORKS (2026-12-22); signing in and the PDM connector are not tested (needs a platform account) |
 | Per-document windows (Ctrl+Tab, Alt+Tab, one taskbar entry each) | Not done |
-
-## API feature sweep
-
-`tests/api/feature_sweep.vbs` drives the running SOLIDWORKS through COM. Build Wine with patch
-0019, start SOLIDWORKS with `bin/solidworks`, and wait for its main window before running
-`tests/run-api-sweep.sh [output parent]` in the same Wine prefix. Each run prints the path to its own directory with
-`sweep-results.txt` and the saved and exported files. Only one sweep can run per Wine prefix
-because it temporarily changes application preferences. Media installation and Installation Manager
-downloads use the same prefix lock. The runner exits with status 1 when
-checks fail and 2 when the sweep cannot complete. On error the sweep attempts to close its test
-documents and restore the original preferences. Use a fresh output directory when invoking the
-script directly. Existing reports and export files are preserved. On the installer-route install (2026-12-09, Intel),
-all 59 checks passed.
-
-Passing:
-- sketch: line, centerline, corner/center/3-point rectangle, parallelogram, circle, center arc, 3-point arc,
-  ellipse, polygon, slot, point, text, sketch fillet, sketch chamfer
-- features: extruded boss, extruded cut, cut through all, fillet, chamfer, simple hole, shell, draft,
-  dome, revolved boss, revolved cut, mirror, reference axis, circular pattern, linear pattern, sweep,
-  offset plane, loft, helix, extruded sketch text, sheet-metal base flange
-- save/export: SLDPRT, STEP, IGES, X_T, X_B, STL, 3MF, SAT, EPRT, PDF
-- drawings: new, standard 3 views, isometric view, save as PDF/DXF/DWG/SLDDRW; View Palette thumbnails (patches 0035, 0036; before them it showed only the view names)
-- drawings: Smart Dimension on view edges and sheet sketch lines (2026-12-22): the preview follows the cursor and the text lands at the click. An earlier report that it landed at the window corner came from the test pointer's jumps; see DEVELOPMENT.md
-- text entry (2026-12-22): Modify box, renaming in the feature tree (F2, slow double-click, Esc) and Save As behave as on Windows: name filled in and selected, Ctrl+A, Ctrl+Left/Right, Ctrl+Backspace (patches 0052 to 0055)
-- assemblies: new, insert two components, save, export STEP
-
-What was wrong in the script and is fixed (2026-12-09):
-- `ModelDoc2.SimpleHole2` and `ModelDoc2.InsertDome` (old one-call methods) create nothing in 2026:
-  the sweep uses `FeatureManager.SimpleHole2`, and runs Dome and Base Flange the way a click does
-  (`RunCommand` + PropertyManager OK). `InsertSheetMetalBaseFlange2` also returns nothing, with or
-  without a `CustomBendAllowance`; the command works.
-- `FeatureCut4`'s 2nd argument is "flip side to cut", the 3rd the direction: cuts from a plane that
-  lies on a face of the body need `Dir=True` to go into it.
-- SOLIDWORKS 2026 turns the view normal to each new sketch by default, and `SelectByID2` picks along
-  the view direction, so later face picks by coordinates missed. The sweep turns
-  `swAutoNormalToSketchMode` off while it runs.
-- 2π was written as `6.283185307`. A "full" revolve with that angle stops about 1e-8 rad short of
-  360°, which leaves a gap below Parasolid's tolerance at the sketch plane. Every cut that crossed that
-  gap failed with "Operation failed due to geometric condition", which looked like a Wine bug in
-  revolved cuts (see below). The sweep now uses 2π to full precision, and `tests/api/seam_cut.vbs`
-  shows the difference.
-- The circular-pattern axis was the Z axis instead of the disk's Y axis. This was hidden while the cut
-  before it failed.
-
-### Resolved: "cuts involving revolved bodies fail"
-
-From 2026-12-02 to 2026-12-09 revolved cuts, and cuts into revolved parts, were listed here as a Wine
-bug. The cause was the truncated 2π in the test scripts (above): the API-made disks had a tiny gap at
-their seam, and only cuts through that gap failed. With 2π at full precision all
-cases work. Ruled out along the way, which is still useful to know: Wine's C and C++ runtimes, the FP
-control state that Parasolid sees, CPU feature reporting, thread count, timing calls, and heap
-contents. Tools from that investigation: `tests/dotnet/booltest.cs` (Parasolid booleans through
-`Body2.Operations2`) and the gdb notes in [DEVELOPMENT.md](DEVELOPMENT.md).
-
-## Add-ins (installer route, 2026-12-09)
-
-The installer includes Flow Simulation and Plastics by default since 2026-12-22 (tested with mocked
-packages; the packages themselves were installed by name on 2026-12-09, not yet in a full fresh install).
-`scripts/swregister.py` (run by 03b) redoes SOLIDWORKS' COM registrations: regsvr32, RegAsm (64-bit,
-and 32-bit for x86-only assemblies), type libraries (the MSI registered them for win32 only) and
-Simulation's add-in entry. 104 of 115 registrations succeed; log in `$SWL_DATA/logs/swregister.log`.
-
-*Tools > Add-ins* lists the same Premium add-ins as the registry of a Windows installation, each once. On
-2026-12-22 all twelve were switched on together in that dialog and loaded. Loading is not a test of
-every function; the table says what was used.
-
-| Add-in | Install | In SOLIDWORKS |
-|---|---|---|
-| Simulation | (core) | works: loads at startup; a static study (material, fixture, force) meshes, solves and reports stresses, through the API (`tests/dotnet/simtest.cs`) and through the UI (Run This Study, patch 0047) |
-| Motion, Routing, FeatureWorks, MBD, Utilities, Toolbox Utilities, CircuitWorks | (core) | load (not used yet) |
-| Toolbox Library | (core) | works: 19 standards installed (1,844 parts in `C:\SOLIDWORKS Data\browser`); Toolbox parts open |
-| Flow Simulation | yes | loads (not used yet) |
-| Plastics | yes | loads (not used yet) |
-| TolAnalyst, ScanTo3D, Design Checker, Autotrace, Presentation Manager | (core) | load |
-| Costing, Green analysis | (core) | registered, load not confirmed |
-| CAM | yes | no: "SOLIDWORKS CAM detected an issue with SQLite Database Engine". Its add-in asks for class `{6015E885-0B0D-11D6-A982-00062999E55F}`; `cwapiu.dll` registers a year-versioned `{6015E885-0B0D-11D6-2012-2018CE99E55F}` instead |
-| 3DEXPERIENCE Exchange | yes | registered, not tested |
-| 3DEXPERIENCE Marketplace | no (msiexec 1627) | — |
-
-Notes: `LoadAddIn` on an add-in that is already loaded unloads it here (on Windows it returns 2);
-right after startup the first `LoadAddIn` can fail (−1) until SOLIDWORKS has finished starting.
-
-## Simulation check (installer route, 2026-12-22)
-
-New Study, Run This Study, the stress, displacement and strain plots, Probe with its chart, Animate, and
-Save as AVI work. The stress plot of the test plate appears after about 6 s.
-
-The result agrees with beam theory. The plate (120 × 75 × 30 mm, AISI 1020) is fixed at one end, with
-1000 N spread over a face. SOLIDWORKS reports a deflection of 6.785e-3 mm. Euler-Bernoulli gives
-6.40e-3 mm, plus 0.42e-3 mm for shear: about 6.82e-3 mm.
 
 ## Known problems
 
@@ -159,3 +69,78 @@ SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work; see [Add-ins](#add-i
 | Simulation: Save As while an animation played ended SOLIDWORKS (GLX `BadAccess`) | Patch 0048 |
 | Simulation: Save as AVI failed with "Write Error" or wrote a black video | Patches 0049 and 0050; the frames were checked by eye |
 | Material dialog: the first selection showed no properties; black bar under the search box | Patches 0046 and 0057 |
+
+## Add-ins (installer route, 2026-12-09)
+
+The installer includes Flow Simulation and Plastics by default since 2026-12-22 (tested with mocked
+packages; the packages themselves were installed by name on 2026-12-09, not yet in a full fresh install).
+`scripts/swregister.py` (run by 03b) redoes SOLIDWORKS' COM registrations: regsvr32, RegAsm (64-bit,
+and 32-bit for x86-only assemblies), type libraries (the MSI registered them for win32 only) and
+Simulation's add-in entry. 104 of 115 registrations succeed; log in `$SWL_DATA/logs/swregister.log`.
+
+*Tools > Add-ins* lists the same Premium add-ins as the registry of a Windows installation, each once. On
+2026-12-22 all twelve were switched on together in that dialog and loaded. Loading is not a test of
+every function; the table says what was used.
+
+| Add-in | Install | In SOLIDWORKS |
+|---|---|---|
+| Simulation | (core) | works: loads at startup; a static study (material, fixture, force) meshes, solves and reports stresses, through the API (`tests/dotnet/simtest.cs`) and through the UI (Run This Study, patch 0047) |
+| Motion, Routing, FeatureWorks, MBD, Utilities, Toolbox Utilities, CircuitWorks | (core) | load (not used yet) |
+| Toolbox Library | (core) | works: 19 standards installed (1,844 parts in `C:\SOLIDWORKS Data\browser`); Toolbox parts open |
+| Flow Simulation | yes | loads (not used yet) |
+| Plastics | yes | loads (not used yet) |
+| TolAnalyst, ScanTo3D, Design Checker, Autotrace, Presentation Manager | (core) | load |
+| Costing, Green analysis | (core) | registered, load not confirmed |
+| CAM | yes | no: "SOLIDWORKS CAM detected an issue with SQLite Database Engine". Its add-in asks for class `{6015E885-0B0D-11D6-A982-00062999E55F}`; `cwapiu.dll` registers a year-versioned `{6015E885-0B0D-11D6-2012-2018CE99E55F}` instead |
+| 3DEXPERIENCE Exchange | yes | registered, not tested |
+| 3DEXPERIENCE Marketplace | no (msiexec 1627) | — |
+
+Notes: `LoadAddIn` on an add-in that is already loaded unloads it here (on Windows it returns 2);
+right after startup the first `LoadAddIn` can fail (−1) until SOLIDWORKS has finished starting.
+
+## API feature sweep
+
+`tests/api/feature_sweep.vbs` drives the running SOLIDWORKS through its COM API. On the installer-route
+install all 59 checks passed (2026-12-09, Intel). To run it, start SOLIDWORKS with `bin/solidworks`, wait
+for its main window, then run:
+
+```bash
+tests/run-api-sweep.sh [output parent]
+```
+
+It needs patch 0019. Each run prints the folder with its `sweep-results.txt` and the saved and exported
+files, and exits with status 1 if checks fail or 2 if the sweep cannot finish. Only one sweep can run per
+Wine prefix, and not during a media install or an Installation Manager download, because it changes
+SOLIDWORKS preferences while it runs and restores them afterwards. Existing reports and exports are kept;
+use a new output folder if you run the script directly.
+
+Passing:
+
+- sketch: line, centerline, corner/center/3-point rectangle, parallelogram, circle, center arc, 3-point
+  arc, ellipse, polygon, slot, point, text, sketch fillet, sketch chamfer
+- features: extruded boss, extruded cut, cut through all, fillet, chamfer, simple hole, shell, draft,
+  dome, revolved boss, revolved cut, mirror, reference axis, circular pattern, linear pattern, sweep,
+  offset plane, loft, helix, extruded sketch text, sheet-metal base flange
+- save/export: SLDPRT, STEP, IGES, X_T, X_B, STL, 3MF, SAT, EPRT, PDF
+- drawings: new, standard 3 views, isometric view, save as PDF/DXF/DWG/SLDDRW; View Palette thumbnails
+  (patches 0035, 0036; before them it showed only the view names)
+- assemblies: new, insert two components, save, export STEP
+
+Checked by hand on 2026-12-22:
+
+- drawings: Smart Dimension on view edges and sheet sketch lines: the preview follows the cursor and the
+  text lands at the click. An earlier report that it landed at the window corner came from the test
+  pointer's jumps; see [DEVELOPMENT.md](DEVELOPMENT.md)
+- text entry: Modify box, renaming in the feature tree (F2, slow double-click, Esc) and Save As behave as
+  on Windows: name filled in and selected, Ctrl+A, Ctrl+Left/Right, Ctrl+Backspace (patches 0052 to 0055)
+
+Mistakes found in the scripts themselves are described in [DEVELOPMENT.md](DEVELOPMENT.md#scripting-solidworks-through-its-api).
+
+## Simulation check (installer route, 2026-12-22)
+
+New Study, Run This Study, the stress, displacement and strain plots, Probe with its chart, Animate, and
+Save as AVI work. The stress plot of the test plate appears after about 6 s.
+
+The result agrees with beam theory. The plate (120 × 75 × 30 mm, AISI 1020) is fixed at one end, with
+1000 N spread over a face. SOLIDWORKS reports a deflection of 6.785e-3 mm. Euler-Bernoulli gives
+6.40e-3 mm, plus 0.42e-3 mm for shear: about 6.82e-3 mm.
