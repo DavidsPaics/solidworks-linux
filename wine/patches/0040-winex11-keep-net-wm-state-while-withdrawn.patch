@@ -1,0 +1,34 @@
+Subject: winex11: Keep the wanted _NET_WM_STATE while a window is withdrawn
+
+Window managers remove _NET_WM_STATE when they withdraw a window; KWin does it after
+setting WM_STATE. If the window was shown again before that PropertyNotify arrived, Wine
+took the removal for a user request and adopted it as the desired state, so an owned window
+hidden and shown at once lost _NET_WM_STATE_SKIP_TASKBAR and appeared in the taskbar.
+
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -2022,6 +2022,7 @@
+     UINT *desired = &data->desired_state.net_wm_state, *pending = &data->pending_state.net_wm_state, *current = &data->current_state.net_wm_state;
+     unsigned long *expect_serial = &data->net_wm_state_serial;
+     const char *expected, *received, *prefix;
++    UINT wanted = *desired;
+ 
+     prefix = wine_dbg_sprintf( "window %p/%lx ", data->hwnd, data->whole_window );
+     received = wine_dbg_sprintf( "_NET_WM_STATE %#x/%lu", value, serial );
+@@ -2030,6 +2031,15 @@
+     if (!handle_state_change( serial, expect_serial, sizeof(value), &value, desired, pending,
+                               current, expected, prefix, received, NULL ))
+         return;
++
++    /* Window managers remove _NET_WM_STATE when they withdraw a window (KWin does it after setting
++     * WM_STATE), which is no request from the user: keep the state for the next map, or a window
++     * shown again at once would lose it (an owned window would appear in the taskbar). */
++    if (data->current_state.wm_state == WithdrawnState && *desired != wanted)
++    {
++        TRACE( "window %p/%lx is withdrawn, keeping _NET_WM_STATE %#x\n", data->hwnd, data->whole_window, wanted );
++        *desired = wanted;
++    }
+ 
+     /* send any pending changes from the desired state */
+     window_request_desired_state( data );

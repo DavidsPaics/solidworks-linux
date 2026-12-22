@@ -16,6 +16,16 @@
  * window, or the WM lets the main window cover the dialog. The runner checks the X properties;
  * the program just keeps the dialog open for 8 seconds.
  *
+ * "modalfocus.exe minimize-owned" (patch 0039): "swl-owned-tool", a window without a minimize box
+ * owned by the main window, like SOLIDWORKS' Measure window, stays open for 12 seconds. KWin offers
+ * a minimize button on every window; minimizing such a window left it hidden for good (no taskbar
+ * entry, and Windows can't minimize it, so the program still thought it was shown). The runner
+ * minimizes it and its owner through the window manager and checks the X WM_STATE.
+ *
+ * "modalfocus.exe hide-show" (patch 0040): the same owned window is hidden and shown again at once,
+ * twice ("cycle 1", "cycle 2"). KWin removes _NET_WM_STATE after withdrawing a window; Wine took
+ * that for a user request and dropped the skip-taskbar state, so the window appeared in the taskbar.
+ *
  * Build: x86_64-w64-mingw32-gcc -O2 -o modalfocus.exe modalfocus.c -luser32
  */
 #include <windows.h>
@@ -91,6 +101,33 @@ int main(int argc, char **argv)
     RegisterClassA(&wc);
     owner = CreateWindowA("swl_modal_test", "swl-modal-owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                           100, 100, 500, 350, 0, 0, 0, 0);
+    if (argc > 1 && (!strcmp(argv[1], "minimize-owned") || !strcmp(argv[1], "hide-show")))
+    {
+        MSG msg;
+        int cycle = 0, hide_show = !strcmp(argv[1], "hide-show");
+        HWND tool = CreateWindowA("swl_modal_test", "swl-owned-tool", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+                                  200, 200, 300, 120, owner, 0, 0, 0);
+        UINT_PTR end = SetTimer(NULL, 0, 12000, NULL), step = hide_show ? SetTimer(NULL, 0, 3000, NULL) : 0;
+        printf("ready\n");
+        fflush(stdout);
+        while (GetMessageA(&msg, NULL, 0, 0))
+        {
+            if (msg.message == WM_TIMER && msg.wParam == end) break;
+            if (msg.message == WM_TIMER && msg.wParam == step && cycle < 2)
+            {
+                ShowWindow(tool, SW_HIDE);
+                ShowWindow(tool, SW_SHOWNA);
+                printf("cycle %d\n", ++cycle);
+                fflush(stdout);
+                continue;
+            }
+            DispatchMessageA(&msg);
+        }
+        printf("owned window: visible %d, minimized %d\n", IsWindowVisible(tool), IsIconic(tool));
+        DestroyWindow(tool);
+        DestroyWindow(owner);
+        return 0;
+    }
     other = CreateWindowA("swl_modal_test", "swl-modal-other", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                           700, 100, 400, 300, 0, 0, 0, 0);
     tmpl.item.style = WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL;

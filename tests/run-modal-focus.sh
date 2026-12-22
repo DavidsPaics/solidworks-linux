@@ -6,6 +6,11 @@
 #  2. hidden-owner: the dialog's owner is a hidden window owned by the main window (SOLIDWORKS'
 #     Save As / Open); WM_TRANSIENT_FOR must name the main window, and the dialog must stay above it
 #     when the WM activates the main window.
+#  3. minimize-owned (patch 0039): a window without a minimize box owned by the main window (like
+#     SOLIDWORKS' Measure window) must come back when the WM minimizes it on its own, hide with its
+#     minimized owner and come back when the owner is restored.
+#  4. hide-show (patch 0040): an owned window hidden and shown again at once must keep
+#     _NET_WM_STATE_SKIP_TASKBAR (KWin removes _NET_WM_STATE when it withdraws a window).
 # Needs an X11 window manager that honours _NET_ACTIVE_WINDOW requests (KWin does), xdotool and
 # xprop. Runs in the SOLIDWORKS prefix through bin/sw-wine (or $WINE); windows appear briefly.
 set -euo pipefail
@@ -63,6 +68,43 @@ else
     echo "FAIL: stacking position of the dialog ${dialog_pos:-?}, main window ${main_pos:-?} (higher is on top)"
     failures=$((failures + 1))
 fi
+wait "$pid" || true
+
+echo "== minimize-owned"
+wm_state() { xprop -id "$1" WM_STATE 2>/dev/null | sed -n 's/.*window state: //p'; }
+skips_taskbar() { xprop -id "$1" _NET_WM_STATE 2>/dev/null | grep -q _NET_WM_STATE_SKIP_TASKBAR; }
+check() { # description, condition
+    if eval "$2"; then echo "ok: $1"
+    else
+        echo "FAIL: $1 (owned window: WM_STATE $(wm_state "$tool"), $(xprop -id "$tool" _NET_WM_STATE 2>/dev/null))"
+        failures=$((failures + 1))
+    fi
+}
+start minimize-owned
+main=$(find_window swl-modal-owner)
+tool=$(find_window swl-owned-tool)
+for n in 1 2; do
+    xdotool windowminimize "$tool" 2>/dev/null || true
+    sleep 2
+    check "the owned window comes back after the WM minimized it ($n)" '[[ $(wm_state "$tool") == Normal ]] && skips_taskbar "$tool"'
+done
+xdotool windowminimize "$main" 2>/dev/null || true
+sleep 2
+check "the owned window hides with its minimized owner" '[[ $(wm_state "$tool") != Normal ]]'
+xdotool windowactivate "$main" 2>/dev/null || true
+sleep 2
+check "the owned window is shown again with its owner" '[[ $(wm_state "$tool") == Normal ]]'
+wait "$pid" || true
+cat "$out"
+
+echo "== hide-show"
+start hide-show
+tool=$(find_window swl-owned-tool)
+for n in 1 2; do
+    for _ in $(seq 60); do grep -q "cycle $n" "$out" && break; sleep 0.1; done
+    sleep 1
+    check "the owned window keeps skip-taskbar after hide and show ($n)" '[[ $(wm_state "$tool") == Normal ]] && skips_taskbar "$tool"'
+done
 wait "$pid" || true
 
 echo "$failures failures"
