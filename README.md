@@ -23,6 +23,7 @@ from there instead.
 - [Install](#install), or [copy from a Windows partition](#install-by-copying-from-a-windows-partition)
 - [Options](#options), [uninstall](#uninstall) and [troubleshooting](docs/TROUBLESHOOTING.md)
 - [How it works](docs/APPROACH.md) and [every change to Wine, with the reason](docs/FIXES.md)
+- [Contributing](CONTRIBUTING.md): what a pull request needs, including screenshots
 
 ## Status
 
