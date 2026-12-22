@@ -145,6 +145,7 @@ swl_check_screen_layout() { echo layout >> "$ORDER"; }
 swl_sync_dpi() { echo dpi >> "$ORDER"; }
 swl_prepare_webview2_runtime() { :; }
 swl_gl_identity() { :; }
+swl_gst_registry() { :; }
 swl_realview() { :; }
 swl_sw_settings() { :; }
 swl_log() { :; }
