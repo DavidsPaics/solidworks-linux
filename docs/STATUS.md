@@ -1,6 +1,6 @@
 # Status
 
-Last updated 2026-12-22. The patch series now runs through `0058`; the entries below are dated as they
+Last updated 2026-12-22. The patch series now runs through `0059`; the entries below are dated as they
 were verified. Open investigations and the roadmap: [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
@@ -11,7 +11,7 @@ were verified. Open investigations and the roadmap: [DEVELOPMENT.md](DEVELOPMENT
 | GPU | Intel Arrow Lake iGPU (Mesa iris) + NVIDIA RTX 5070 Laptop (kept asleep) | AMD Radeon RX 9060 XT (Mesa radeonsi) |
 | Display | 2048×1280 at 120 dpi | multi-monitor, fractional scaling |
 | SOLIDWORKS | 2026 SP5.4 Student, installed with `install.sh`, not yet activated (grace period) | 2026 SP4.1 Student, copied from Windows, activated |
-| Wine | `wine-11.23` + `wine/patches/0001`–`0058` | `wine-11.23` + `0001`–`0015` (not retested with the later patches) |
+| Wine | `wine-11.23` + `wine/patches/0001`–`0059` | `wine-11.23` + `0001`–`0015` (not retested with the later patches) |
 
 The Arch package list of `scripts/00-install-deps.sh` and the Wine build were also checked in an Arch
 Linux container.
@@ -23,7 +23,7 @@ Linux container.
 | Start SOLIDWORKS without visual bugs | Works, apart from the UI problems listed below |
 | Open, view and model parts (sketch, extrude, revolve, sweep, loft, patterns, sheet metal) | Works |
 | Save SLDPRT and export (STEP, IGES, Parasolid, STL, PDF, DWG, …) to the Linux file system | Works (rechecked 2026-12-22: PDF, STEP and STL from a part are valid; SOLIDWORKS names the STL `.STL` even when asked for `.stl`, which is a different file name on Linux) |
-| Open and Save As dialogs | Work. They stay above the main window and get the focus back after alt-tab (patches 0037, 0038). The Open dialog has SOLIDWORKS' own controls: Quick Filter, Mode, Configuration, Display State, References (patch 0058). The Save As options (save as copy, prefix, suffix) are still missing, see [DEVELOPMENT.md](DEVELOPMENT.md) |
+| Open and Save As dialogs | Work. They stay above the main window and get the focus back after alt-tab (patches 0037, 0038). The Open dialog has SOLIDWORKS' own controls: Quick Filter, Mode, Configuration, Display State, References (patch 0058). Save As has its options too: Save as copy and continue, and Save as copy and open, were checked by saving copies; prefix, suffix and Advanced show but were not tried (patch 0059) |
 | Measure tool | Works: the expand button shows the selection list and results (patches 0041, 0042). Minimizing it with the title bar button no longer hides it for good (0039, 0040) |
 | Large assemblies | Works (tested with the ShellEco car assembly, copy route) |
 | Drawings | Works |

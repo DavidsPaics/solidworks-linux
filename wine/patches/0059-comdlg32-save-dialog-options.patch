@@ -1,0 +1,190 @@
+Subject: comdlg32: Let applications make room for their own options in the Save dialog
+
+SOLIDWORKS' Save As adds its own controls ("Save as copy and continue", "Save as copy and open",
+prefix, suffix, Advanced) along the bottom of the Save dialog. It positions them relative to an
+empty-titled ToolbarWindow32 it finds with FindWindowExW(dialog, NULL, L"ToolbarWindow32", L"") (the
+"Hide Folders" toggle on Windows), and shortens DUIViewWndClassName to make room. Wine's Save dialog
+had no such toolbar, so the options stayed at size 0x0.
+
+Give Save dialogs a hidden empty-titled ToolbarWindow32 to anchor on, and keep the file name row, the
+file type and the custom controls at the bottom of DUIViewWndClassName, so that they move with it. On
+Windows they are inside that window. They stay children of the dialog here, over the host window.
+
+Applications move their controls in several steps and across the others. Repaint the bottom of Open and
+Save dialogs after layout changes, since copied bits left broken borders and blank buttons.
+
+diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -121,7 +121,10 @@
+ 
+     HWND dlg_hwnd;
+     HWND duiview_hwnd, directui_hwnd; /* hosts of the explorer browser */
++    HWND save_anchor_hwnd; /* empty-titled toolbar SOLIDWORKS' Save layout anchors its options on */
+     RECT duiview_rc; /* where update_layout put duiview_hwnd, applications may have resized it */
++    int save_rows_height; /* part of duiview_hwnd the file name row and custom controls cover in Save dialogs */
++    BOOL in_layout;
+     IExplorerBrowser *peb;
+     DWORD ebevents_cookie;
+ 
+@@ -1741,6 +1744,33 @@
+     return show;
+ }
+ 
++/* The folder view fills directui_hwnd, except for the rows Save dialogs have at the bottom. */
++static void get_browser_rect(FileDialogImpl *This, RECT *rc)
++{
++    RECT host_rc;
++
++    GetClientRect(This->directui_hwnd, rc);
++    if(This->save_rows_height)
++    {
++        GetClientRect(This->duiview_hwnd, &host_rc);
++        rc->bottom = max(0, min(rc->bottom, host_rc.bottom - This->save_rows_height));
++    }
++}
++
++/* The controls below the folder view, including those of the application, can be moved in several
++ * steps and across each other. Repaint them, copied bits would show parts of their old neighbours. */
++static void redraw_bottom_controls(FileDialogImpl *This)
++{
++    RECT rc, host_rc;
++
++    if(!This->duiview_hwnd) return;
++    GetClientRect(This->dlg_hwnd, &rc);
++    GetWindowRect(This->duiview_hwnd, &host_rc);
++    MapWindowPoints(NULL, This->dlg_hwnd, (POINT *)&host_rc, 2);
++    rc.top = host_rc.bottom - This->save_rows_height;
++    RedrawWindow(This->dlg_hwnd, &rc, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
++}
++
+ static void update_layout(FileDialogImpl *This)
+ {
+     HDWP hdwp;
+@@ -1751,7 +1781,9 @@
+     RECT toolbar_rc, ebrowser_rc, customctrls_rc;
+     static const UINT vspacing = 4, hspacing = 4;
+     static const UINT min_width = 320, min_height = 200;
+-    BOOL show_dropdown;
++    BOOL show_dropdown, rows_changed = FALSE;
++
++    if(This->in_layout) return;
+ 
+     if (!GetClientRect(This->dlg_hwnd, &dialog_rc))
+     {
+@@ -1895,12 +1927,37 @@
+     ebrowser_rc.right = dialog_rc.right - hspacing;
+     ebrowser_rc.bottom = customctrls_rc.top - vspacing;
+ 
++    /* In Save dialogs on Windows the file name and type are inside DirectUIHWND, at its bottom.
++     * SOLIDWORKS makes that window smaller to get room for its own options below them. */
++    if(This->dlg_type == ITEMDLG_TYPE_SAVE && This->duiview_hwnd)
++    {
++        int rows_height = max(filename_rc.bottom, filetype_rc.bottom) - ebrowser_rc.bottom;
++
++        ebrowser_rc.bottom += rows_height;
++        rows_changed = This->save_rows_height != rows_height;
++        This->save_rows_height = rows_height;
++
++        if(EqualRect(&This->duiview_rc, &ebrowser_rc))
++        {
++            RECT host_rc;
++            int offset;
++
++            GetWindowRect(This->duiview_hwnd, &host_rc);
++            MapWindowPoints(NULL, This->dlg_hwnd, (POINT *)&host_rc, 2);
++            offset = host_rc.bottom - ebrowser_rc.bottom;
++            OffsetRect(&filetype_rc, 0, offset);
++            OffsetRect(&filename_rc, 0, offset);
++            OffsetRect(&filenamelabel_rc, 0, offset);
++            OffsetRect(&customctrls_rc, 0, offset);
++        }
++    }
++
+     /****
+      * Move everything to the right place.
+      */
+ 
+-    /* FIXME: The Save Dialog uses a slightly different layout. */
+-    hdwp = BeginDeferWindowPos(7);
++    This->in_layout = TRUE;
++    hdwp = BeginDeferWindowPos(8);
+ 
+     if(hdwp && This->peb && !EqualRect(&This->duiview_rc, &ebrowser_rc))
+     {
+@@ -1942,12 +1999,25 @@
+         DeferWindowPos(hdwp, hwnd, NULL, cancel_rc.left, cancel_rc.top, 0, 0,
+                        SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+ 
++    if(hdwp && This->save_anchor_hwnd)
++        DeferWindowPos(hdwp, This->save_anchor_hwnd, NULL, dialog_rc.left + hspacing, cancel_rc.top,
++                       106, cancel_rc.bottom - cancel_rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
++
+     if(hdwp)
+         EndDeferWindowPos(hdwp);
+     else
+         ERR("Failed to position dialog controls.\n");
+-
+-    return;
++    This->in_layout = FALSE;
++
++    if(rows_changed && This->peb)
++    {
++        RECT rc;
++
++        get_browser_rect(This, &rc);
++        IExplorerBrowser_SetRect(This->peb, NULL, rc);
++        InvalidateRect(This->directui_hwnd, NULL, TRUE);
++    }
++    redraw_bottom_controls(This);
+ }
+ 
+ /* On Windows the folder view is in a DirectUIHWND window inside a DUIViewWndClassName window.
+@@ -1968,11 +2038,32 @@
+ 
+         GetClientRect(hwnd, &rc);
+         if(hwnd == This->duiview_hwnd)
++        {
+             SetWindowPos(This->directui_hwnd, NULL, 0, 0, rc.right, rc.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
++            if(This->save_rows_height) update_layout(This);
++            else redraw_bottom_controls(This);
++        }
+         else if(hwnd == This->directui_hwnd && This->peb)
++        {
++            get_browser_rect(This, &rc);
+             IExplorerBrowser_SetRect(This->peb, NULL, rc);
++            if(This->save_rows_height) InvalidateRect(hwnd, NULL, TRUE);
++        }
+         return 0;
+     }
++    case WM_ERASEBKGND:
++        if(hwnd == This->directui_hwnd && This->save_rows_height)
++        {
++            RECT rc, rows_rc;
++
++            GetClientRect(hwnd, &rows_rc);
++            get_browser_rect(This, &rc);
++            rows_rc.top = rc.bottom;
++            FillRect((HDC)wparam, &rc, GetSysColorBrush(COLOR_WINDOW));
++            FillRect((HDC)wparam, &rows_rc, GetSysColorBrush(COLOR_3DFACE));
++            return 1;
++        }
++        break;
+     }
+     return DefWindowProcW(hwnd, msg, wparam, lparam);
+ }
+@@ -2271,6 +2362,14 @@
+ 
+     if ((hitem = GetDlgItem(This->dlg_hwnd, IDC_FILENAME)))
+         SetFocus(hitem);
++
++    /* SOLIDWORKS' Save As places its options ("Save as copy", prefix, suffix) relative to an
++     * empty-titled ToolbarWindow32 at the bottom (the "Hide Folders" toggle on Windows), which it
++     * finds with FindWindowExW(dialog, NULL, L"ToolbarWindow32", L""). Give it one to anchor on. */
++    if (This->dlg_type == ITEMDLG_TYPE_SAVE && !This->save_anchor_hwnd)
++        This->save_anchor_hwnd = CreateWindowExW(0, TOOLBARCLASSNAMEW, NULL,
++                TBSTYLE_FLAT | CCS_NORESIZE | CCS_NODIVIDER | WS_CHILD, 0, 0, 0, 0,
++                This->dlg_hwnd, NULL, COMDLG32_hInstance, NULL);
+ 
+     /* Windows sizes the dialog after the initial navigation. SOLIDWORKS subclasses it in the first
+      * OnFolderChange event and places its controls in WM_SIZE. */

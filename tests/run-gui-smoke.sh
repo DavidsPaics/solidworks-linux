@@ -106,6 +106,7 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o gldib16.exe "$repo/tests/native/gldib16.c" -lopengl32 -lgdi32
     x86_64-w64-mingw32-gcc -O2 -Wall -o inputux.exe "$repo/tests/native/inputux.c" -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o savename.exe "$repo/tests/native/savename.c" -lole32 -luuid -luser32
+    x86_64-w64-mingw32-gcc -O2 -Wall -o savebar.exe "$repo/tests/native/savebar.c" -lole32 -luuid -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o dlghost.exe "$repo/tests/native/dlghost.c" -lole32 -luuid -luser32
     timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
         set -e
@@ -126,6 +127,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 60s "$1" ./gldib16.exe
         timeout --kill-after=3s 60s "$1" ./inputux.exe
         timeout --kill-after=3s 60s "$1" ./savename.exe
+        timeout --kill-after=3s 60s "$1" ./savebar.exe
         timeout --kill-after=3s 60s "$1" ./dlghost.exe
     ' bash "$wine"
 else

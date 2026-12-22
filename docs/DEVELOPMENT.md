@@ -128,11 +128,10 @@ A separate effect, not this bug (2026-12-22): clicking the *same* sketch-tool bu
 after Esc does nothing, and the click after that works, so it alternates. A `WH_GETMESSAGE` probe
 on the UI thread showed every click delivers an identical `WM_LBUTTONDOWN`+`WM_LBUTTONUP` to the
 CommandManager, ~3 s apart, so the click is not lost. Esc leaves the Rectangle PropertyManager
-open, and the next click on its button closes it: SOLIDWORKS is toggling the tool. Since the input
-is identical and SOLIDWORKS is the same binary, it behaves the same on Windows; alternating between
-two different tools always works. (Awaiting a side-by-side Windows check to be sure Esc ends the
-tool there the same way.) This is distinct from the lost-click bug below, where no button-down
-reaches a window.
+open, and the next click on its button closes it: SOLIDWORKS is toggling the tool. Alternating
+between two different tools always works. **Not checked on Windows:** if Esc closes the
+PropertyManager there, the difference is in how Esc is handled under Wine, not in the clicks. This is
+distinct from the lost-click bug below, where no button-down reaches a window.
 
 - Earlier `WINEDEBUG=+mousebtn` traces showed no Win32 button-down or button-up for the ignored
   click. At that moment SOLIDWORKS queried `GetKeyState(VK_LBUTTON)` and got "not pressed".
@@ -283,18 +282,20 @@ SOLIDWORKS 2026 SP4.1 (2026-12-22), and patches 0057 and 0058 come from that rep
   (0x47c or 0x480) exist, it moves the bottom of both windows up and places its controls above the type box.
 - At Wine's default size the dialog is narrower than on Windows and the References button is cut off; it
   shows when the dialog is made wider.
-- Seen once: after resizing the dialog in one jump with `xdotool`, the Quick Filter buttons were blank.
-  Resizing with the mouse always repainted them.
+- The controls at the bottom move in several steps and across each other, so copied pixels left broken
+  borders and blank buttons after a resize. Patch 0059 repaints that area after every layout change.
 
-**Save As** (open): the options "Save as", "Save as copy and continue", "Save as copy and open", "Include all
-referenced components", prefix, suffix and Advanced exist but have size 0x0. SOLIDWORKS places them relative to
-the first unnamed `ToolbarWindow32` child of the dialog, which is the toolbar at the bottom left on Windows
-(its left edge), and to the Save button (three rows upwards from its top). Wine has no such toolbar, and its
-file name row is in the way: on Windows the name and type rows are inside `DirectUIHWND`, above that space.
-So Wine's Save dialog needs that layout first.
+**Save As**: SOLIDWORKS adds its options ("Save as copy and continue", "Save as copy and open", prefix, suffix,
+Advanced) along the bottom of the Save dialog. It anchors them on an empty-titled `ToolbarWindow32` it finds with
+`FindWindowExW(dialog, NULL, L"ToolbarWindow32", L"")` (the "Hide Folders" toggle on Windows), and resizes
+`DUIViewWndClassName` to end 19 + 54 px above it. Patch 0059 gives Wine's Save dialog that anchor (hidden;
+SOLIDWORKS only reads its position) and keeps the file name and type rows at the bottom of
+`DUIViewWndClassName`, so they move up when SOLIDWORKS shortens it. The rows are still children of the dialog,
+placed over the host window, because applications look them up with `GetDlgItem`. The dialogs of programs
+that don't resize the host look as before.
 
 The plain-Windows Save dialog was captured (Windows 11, a .NET `SaveFileDialog` at the same
-1200x720 outer rect as SOLIDWORKS') to show the target:
+1200x720 outer rect as SOLIDWORKS') for comparison:
 
 ```
 #32770 'Save As'                                 client 1184x681
@@ -309,10 +310,7 @@ The plain-Windows Save dialog was captured (Windows 11, a .NET `SaveFileDialog` 
 So on Windows the name and type rows live inside `DirectUIHWND`, and the gap between the DUI's
 bottom (1136) and the buttons holds the "Hide Folders" toolbar. SOLIDWORKS shrinks the DUI by 54
 and fills 1082..1151 with its own options, anchored on that toolbar's left edge and the Save
-button. To match, Wine's Save dialog would need the file name and type inside `DirectUIHWND` (not
-as `#32770` children as `update_layout` places them now) and a `ToolbarWindow32` child near the
-bottom-left. That is a real restructuring of `update_layout`, shared with the Open dialog, so it
-needs care not to regress patch 0058; left for later.
+button.
 
 Wine's own differences that may matter:
 - `on_default_action` in `itemdlg.c` uses the whole typed string, path included, as the filter and does
