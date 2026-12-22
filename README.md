@@ -59,9 +59,10 @@ You need `SolidWorksSetup2026.exe` and a serial number for SOLIDWORKS 2026:
 - **Commercial licences** (subscription customers): log in at
   [solidworks.com/support/downloads](https://www.solidworks.com/support/downloads) and use
   *Access Downloads*. Your reseller can also send it.
-- **Students**: enter your serial number at
-  [my.solidworks.com/account/student-access](https://my.solidworks.com/account/student-access).
-  If your school provides SOLIDWORKS, ask it for the serial number and the download.
+- **Students** with a serial number that starts with 9020: request the download at
+  [solidworks.com/SEK](https://www.solidworks.com/SEK). Choose "Student" and version **2026**; the page
+  preselects 2027. The serial number is in the confirmation email of your purchase. If your school
+  provides SOLIDWORKS, ask it for the serial number.
 - **Education and research licences**: your institution's SOLIDWORKS administrator.
 
 Only the small installer is needed. `install.sh` uses it to download the rest.
