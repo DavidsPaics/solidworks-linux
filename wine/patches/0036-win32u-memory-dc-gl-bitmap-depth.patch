@@ -1,0 +1,100 @@
+Subject: win32u: Copy memory DC OpenGL images in the bitmap's own format
+
+diff --git a/dlls/win32u/opengl.c b/dlls/win32u/opengl.c
+--- a/dlls/win32u/opengl.c
++++ b/dlls/win32u/opengl.c
+@@ -2544,6 +2544,21 @@
+     return drawable->buffer_map[buffer - GL_FRONT_LEFT];
+ }
+ 
++/* reverse the row order of a top-down DIB, GL images are bottom-up */
++static void flip_dib_rows( char *bits, int stride, int height )
++{
++    char *top = bits, *bottom = bits + (height - 1) * stride, *tmp;
++
++    if (!(tmp = malloc( stride ))) return;
++    for (; top < bottom; top += stride, bottom -= stride)
++    {
++        memcpy( tmp, top, stride );
++        memcpy( top, bottom, stride );
++        memcpy( bottom, tmp, stride );
++    }
++    free( tmp );
++}
++
+ static BOOL flush_memory_dc( struct opengl_context *context, HDC hdc, BOOL write, void (*flush)(void) )
+ {
+     const struct opengl_funcs *funcs = &display_funcs;
+@@ -2564,8 +2579,43 @@
+ 
+         if (!get_image_from_bitmap( bmp, info, &bits, &src ))
+         {
+-            int width = info->bmiHeader.biWidth, height = info->bmiHeader.biSizeImage / 4 / width;
++            int width = info->bmiHeader.biWidth, height = abs( info->bmiHeader.biHeight );
++            int stride = get_dib_stride( width, info->bmiHeader.biBitCount );
++            BOOL top_down = info->bmiHeader.biHeight < 0;
+             struct opengl_drawable *drawable = dc->opengl_drawable;
++            GLenum format, type;
++
++            /* DIB rows are aligned to 4 bytes, like with the default GL pack and unpack alignment */
++            switch (info->bmiHeader.biBitCount)
++            {
++            case 32:
++                format = GL_BGRA;
++                type = GL_UNSIGNED_BYTE;
++                break;
++            case 24:
++                format = GL_BGR;
++                type = GL_UNSIGNED_BYTE;
++                break;
++            case 16:
++                if (info->bmiHeader.biCompression == BI_BITFIELDS && ((DWORD *)info->bmiColors)[0] == 0xf800)
++                {
++                    format = GL_RGB;
++                    type = GL_UNSIGNED_SHORT_5_6_5;
++                }
++                else
++                {
++                    format = GL_BGRA;
++                    type = GL_UNSIGNED_SHORT_1_5_5_5_REV;
++                }
++                break;
++            default:
++                FIXME( "Unsupported %u bpp memory DC bitmap\n", info->bmiHeader.biBitCount );
++                GDI_ReleaseObj( dc->hBitmap );
++                release_dc_ptr( dc );
++                return ret;
++            }
++
++            if (write && top_down) flip_dib_rows( bits.ptr, stride, height );
+ 
+             make_thread_context_current( context->root_context, drawable );
+             opengl_drawable_flush( drawable, 0, GL_FLUSH_ACTIVATE );
+@@ -2579,23 +2629,24 @@
+                 funcs->p_glGetFramebufferAttachmentParameteriv( GL_DRAW_FRAMEBUFFER, drawable_buffer_from_buffer( drawable, GL_FRONT_LEFT ),
+                                                                 GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &front );
+                 funcs->p_glBindTexture( GL_TEXTURE_2D, front );
+-                funcs->p_glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, width, height, GL_BGRA, GL_UNSIGNED_BYTE, bits.ptr );
++                funcs->p_glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, width, height, format, type, bits.ptr );
+                 funcs->p_glBindTexture( GL_TEXTURE_2D, prev );
+             }
+             else if (write)
+             {
+                 funcs->p_glBindFramebuffer( GL_READ_FRAMEBUFFER, drawable->draw_fbo );
+                 funcs->p_glDrawBuffer( drawable_buffer_from_buffer( drawable, GL_FRONT_LEFT ) );
+-                funcs->p_glDrawPixels( width, height, GL_BGRA, GL_UNSIGNED_BYTE, bits.ptr );
++                funcs->p_glDrawPixels( width, height, format, type, bits.ptr );
+             }
+             else
+             {
+                 funcs->p_glBindFramebuffer( GL_READ_FRAMEBUFFER, drawable->read_fbo );
+                 funcs->p_glReadBuffer( drawable_buffer_from_buffer( drawable, GL_FRONT_LEFT ) );
+-                funcs->p_glReadPixels( 0, 0, width, height, GL_BGRA, GL_UNSIGNED_BYTE, bits.ptr );
++                funcs->p_glReadPixels( 0, 0, width, height, format, type, bits.ptr );
+             }
+ 
+             make_client_context_current();
++            if (top_down) flip_dib_rows( bits.ptr, stride, height );
+         }
+         GDI_ReleaseObj( dc->hBitmap );
+     }

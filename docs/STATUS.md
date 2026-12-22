@@ -49,7 +49,7 @@ Passing:
   dome, revolved boss, revolved cut, mirror, reference axis, circular pattern, linear pattern, sweep,
   offset plane, loft, helix, extruded sketch text, sheet-metal base flange
 - save/export: SLDPRT, STEP, IGES, X_T, X_B, STL, 3MF, SAT, EPRT, PDF
-- drawings: new, standard 3 views, isometric view, save as PDF/DXF/DWG/SLDDRW
+- drawings: new, standard 3 views, isometric view, save as PDF/DXF/DWG/SLDDRW; View Palette thumbnails (patches 0035, 0036; before them it showed only the view names)
 - assemblies: new, insert two components, save, export STEP
 
 What was wrong in the script and is fixed (2026-12-09):

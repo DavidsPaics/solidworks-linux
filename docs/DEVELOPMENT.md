@@ -176,6 +176,28 @@ Sketch Contours on), driving the real UI with `tests/vpointer.py`:
 Next: reproduce the stale picture with the reporter's exact steps, ideally right after unlocking the
 screen, and compare a screenshot with the dimension values.
 
+Enter in a PropertyManager: typing a depth in Boss-Extrude opens SOLIDWORKS' unit suggestion list under
+the field (for example "25mm"). The first Enter is taken by SOLIDWORKS' own message filter while that
+list is open (a relay trace shows no `WM_KEYDOWN` reaching any window procedure, only the list being
+queried): it applies the value and closes the list. The next Enter reaches the page and runs OK
+(`WM_COMMAND` 0x1324), creating the feature. With no list open, Enter accepts the PropertyManager at once,
+as documented ("Click OK or press Enter", [PropertyManager overview](https://help.solidworks.com/2022/english/SolidWorks/sldworks/r_pm_overview.htm)).
+So this is SOLIDWORKS' behaviour, not lost keys.
+
+### Finding the Windows call that fails
+
+For the View Palette (patches 0035, 0036) the useful steps were:
+- `WINEDEBUG=trace+imagelist` showed `ImageList_AddMasked` receiving NULL bitmaps.
+- A relay trace limited to GDI and WGL (`RelayInclude` with `gdi32.CreateDIBSection;gdi32.GetDIBits;opengl32.wglMakeCurrent;...`) placed
+  the failure at `GetDIBits` returning 0.
+- A small DLL injected with `SetWindowsHookEx(WH_GETMESSAGE)` on the SOLIDWORKS UI thread overwrote the
+  start of `gdi32!GetDIBits` with a jump to a logger that calls `NtGdiGetDIBitsInternal`. It showed the
+  arguments that the relay trace cannot show (`BI_RLE8` with a bits buffer), and a copy for
+  `CreateDIBSection` showed the 24 bpp render target.
+- Decoding the data offline told the two bugs apart.
+
+A relay trace slows start-up a lot (about 3 minutes); remove `HKCU\Software\Wine\Debug\RelayInclude` afterwards.
+
 ### Menu bar shows a cropped second copy of the ribbon
 
 Not investigated. Probably a surface or invalidation bug (compare patch 0008).
