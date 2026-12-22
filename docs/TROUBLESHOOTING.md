@@ -32,9 +32,10 @@ work, close the apps in the Wine prefix, and start SOLIDWORKS again. The launche
 DPI and restarts the server once only background services are running. Set an explicit value with
 `SWL_DPI=144 bin/solidworks`.
 
-## Black viewport
+## Empty or black graphics area
 
-- "Use Performance Pipeline 2020" must be off (the launcher forces this unless `SWL_PERF_PIPELINE=1`).
+- Start once with `SWL_PERF_PIPELINE=0 bin/solidworks`. This turns off "Use Performance Pipeline 2020",
+  SOLIDWORKS' newer renderer, which needs patch 0062. If that helps, please report your GPU and Mesa version.
 - `UseEGL` must be `N` (`config/wine-tweaks.reg`).
 - Build `tests/native/glinfo.c` using the command in its first line and run
   `bin/sw-wine wine ./glinfo.exe` to print the GPU strings Wine exposes in that process.

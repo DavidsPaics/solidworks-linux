@@ -1,6 +1,6 @@
 # Status
 
-Last updated 2026-12-22. The patch series now runs through `0061`; the entries below are dated as they
+Last updated 2026-12-22. The patch series now runs through `0062`; the entries below are dated as they
 were verified. Open investigations and the roadmap: [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
@@ -11,7 +11,7 @@ were verified. Open investigations and the roadmap: [DEVELOPMENT.md](DEVELOPMENT
 | GPU | Intel Arrow Lake iGPU (Mesa iris) + NVIDIA RTX 5070 Laptop (kept asleep) | AMD Radeon RX 9060 XT (Mesa radeonsi) |
 | Display | 2048×1280 at 120 dpi | multi-monitor, fractional scaling |
 | SOLIDWORKS | 2026 SP5.4 Student, installed with `install.sh`, not yet activated (grace period) | 2026 SP4.1 Student, copied from Windows, activated |
-| Wine | `wine-11.23` + `wine/patches/0001`–`0061` | `wine-11.23` + `0001`–`0015` (not retested with the later patches) |
+| Wine | `wine-11.23` + `wine/patches/0001`–`0062` | `wine-11.23` + `0001`–`0015` (not retested with the later patches) |
 
 The Arch package list of `scripts/00-install-deps.sh` and the Wine build were also checked in an Arch
 Linux container.
@@ -117,17 +117,17 @@ right after startup the first `LoadAddIn` can fail (−1) until SOLIDWORKS has f
 
 | Problem | State |
 |---|---|
-| Fast clicks on ribbon (CommandManager) buttons are sometimes ignored: a ~50 ms click does nothing, a normal one works | Seen on the Arch/AMD desktop (copy route). Not reproduced on the Fedora/Intel laptop (installer route, 2026-12-09): 38 of 38 50 ms clicks on Mass Properties worked, with and without the ribbon tooltip showing. Notes in [DEVELOPMENT.md](DEVELOPMENT.md) |
+| Fast clicks on ribbon (CommandManager) buttons are sometimes ignored: a ~50 ms click does nothing, a normal one works | Seen on the Arch/AMD desktop (copy route). Not reproduced on the Fedora/Intel laptop (installer route, 2026-12-09): 38 of 38 50 ms clicks on Mass Properties worked, with and without the ribbon tooltip showing. Nor on 2026-12-22: 32 of 32 clicks of 8 to 50 ms worked, most of them right as the pointer arrived, 14 of 14 while the tooltip appeared, and 12 of 12 quick changes between two tabs. Notes in [DEVELOPMENT.md](DEVELOPMENT.md) |
 | Mouse capture occasionally stays stuck on the CommandManager (`swCmdMgr`) | Open; possibly the same root cause as above |
 | The menu bar (File, Edit, …) sometimes shows a cropped second copy of the ribbon | Seen on the Arch/AMD desktop. Not reproduced on the Fedora/Intel laptop (File and View menus) |
 | Simulation: New Study crashed SOLIDWORKS (2026-12-02 copy route; 2026-12-22 installer route, fault module `mshtml:00053f15`) | Fixed by patch 0044: New Study opens the Study PropertyManager, and OK creates the study and its tree (2026-12-22). The Material dialog works: the first selection shows the properties (patch 0046), and switching tabs repaints correctly. Run This Study hung SOLIDWORKS for good. Fixed by patch 0047: the mesh progress and solver windows show, and the stress plot appears in about 6 s for the test plate (2026-12-22). Results: plots, Probe (with its chart), Animate and Save as AVI work. The numbers check out against beam theory: the 120 × 75 × 30 mm test plate in AISI 1020, fixed at one end with 1000 N spread over a face, deflects 6.785e-3 mm. Euler-Bernoulli gives 6.40e-3 mm, plus 0.42e-3 mm shear deformation, about 6.82e-3 mm in total. The root bending stress is about 5.3 MPa. Save As while an animation played killed SOLIDWORKS (GLX `BadAccess`), fixed by patch 0048. Save as AVI: fixed by patches 0049 ("Write Error" with the default compressor) and 0050 (black video); checked by looking at the frames. Earlier notes called it working because the files had the right size; those videos were black. Open: twice, the first run in a new Animation PropertyManager wrote nothing and only Stop was enabled; not seen in two first runs since. The black bar under the Material dialog's search box is fixed by patch 0057 |
-| "Use Performance Pipeline 2020" renders a black viewport | Worked around: the launcher keeps it off |
+| "Use Performance Pipeline 2020" showed an empty graphics area (black on AMD) | Fixed on Intel by patch 0062 (2026-12-22) and turned on by the launcher. Mesa's software driver has the same gap in its formats, so AMD probably had the same cause, but the fix has not been tried there. If the graphics area stays empty, start once with `SWL_PERF_PIPELINE=0` |
 | After monitors sleep or disconnect, SOLIDWORKS windows can vanish or land off-screen | Mitigated by patch 0013; the black, "minimized" main window after the screen turns off is fixed by patch 0034. `bin/sw-recover` brings windows back. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | A sketch looked like it kept its old proportions after its dimensions were changed with Smart Dimension and the Modify box (a 2:1 rectangle drawn about 3:4; seen once on the Fedora/Intel laptop) | Not reproduced on 2026-12-22: Modify box (Enter, green check, spin arrows), the inline Instant2D box, on-screen numeric input (with Tab) and the Dimension PropertyManager all updated the geometry within 0.05–1 s, also after a short suspend and a screen-off cycle. The black window fixed by patch 0034 is one way a stale picture could stay on screen. See DEVELOPMENT.md |
 | After a long screen lock followed by a suspend, sketch dimensions could no longer be picked (no hover highlight, double-click did nothing) while sketch lines still could | Seen once (2026-12-22); a restart cleared it. Not reproduced with a short suspend, a screen-off cycle, minimize/restore or a refresh-rate change |
 | Installation Manager crashed once at ~65 % of the download | Not reproduced; `scripts/03a` retries and the download resumes |
 | SOLIDWORKS 2026 starts in the Simplified Interface | Expected (new default); "Simplified Interface" in the status bar switches. Registry: `HKCU\Software\SolidWorks\SOLIDWORKS 2026\General\Use Simplified Interface` |
 | Dome PropertyManager shows no live preview (the dome is created correctly on OK) | Not reproduced on the Fedora/Intel laptop (2026-12-22): the preview is drawn as a translucent yellow surface (alpha 0.6) over the selected face. Seen face-on it only tints the cyan selection green, which can look like no preview; from the side the bulge shows. The OpenGL calls (logged with an import-table probe) are the same as for any other preview |
-| Shading of revolved faces shows dark/light bands (Intel iGPU) | Vertical bands in the highlight on cylinders: per-vertex lighting of the legacy renderer, which is used because the launcher keeps "Use Performance Pipeline 2020" off (black viewport on AMD). Whether the 2020 pipeline works on Intel was not tested yet |
+| Shading of cylinders shows dark and light streaks | Fixed by the new renderer (patch 0062). The older one, `SWL_PERF_PIPELINE=0`, still shows them |
 | Toolbox updater (`sldtoolboxupdater.exe`) never exits under Wine | After unpacking it spins in a WPF window that is never shown; `scripts/03b` runs it with a watchdog and stops it once its output is complete |
 | The whole OS froze once while an API test ran (2026-12-09) | Cause unknown; the system log shows nothing from Wine or the GPU drivers. Not seen again |
