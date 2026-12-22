@@ -11,7 +11,7 @@ installation routes work, and how licensing and graphics are handled.
 | Windows VM without passthrough (WinApps, WinBoat, QEMU, VirtualBox) | Software OpenGL only, too slow for SOLIDWORKS; same licence problem |
 | Proton | Built for games (DXVK, VKD3D). SOLIDWORKS uses OpenGL and .NET, so Proton adds nothing over Wine |
 
-Wine runs SOLIDWORKS natively on the host's OpenGL driver. The cost is fixing the Wine bugs SOLIDWORKS
+With Wine, SOLIDWORKS uses the host's OpenGL driver directly. The cost is fixing the Wine bugs SOLIDWORKS
 hits, which this project does with patches to Wine's source ([FIXES.md](FIXES.md)).
 
 ## Two ways to install

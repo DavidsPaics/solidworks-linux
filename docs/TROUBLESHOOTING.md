@@ -7,19 +7,17 @@ Build and setup logs are in the same folder. `$SWL_DATA` defaults to `~/.local/s
 
 ## Windows vanish or sit off-screen after the monitors slept or were unplugged
 
-The launcher reports a timeout if the X server stops answering monitor queries. It preserves the
-last saved layout until a monitor query completes.
-
-Patch 0013 keeps Wine's display layout while no monitor is attached, which prevents most cases. If it
-still happens:
+Run:
 
 ```bash
 bin/sw-recover            # bring SOLIDWORKS windows and their dialogs onto the primary monitor
 ```
 
-If a window is unresponsive, the helper reports it and continues recovering the other windows.
-It also restores SOLIDWORKS' main window when Wine still thinks it is minimized (the window looks black);
-patch 0034 fixes the cause of that after the screen turns off.
+It also restores a black main window that Wine still thinks is minimized. If a window doesn't respond, the
+helper reports it and continues with the others.
+
+Patches 0013 and 0034 prevent most cases. If the launcher reports a timeout because the X server doesn't
+answer its monitor query, it keeps the last saved layout.
 
 If Wine's monitor layout itself is wrong (check with `tests/native/monitors.c`, built with mingw), save
 your work if you can and restart SOLIDWORKS. `sw-recover` deliberately does not reset display settings:
@@ -77,8 +75,9 @@ before deleting or rebuilding the prefix**, or you use up an activation.
 
 ## A click on a ribbon button does nothing
 
-Known bug: very short clicks (~50 ms) are sometimes ignored. Click a little slower. The investigation
-so far is in [DEVELOPMENT.md](DEVELOPMENT.md).
+On one computer (Arch Linux, AMD), very short clicks of about 50 ms were sometimes ignored. Click a little
+slower. If it happens to you, please open an issue with your distribution, desktop and mouse or touchpad.
+What is known so far is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## "Operation failed due to geometric condition" on a cut made by a script
 
@@ -91,11 +90,13 @@ Check *Tools > Add-ins*: add-ins that are off at startup can be turned on there.
 made during installation are logged in `$SWL_DATA/logs/swregister.log`; [STATUS.md](STATUS.md) lists
 which add-ins work.
 
+## eDrawings doesn't start, or its licence text is blank
+
 If eDrawings reports that it cannot load `PresentationFramework.Aero2`, close the apps using the
 prefix and run `scripts/03-setup-prefix.sh` again. It restores the theme assembly from the .NET
 Framework 4.8 installer in the winetricks cache when that file and `7z` are available.
 
-If the license text is blank when eDrawings first starts, use `bin/solidworks --edrawings` with a
+If the licence text is blank when eDrawings first starts, use `bin/solidworks --edrawings` with a
 working WebView2 runtime. Its startup helper asks the embedded browser to repaint after it appears.
 The helper builds on first use with `x86_64-w64-mingw32-gcc`.
 

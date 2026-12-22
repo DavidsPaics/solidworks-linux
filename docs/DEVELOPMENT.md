@@ -122,7 +122,10 @@ renderer the test exercised.
 
 ### Fast clicks on ribbon buttons are ignored
 
-A ~50 ms click on a CommandManager (ribbon) button sometimes does nothing; a normal click works.
+A ~50 ms click on a CommandManager (ribbon) button sometimes does nothing; a normal click works. Seen on
+the Arch/AMD computer only. On the Fedora/Intel laptop (2026-12-22) 46 clicks and 12 double tab changes all
+worked: button down 8, 20 or 50 ms after the pointer jumped onto the button, with the tooltip showing, and
+with the pointer moving between button down and up while the tooltip appeared.
 
 A separate effect, not this bug (2026-12-22): clicking the *same* sketch-tool button again right
 after Esc does nothing, and the click after that works, so it alternates. A `WH_GETMESSAGE` probe
@@ -268,6 +271,64 @@ Further checks on 2026-12-22, all on the Intel laptop:
   The distortion comes from SOLIDWORKS' choice of rectangle, so Windows should look the same. Not a Wine
   bug as far as can be seen.
 
+### Keys in the drop-down lists of the Options dialog's Units grid
+
+A click on a Decimals cell in Document Properties > Units opens an in-place combo box. Its list is
+SOLIDWORKS' own window: an unowned popup (`Afx:...:800`, created with the desktop as parent) with a
+`ComboLBox` (no `LBS_COMBOBOX`) inside. Choosing with the mouse works. Down, Up and Esc do nothing.
+Hooks showed:
+- Wine delivers `WM_KEYDOWN` to the list, which has the focus.
+- SOLIDWORKS' message loop never dispatches it. Its main frame's `PreTranslateMessage` (MFC tries the
+  main window's accelerators for keys in windows outside it) turns Down into `WM_COMMAND` 0x18526 for
+  the main frame, and Esc into 0x1810e for the document window.
+- The main frame is disabled by the modal dialog. Wine's `TranslateAccelerator` still sends the
+  command to it, because it only checks for a disabled window when the command is a menu item.
+
+The commands run: three Down presses in the list rotated the model view behind the modal dialog.
+Wine's own comment in `translate_accelerator` lists "window is disabled" among the reasons for not
+sending `WM_COMMAND`, but the code applies it only to menu items. What Windows does here (no
+`WM_COMMAND` to a disabled window? returning FALSE so the list gets the key?) needs a Windows test
+before changing `TranslateAccelerator`. Microsoft's documentation lists a disabled window only
+among the cases in which `WM_INITMENU`/`WM_INITMENUPOPUP` are not sent, which is what Wine does.
+
+### Menu bar shows a cropped second copy of the ribbon
+
+Not investigated. Probably a surface or invalidation bug (compare patch 0008).
+
+### SOLIDWORKS CAM
+
+Its add-in asks for COM class `{6015E885-0B0D-11D6-A982-00062999E55F}`, but `cwapiu.dll` registers a
+year-versioned `{6015E885-0B0D-11D6-2012-2018CE99E55F}`. Find which installer step writes the
+unversioned class on Windows.
+
+### 3DEXPERIENCE Marketplace
+
+Its MSI fails with error 1627. Run it with `WINEDEBUG=+msi` and look for the failing action.
+
+### Per-document windows
+
+On Windows, each open document has its own Ctrl+Tab, Alt+Tab and taskbar entry. Not started.
+
+## Findings and techniques
+
+### The newer renderer and its pixel format
+
+With "Use Performance Pipeline 2020" on, the graphics area stayed empty. `WINEDEBUG=+wgl,+opengl` showed
+hundreds of `null_gl…` calls: OpenGL calls without a current context. Just before them,
+`wglChoosePixelFormatARB` had returned no format, and `filter_format_array` names the attribute that
+removed the last candidates (`WGL_ACCUM_BITS_ARB`). Patch 0062 fixes this. Good to know:
+
+- SOLIDWORKS chooses the renderer when it starts. The API toggle `swEnablePerformancePipeline` (745)
+  changes the option, not the renderer of the running session.
+- Dropping the attributes whenever no format has them breaks Wine's own `opengl` tests: a program that asks
+  only for `WGL_SWAP_COPY_ARB` must get no format. Hence the narrow second search.
+
+### Long sessions
+
+`wine_threadpool` threads and file descriptors grow while SOLIDWORKS is busy (about 10 threads per round of
+opening files, building a part and using dialogs). This is not a leak: Wine keeps idle pool threads for
+60 seconds. After 45 s without work the pool went from 127 to 14 threads. Compare numbers only after a rest.
+
 ### File dialogs
 
 SOLIDWORKS uses Wine's `IFileDialog` and adds its own controls as children of the dialog window.
@@ -362,30 +423,6 @@ Minimizing the Measure window with KWin's title bar button hid it for good befor
 restored at the next start, before any document is open. It then stays titled "Measure", with greyed
 buttons. Closing it and starting Measure again gives a working one. Not compared with Windows.
 
-### Keys in the drop-down lists of the Options dialog's Units grid
-
-A click on a Decimals cell in Document Properties > Units opens an in-place combo box. Its list is
-SOLIDWORKS' own window: an unowned popup (`Afx:...:800`, created with the desktop as parent) with a
-`ComboLBox` (no `LBS_COMBOBOX`) inside. Choosing with the mouse works. Down, Up and Esc do nothing.
-Hooks showed:
-- Wine delivers `WM_KEYDOWN` to the list, which has the focus.
-- SOLIDWORKS' message loop never dispatches it. Its main frame's `PreTranslateMessage` (MFC tries the
-  main window's accelerators for keys in windows outside it) turns Down into `WM_COMMAND` 0x18526 for
-  the main frame, and Esc into 0x1810e for the document window.
-- The main frame is disabled by the modal dialog. Wine's `TranslateAccelerator` still sends the
-  command to it, because it only checks for a disabled window when the command is a menu item.
-
-The commands run: three Down presses in the list rotated the model view behind the modal dialog.
-Wine's own comment in `translate_accelerator` lists "window is disabled" among the reasons for not
-sending `WM_COMMAND`, but the code applies it only to menu items. What Windows does here (no
-`WM_COMMAND` to a disabled window? returning FALSE so the list gets the key?) needs a Windows test
-before changing `TranslateAccelerator`. Microsoft's documentation lists a disabled window only
-among the cases in which `WM_INITMENU`/`WM_INITMENUPOPUP` are not sent, which is what Wine does.
-
-### Menu bar shows a cropped second copy of the ribbon
-
-Not investigated. Probably a surface or invalidation bug (compare patch 0008).
-
 ### WebView2 painting and input
 
 `tests/run-webview2-smoke.sh <unpacked-sdk> <x64-runtime-directory>` launches a fixture through
@@ -405,16 +442,6 @@ renderer appears. The viewer command requests that redraw in the eDrawings proce
 SOLIDWORKS can pause at “Loading registry…” while Linux searches for Wine’s truncated NetBIOS
 name. Patch 0029 lets Wine resolve its own truncated name if the first lookup reports no match.
 The host resolver still determines how long that first lookup takes.
-
-### SOLIDWORKS CAM
-
-Its add-in asks for COM class `{6015E885-0B0D-11D6-A982-00062999E55F}`, but `cwapiu.dll` registers a
-year-versioned `{6015E885-0B0D-11D6-2012-2018CE99E55F}`. Find which installer step writes the
-unversioned class on Windows.
-
-### 3DEXPERIENCE Marketplace
-
-Its MSI fails with error 1627. Run it with `WINEDEBUG=+msi` and look for the failing action.
 
 ### Drawing dimensions at the document window's corner (test-pointer artifact, not a Wine bug)
 
@@ -448,10 +475,6 @@ The AVI path box was empty in a study loaded from a file; Play then shows "File 
 - Mass Properties and Equations open in the top-left corner the first time. SOLIDWORKS shows them at the template's (0, 0) itself; Wine creates them hidden there, as Windows does. The position is remembered per dialog under `HKCU\Software\SolidWorks\SOLIDWORKS 2026\User Interface\Dialogs` (`ui..._c` values).
 - The "Distance" tooltip stays over the Modify box while typing: it is a tracking tooltip, which SOLIDWORKS has to hide.
 - Seen once, not reproduced: old ribbon pixels over the feature tree after opening a part, when the CommandManager had been undocked and docked again.
-
-### Per-document windows
-
-On Windows, each open document has its own Ctrl+Tab, Alt+Tab and taskbar entry. Not started.
 
 ## Looking inside Parasolid
 
