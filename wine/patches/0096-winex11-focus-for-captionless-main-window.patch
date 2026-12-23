@@ -1,0 +1,47 @@
+winex11: Accept the focus for main windows without WS_CAPTION.
+
+The rule that keeps the focus away from captionless auxiliary popups looked only at WS_CAPTION. It
+also applied to the main window of SOLIDWORKS, which draws its own title bar. If the desktop was the
+foreground window when the window manager offered the focus, Wine declined. The window manager showed
+SOLIDWORKS as active, but the X11 focus was elsewhere, and SOLIDWORKS received no keys at all.
+
+Limit the rule to WS_POPUP windows, and to the case that another Wine window is foreground.
+
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -539,6 +539,20 @@
+ }
+ 
+ 
++/* Keep focus away from captionless auxiliary popups while another window is foreground.
++ * A borderless application window can explicitly request a taskbar entry with
++ * WS_EX_APPWINDOW. Accept the window manager's focus offer for those windows. */
++static BOOL is_auxiliary_popup( HWND hwnd, HWND foreground )
++{
++    DWORD style = NtUserGetWindowLongW( hwnd, GWL_STYLE );
++
++    /* the desktop is foreground if another X11 or Wayland client had the focus */
++    if (!foreground || foreground == NtUserGetDesktopWindow()) return FALSE;
++    /* a main window can draw its own caption, but it isn't a popup */
++    if (!(style & WS_POPUP) || (style & WS_CAPTION) == WS_CAPTION) return FALSE;
++    return !(NtUserGetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_APPWINDOW);
++}
++
+ /**********************************************************************
+  *              handle_wm_protocols
+  */
+@@ -605,12 +619,8 @@
+     {
+         HWND last_focus = x11drv_thread_data()->last_focus, foreground = NtUserGetForegroundWindow();
+ 
+-        /* Keep focus away from captionless auxiliary popups while another window is foreground.
+-         * A borderless application window can explicitly request a taskbar entry with
+-         * WS_EX_APPWINDOW. Accept the window manager's focus offer for those windows. */
+         if (window_has_pending_wm_state( hwnd, -1 ) ||
+-            (hwnd != foreground && ((foreground && (NtUserGetWindowLongW( hwnd, GWL_STYLE ) & WS_CAPTION) != WS_CAPTION &&
+-                                     !(NtUserGetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_APPWINDOW)) ||
++            (hwnd != foreground && (is_auxiliary_popup( hwnd, foreground ) ||
+                                     !window_should_take_focus( foreground, event_time ))))
+         {
+             WARN( "Ignoring window %p/%lx WM_TAKE_FOCUS serial %lu, event_time %ld, foreground %p during WM_STATE change\n",
