@@ -93,6 +93,8 @@ int main( void )
     hwnd = CreateWindowW( L"test host", L"browser message test", WS_POPUP | WS_VISIBLE, 0, 0, 300, 200, 0, 0, 0, 0 );
     browser = init && init() ? CreateWindowW( L"AtlAxWin", file, WS_CHILD | WS_VISIBLE, 0, 0, 300, 200,
                                               hwnd, 0, 0, 0 ) : 0;
+    /* the first start of a prefix installs the engine */
+    for (i = 0; browser && i < 200 && !FindWindowW( L"nsAppShell:EventWindowClass", NULL ); i++) pump( 100 );
     pump( 3000 );
     DeleteFileW( file );
     if (!browser || !FindWindowW( L"nsAppShell:EventWindowClass", NULL ))
