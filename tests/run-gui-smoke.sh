@@ -28,6 +28,12 @@ wine_dir=${SWL_WINE_DIR:-${SWL_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/solidw
     { echo "Patched Wine not found at $wine_dir. Set SWL_WINE_DIR or run scripts/02-build-wine.sh." >&2; exit 1; }
 wine_dir=$(cd -- "$wine_dir" && pwd -P)
 wine=$wine_dir/bin/wine
+# Three tests need Gecko, which shows HTML pages in Wine. The installers come from the system or from an
+# earlier download; the private prefix gets links to them.
+gecko=()
+for dir in /usr/share/wine/gecko "${XDG_CACHE_HOME:-$HOME/.cache}/wine"; do
+    if compgen -G "$dir/wine-gecko-*-x86_64.msi" >/dev/null; then gecko=("$dir"/wine-gecko-*.msi); break; fi
+done
 work=$(mktemp -d "${TMPDIR:-/tmp}/swl-gui.XXXXXXXX")
 work=$(cd -- "$work" && pwd -P)
 export WINEPREFIX="$work/prefix"
@@ -127,8 +133,19 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o pagesetup.exe "$repo/tests/native/test_page_setup_hook.c" \
         -lcomdlg32 -lwinspool
     x86_64-w64-mingw32-gcc -O2 -Wall -o browsermsg.exe "$repo/tests/native/test_browser_messages.c" -lole32 -luser32
+    if ((${#gecko[@]})); then
+        export WINEDLLOVERRIDES='mscoree=d;winemenubuilder.exe=d'
+        mkdir -- "$XDG_CACHE_HOME/wine"
+        ln -s -- "${gecko[@]}" "$XDG_CACHE_HOME/wine/"
+    else
+        echo "Wine Gecko not found: skipping docopen, sharedname and browsermsg" >&2
+    fi
     timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
         set -e
+        gecko=$2
+        html() {  # tests that need Gecko
+            [ "$gecko" -eq 0 ] || timeout --kill-after=3s 60s "$@"
+        }
         "$1" ./test_winrecover.exe
         "$1" ./cliphold.exe
         timeout --kill-after=3s 30s "$1" ./test_input_attachment.exe
@@ -137,8 +154,8 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 30s "$1" ./toolbarsize.exe
         timeout --kill-after=3s 30s "$1" ./toolbarerase.exe
         timeout --kill-after=3s 30s "$1" ./deferbits.exe
-        timeout --kill-after=3s 60s "$1" ./docopen.exe
-        timeout --kill-after=3s 60s "$1" ./sharedname.exe
+        html "$1" ./docopen.exe
+        html "$1" ./sharedname.exe
         timeout --kill-after=3s 30s "$1" ./unlinkedwin.exe
         timeout --kill-after=3s 30s "$1" ./bgfocus.exe
         timeout --kill-after=3s 30s "$1" ./typelibcache.exe
@@ -164,8 +181,8 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 60s "$1" ./codeccache.exe
         timeout --kill-after=3s 60s "$1" ./imagelist.exe
         timeout --kill-after=3s 60s "$1" ./pagesetup.exe || [ $? -eq 77 ]  # 77: no printer
-        timeout --kill-after=3s 60s "$1" ./browsermsg.exe || [ $? -eq 77 ]  # 77: no Gecko
-    ' bash "$wine"
+        html "$1" ./browsermsg.exe
+    ' bash "$wine" "${#gecko[@]}"
 else
     # Initialize without a display so Wine's first-run windows never reach the kiosk shell.
     if [[ "$mode" == --gl ]]; then

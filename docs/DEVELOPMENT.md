@@ -90,16 +90,20 @@ tests/run-gui-smoke.sh --caption
 tests/run-gui-smoke.sh --gl
 ```
 
-The X11 mode needs Xvfb, `xvfb-run`, and `xauth`. It checks that `winrecover.exe` brings an
-off-screen modal dialog and its disabled owner back onto the display. It also checks minimized,
-maximized, and unresponsive windows. The clipboard test verifies that sent messages keep flowing
-while `OpenClipboard` waits for Wine's bridge, that the wait expires after two seconds, and that
-another application's clipboard lock gives an immediate failure. The input attachment test checks
-that cross-thread child windows share focus for their lifetime, that reparenting moves the
-attachment, and that detaching or exiting one thread preserves any remaining input group.
-It also checks that the foreground window and its keyboard focus survive an attachment change.
-Mouse capture follows its window when the input group changes, and the old group releases it.
-The caret also keeps its position and follows the window that created it.
+The X11 mode needs Xvfb, `xvfb-run`, and `xauth`. You don't have to install them: unpack the
+packages into a folder and add its `usr/bin` to `PATH` and its library folder to `LD_LIBRARY_PATH`.
+Three of its tests show HTML pages. They need the Gecko installers that `update.sh` downloads, and
+are skipped without them. The script stops at the first failure, so later tests have not run then.
+
+The X11 mode checks that `winrecover.exe` brings an off-screen modal dialog and its disabled owner
+back onto the display. It also checks minimized, maximized, and unresponsive windows. The clipboard
+test verifies that sent messages keep flowing while `OpenClipboard` waits for Wine's bridge, that
+the wait expires after two seconds, and that another application's clipboard lock gives an immediate
+failure. The input attachment test checks that cross-thread child windows share focus for their
+lifetime, that reparenting moves the attachment, and that detaching or exiting one thread preserves
+any remaining input group. It also checks that the foreground window and its keyboard focus survive
+an attachment change. Mouse capture follows its window when the input group changes, and the old
+group releases it. The caret also keeps its position and follows the window that created it.
 
 The XWayland mode needs Xwayland and Weston with its headless backend, Pixman renderer, and kiosk
 shell. It runs the input attachment checks and verifies `GetPixel` and `BitBlt` with overlapping
