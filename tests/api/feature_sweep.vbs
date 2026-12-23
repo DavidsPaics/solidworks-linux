@@ -37,13 +37,13 @@ Sub RunSweep()
     oldNormalToSketch = sw.GetUserPreferenceToggle(swAutoNormalToSketchMode)
 
     restoreInputDim = True
-    If Not sw.SetUserPreferenceToggle(swInputDimValOnCreate, False) Then
+    If Not SetToggle(swInputDimValOnCreate, False) Then
         Err.Raise vbObjectError + 1, "feature_sweep", "Could not turn off dimension input"
     End If
     ' Coordinate selections pick along the view direction. Keep the view from turning normal to
     ' each new sketch (on by default in 2026), or faces end up edge-on and cannot be picked.
     restoreNormalToSketch = True
-    If Not sw.SetUserPreferenceToggle(swAutoNormalToSketchMode, False) Then
+    If Not SetToggle(swAutoNormalToSketchMode, False) Then
         Err.Raise vbObjectError + 1, "feature_sweep", "Could not turn off automatic sketch view rotation"
     End If
 
@@ -57,10 +57,16 @@ Sub RunSweep()
     TestDocuments
 End Sub
 
+' ISldWorks.SetUserPreferenceToggle returns nothing, so read the setting back.
+Function SetToggle(preference, value)
+    sw.SetUserPreferenceToggle preference, value
+    SetToggle = (sw.GetUserPreferenceToggle(preference) = value)
+End Function
+
 Function RestoreToggle(preference, originalValue, name)
     Dim detail
     On Error Resume Next
-    RestoreToggle = sw.SetUserPreferenceToggle(preference, originalValue)
+    RestoreToggle = SetToggle(preference, originalValue)
     detail = ErrText()
     If detail <> "" Or Not RestoreToggle Then
         If detail <> "" Then detail = " " & detail
