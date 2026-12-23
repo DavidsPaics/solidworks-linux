@@ -1,0 +1,52 @@
+win32u: Let SetFocus work in the background.
+
+SetFocus activates the window if its thread has no active window. If another process is in front,
+the server refuses to give up the foreground, and SetFocus returned without doing anything. On Windows
+the window becomes the active one of its own thread and gets that thread's focus. When it comes to the
+front later, it only gets WM_NCACTIVATE. Both measured on Windows (build 26300).
+
+SOLIDWORKS' number field for new lines calls SetFocus on itself in WM_KILLFOCUS.
+
+diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -2324,7 +2324,12 @@
+         if (call_hooks( WH_CBT, HCBT_SETFOCUS, (WPARAM)hwnd, (LPARAM)previous, 0 )) return 0;
+ 
+         /* activate hwndTop if needed. */
+-        if (!(active = get_active_window()) && !set_foreground_window( hwndTop, FALSE, FALSE )) return 0;
++        /* If another process keeps the foreground, the window is only activated for its own thread. */
++        if (!(active = get_active_window()))
++        {
++            DWORD error = RtlGetLastWin32Error();
++            if (!set_foreground_window( hwndTop, FALSE, FALSE )) RtlSetLastWin32Error( error );
++        }
+         if (hwndTop != active)
+         {
+             if (!set_active_window( hwndTop, NULL, FALSE, FALSE, 0 )) return 0;
+@@ -2391,7 +2396,12 @@
+             NtUserMessageCall( hwnd, WM_WINE_SETACTIVEWINDOW, (WPARAM)hwnd, 0,
+                                0, NtUserSendNotifyMessage, FALSE );
+         else  /* new window belongs to us */
++        {
++            BOOL was_active = hwnd == get_active_window();
+             ret = set_active_window( hwnd, NULL, mouse, TRUE, 0 );
++            /* it was activated in the background, only its caption doesn't show that yet */
++            if (ret && was_active) send_message( hwnd, WM_NCACTIVATE, TRUE, 0 );
++        }
+     }
+     return ret;
+ }
+diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -2205,6 +2205,9 @@
+ 
+         if (!wparam && get_window_thread( NtUserGetForegroundWindow(), NULL ) == GetCurrentThreadId()) return 0;
+         if (!set_active_window( (HWND)wparam, &prev, FALSE, TRUE, lparam )) return 0;
++        /* it was activated in the background, only its caption doesn't show that yet */
++        if (wparam && prev == (HWND)wparam && prev == NtUserGetForegroundWindow())
++            send_message( prev, WM_NCACTIVATE, TRUE, 0 );
+         return (LRESULT)prev;
+     }
+     case WM_WINE_KEYBOARD_LL_HOOK:

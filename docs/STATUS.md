@@ -1,7 +1,7 @@
 # Status
 
 What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0092`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+patches `0001`–`0092`, `0095` and `0096`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -65,6 +65,7 @@ Linux container.
 | The Measure and Add-Ins windows had an old-fashioned title bar instead of the desktop's | Patches 0075 and 0076 |
 | File → Send To: the mail program said that the file does not exist | Patch 0078 |
 | Esc answered "Yes, No" questions with an answer that applications don't expect | Patch 0079 |
+| SOLIDWORKS often ignored Esc and other keys after switching to another window and back | Patches 0095 and 0096 |
 | .NET windows, such as File → Share, drew a box instead of "-" | Patch 0080 and a font setting; `./update.sh` applies both |
 | Web pages in the Task Pane were drawn over the other tabs | Patch 0081 |
 | SOLIDWORKS CAM reported "an issue with SQLite Database Engine" | Patches 0083 and 0084 |

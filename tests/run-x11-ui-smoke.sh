@@ -64,6 +64,7 @@ owner=$(window owner)
 popup=$(window popup)
 borderless=$(window borderless)
 passive=$(window passive)
+uncaptioned=$(window uncaptioned)
 
 key_count=0
 check_focus() {
@@ -104,6 +105,7 @@ xdotool key F8
 check_focus "$popup" popup 'The application can explicitly activate its popup'
 expect_focus "$borderless" "$borderless" borderless 'Borderless application accepts focus'
 expect_focus "$passive" "$borderless" borderless 'No-activate application preserves focus'
+expect_focus "$uncaptioned" "$uncaptioned" uncaptioned 'Main window with its own title bar accepts focus'
 expect_focus "$owner" "$owner" owner 'Focus returns to the captioned application'
 
 "$work/set-active" "$popup"
