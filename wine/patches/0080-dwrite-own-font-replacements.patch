@@ -1,0 +1,46 @@
+dwrite: Support font replacements that GDI does not use.
+
+A replacement in HKCU\Software\Wine\Fonts\Replacements changes the text of
+GDI applications, too. Also read HKCU\Software\Wine\DirectWrite\Replacements.
+
+WPF applications need a font with the name "Segoe UI". Without one, their
+text is drawn with Arial, but with a box for every hyphen.
+
+diff --git a/dlls/dwrite/font.c b/dlls/dwrite/font.c
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -4594,16 +4594,14 @@
+     return TRUE;
+ }
+ 
+-/* Add family mappings from HKCU\Software\Wine\Fonts\Replacements. This only affects
+-   system font collections. */
+-static void fontcollection_add_replacements(struct dwrite_fontcollection *collection)
++static void fontcollection_add_replacements_from_key(struct dwrite_fontcollection *collection, const char *path)
+ {
+     DWORD max_namelen, max_datalen, i = 0, type, datalen, namelen;
+     WCHAR *name;
+     void *data;
+     HKEY hkey;
+ 
+-    if (RegOpenKeyA(HKEY_CURRENT_USER, "Software\\Wine\\Fonts\\Replacements", &hkey))
++    if (RegOpenKeyA(HKEY_CURRENT_USER, path, &hkey))
+         return;
+ 
+     if (RegQueryInfoKeyW(hkey, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &max_namelen, &max_datalen, NULL, NULL)) {
+@@ -4640,6 +4638,15 @@
+     free(data);
+     free(name);
+     RegCloseKey(hkey);
++}
++
++/* Add family mappings from HKCU\Software\Wine\Fonts\Replacements. This only affects
++   system font collections. GDI uses this key, too. Mappings that are only meant for
++   DirectWrite are in HKCU\Software\Wine\DirectWrite\Replacements, and are used first. */
++static void fontcollection_add_replacements(struct dwrite_fontcollection *collection)
++{
++    fontcollection_add_replacements_from_key(collection, "Software\\Wine\\DirectWrite\\Replacements");
++    fontcollection_add_replacements_from_key(collection, "Software\\Wine\\Fonts\\Replacements");
+ }
+ 
+ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerator *enumerator, IDWriteFontCollection3 **ret)

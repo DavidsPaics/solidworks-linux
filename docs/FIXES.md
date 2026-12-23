@@ -78,6 +78,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0077 | windowscodecs | The first document of a session opens slowly | Patch 0071 asked the wineserver for every search whether the list of image decoders had changed. It now gets a notification when that happens. Loading a small PNG icon takes about 28 µs instead of 40. Test: `tests/native/test_codec_cache.c`. |
 | 0078 | winemapi | File → Send To opens the mail program, which says that the file does not exist | SOLIDWORKS deletes its temporary file as soon as `MAPISendMail` returns, while the mail program is still starting. It now gets a copy, which also has the name of the document instead of `SW3B0C.tmp`. Copies are removed after a day, when the next mail is sent. Test: `tests/run-mail-smoke.sh`. |
 | 0079 | user32 | Esc answers questions that have no Cancel button | In message boxes with only OK, Esc now returns OK. In "Yes, No" and "Abort, Retry, Ignore" it does nothing, like the close button. Wine returned Cancel in all of them, which applications don't expect. SOLIDWORKS' own messages are task dialogs and don't change. Test: `tests/native/test_message_box_cancel.c`. |
+| 0080 | dwrite | .NET windows draw a box instead of "-" | They need a font with the name Segoe UI. Font replacements in the registry also change the ribbon and the menus, so DirectWrite now has a list of its own. `scripts/04-populate-prefix.sh` fills it, see [Media install](#media-install-scripts03b-install-from-mediash). |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 
@@ -210,4 +211,7 @@ two or three times. `config/wine-tweaks.reg` removes those entries; rerunning `i
 remaining entries match a Windows installation.
 
 `scripts/04-populate-prefix.sh --no-copy` also substitutes Tahoma for Segoe UI when the prefix has no Segoe UI
-font (installer route: no Windows to copy fonts from); otherwise some panes fall back to a serif font.
+font (installer route: no Windows to copy fonts from); otherwise some panes fall back to a serif font. .NET
+windows and web pages use DirectWrite, which has a list of its own since patch 0080
+(`HKCU\Software\Wine\DirectWrite\Replacements`). There Segoe UI becomes Arial: without an entry .NET windows
+drew a box instead of every "-", for example in *File > Share*, and Wine's bold Tahoma has a thin "fi".
