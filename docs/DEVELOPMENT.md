@@ -320,7 +320,8 @@ Not investigated. Probably a surface or invalidation bug (compare patch 0008).
 
 ### Per-document windows
 
-On Windows, each open document has its own Ctrl+Tab, Alt+Tab and taskbar entry. Not started.
+On Windows, SOLIDWORKS has one Alt+Tab entry for all open documents, the same as here. An entry for each
+document would be an extra, see [#63](https://github.com/DavidsPaics/solidworks-linux/issues/63). Not started.
 
 ## Findings and techniques
 
