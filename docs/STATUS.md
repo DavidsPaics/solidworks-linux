@@ -40,8 +40,7 @@ Linux container.
 |---|---|
 | The panel of the 3DEXPERIENCE Marketplace stays white | Seen on the Fedora/Intel laptop (2026-12-23), 15 seconds after opening it, without being signed in to 3DEXPERIENCE. The cause is not known |
 | SOLIDWORKS stayed in memory after it was closed | Seen once (2026-12-23) after a long session with CAM and the 3DEXPERIENCE Marketplace loaded: threads of .NET waited for each other. Three later exits with both add-ins took 9 to 10 seconds |
-| Very short clicks (about 50 ms) on ribbon buttons are sometimes ignored on the Arch/AMD computer, and the mouse capture then stays stuck | On the Fedora/Intel laptop the same thing happened with the first short click of a session, and patch 0074 fixed it there. Not checked again on the Arch/AMD computer. Notes in [DEVELOPMENT.md](DEVELOPMENT.md) |
-| The menu bar sometimes shows a cropped second copy of the ribbon | Seen on the Arch/AMD computer. Not reproduced on the Fedora/Intel laptop |
+| The menu bar sometimes shows a cropped second copy of the ribbon | Seen on the Arch/AMD computer. Not reproduced on the Fedora/Intel laptop, or on Arch/AMD on 2026-12-23 while switching documents, tabs and menus |
 | A sketch kept its old proportions after its dimensions were changed (a 2:1 rectangle drawn about 3:4) | Seen on the Fedora/Intel laptop. Not reproduced on 2026-12-22 with the Modify box, Instant2D, on-screen numeric input or the Dimension PropertyManager, also after a short suspend and with the screen turned off and on |
 | Sketch dimensions could not be picked after a long screen lock and a suspend | Seen once (2026-12-22); restarting SOLIDWORKS helped. Not reproduced with a short suspend, with the screen turned off and on, by minimizing, or by changing the refresh rate |
 | The icons at the top of the Measure window are cut off | SOLIDWORKS itself places that toolbar 12 pixels above the visible area. What makes up for it on Windows is not known yet |

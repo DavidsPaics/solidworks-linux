@@ -144,8 +144,10 @@ until the large tooltip shows, then click for 50 ms. Patch 0074 fixed it there. 
 3. That loop dispatched a message to the hidden window of Wine's Gecko (`nsAppShell:EventWindow`). Gecko then
    took the waiting `WM_LBUTTONUP` out of the queue, so the loop never saw it.
 
-**Not checked again on the Arch/AMD computer.** The traces below are from there and show no button-down
-either, so there may be a second cause. If it still happens with patch 0074, continue with these notes.
+**Not seen any more on an Arch/AMD laptop** (2026-12-23, Plasma Wayland, 125 % scaling): 14 of 14 clicks of
+50 ms on Instant3D worked, 8 of them with the large tooltip showing. The traces below are older, from the
+Arch/AMD computer, and show no button-down either, so there may be a second cause. If it happens again with
+patch 0074, continue with these notes.
 
 A separate effect, not this bug (2026-12-22): clicking the *same* sketch-tool button again right
 after Esc does nothing, and the click after that works, so it alternates. A `WH_GETMESSAGE` probe
