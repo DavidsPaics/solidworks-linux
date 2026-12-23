@@ -1,0 +1,52 @@
+rpcrt4: Pass pointers without a direction in the type library both ways.
+
+Parameters without PARAMFLAG_FIN and PARAMFLAG_FOUT were treated as [in], so the caller never got
+what the method returned through a pointer. The surface server of SOLIDWORKS (sldsurfacing.exe) has no
+direction flags at all in its type library. Its results were lost, which made a dome on several faces
+fail.
+
+diff --git a/dlls/rpcrt4/ndr_typelib.c b/dlls/rpcrt4/ndr_typelib.c
+--- a/dlls/rpcrt4/ndr_typelib.c
++++ b/dlls/rpcrt4/ndr_typelib.c
+@@ -1069,6 +1069,31 @@
+     return hr;
+ }
+ 
++/* Can the callee return something through this parameter? */
++static BOOL type_is_out_pointer(ITypeInfo *typeinfo, TYPEDESC *tdesc)
++{
++    ITypeInfo *refinfo;
++    BOOL ret = FALSE;
++    TYPEATTR *attr;
++
++    if (tdesc->vt == VT_PTR)
++        return !type_pointer_is_iface(typeinfo, tdesc->lptdesc);
++
++    if (tdesc->vt == VT_USERDEFINED)
++    {
++        ITypeInfo_GetRefTypeInfo(typeinfo, tdesc->hreftype, &refinfo);
++        ITypeInfo_GetTypeAttr(refinfo, &attr);
++
++        if (attr->typekind == TKIND_ALIAS)
++            ret = type_is_out_pointer(refinfo, &attr->tdescAlias);
++
++        ITypeInfo_ReleaseTypeAttr(refinfo, attr);
++        ITypeInfo_Release(refinfo);
++    }
++
++    return ret;
++}
++
+ static HRESULT write_param_fs(ITypeInfo *typeinfo, unsigned char *type,
+         size_t *typelen, unsigned char *proc, size_t *proclen, ELEMDESC *desc,
+         BOOL is_return, unsigned short *stack_offset)
+@@ -1086,6 +1111,9 @@
+ 
+     is_out = param_flags & PARAMFLAG_FOUT;
+     is_in = (param_flags & PARAMFLAG_FIN) || (!is_out && !is_return);
++    /* pointers without a direction are passed both ways */
++    if (!(param_flags & (PARAMFLAG_FIN | PARAMFLAG_FOUT)) && !is_return)
++        is_out = type_is_out_pointer(typeinfo, tdesc);
+ 
+     hr = get_param_info(typeinfo, tdesc, is_in, is_out, byval, &server_size, &flags,
+             &basetype, &tfs_tdesc);
