@@ -61,29 +61,29 @@ static void show(const char *step)
         LOWORD(SendMessageA(watched, TB_GETBUTTONSIZE, 0, 0)), HIWORD(SendMessageA(watched, TB_GETBUTTONSIZE, 0, 0)));
 }
 
-static void run(const char *name, DWORD style, int y, int height)
+static TBBUTTON buttons[9];
+
+static HIMAGELIST create_images(void)
 {
-    TBBUTTON buttons[9] = {{0}};
     HIMAGELIST images = ImageList_Create(20, 20, ILC_COLOR32, 9, 1);
     BITMAPINFO info = {0};
     HBITMAP bitmap;
     void *bits;
-    int i;
 
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
     info.bmiHeader.biWidth = 180;
     info.bmiHeader.biHeight = 20;
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
-    for (i = 0; i < 9; i++)
-    {
-        buttons[i].iBitmap = i;
-        buttons[i].idCommand = 101 + i;
-        buttons[i].fsState = TBSTATE_ENABLED;
-    }
     bitmap = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, &bits, NULL, 0);
     ImageList_Add(images, bitmap, NULL);
     DeleteObject(bitmap);
+    return images;
+}
+
+static void run(const char *name, DWORD style, int y, int height)
+{
+    HIMAGELIST images = create_images();
 
     say("\n  %s (style %#lx), created at y %d, height %d\n", name, style, y, height);
     logging = TRUE;
@@ -119,6 +119,66 @@ static void run(const char *name, DWORD style, int y, int height)
     ImageList_Destroy(images);
 }
 
+/* The messages that SOLIDWORKS 2026 sends to the toolbar (id 7989) of the Measure dialog, from a Wine trace. */
+static void run_measure(void)
+{
+    HIMAGELIST images = create_images();
+    int i;
+
+    say("\n  the messages of SOLIDWORKS' Measure dialog\n");
+    logging = TRUE;
+    parent = CreateWindowExA(0, "swl_tbpos", "toolbarpos", WS_POPUP, 50, 50, 205, 172, NULL, NULL,
+                             GetModuleHandleA(NULL), NULL);
+    watched = CreateWindowExA(0, TOOLBARCLASSNAMEA, NULL, WS_CHILD | WS_VISIBLE | CCS_TOP | CCS_NOPARENTALIGN,
+                              0, -12, 276, 38, parent, (HMENU)7989, GetModuleHandleA(NULL), NULL);
+    SendMessageA(watched, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+    show("created");
+    for (i = 0; i < 9; i++) SendMessageA(watched, TB_ADDBUTTONSA, 1, (LPARAM)(buttons + i));
+    show("9 times TB_ADDBUTTONS 1");
+    SendMessageA(watched, TB_SETIMAGELIST, 0, (LPARAM)images);
+    SendMessageA(watched, TB_SETDISABLEDIMAGELIST, 0, (LPARAM)images);
+    SendMessageA(watched, TB_SETBUTTONSIZE, 0, MAKELPARAM(26, 26));
+    show("images, TB_SETBUTTONSIZE");
+    SendMessageA(watched, TB_AUTOSIZE, 0, 0);
+    show("TB_AUTOSIZE");
+    for (i = 8; i >= 0; i--) SendMessageA(watched, TB_DELETEBUTTON, i, 0);
+    show("9 times TB_DELETEBUTTON");
+    SendMessageA(watched, TB_ADDBUTTONSA, 9, (LPARAM)buttons);
+    show("TB_ADDBUTTONS 9");
+    SetWindowLongA(watched, GWL_STYLE, GetWindowLongA(watched, GWL_STYLE) | TBSTYLE_FLAT);
+    show("style TBSTYLE_FLAT added");
+    SendMessageA(watched, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_DRAWDDARROWS);
+    show("TB_SETEXTENDEDSTYLE 1");
+
+    say("    other messages:\n");
+    SendMessageA(watched, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_DRAWDDARROWS);
+    show("TB_SETEXTENDEDSTYLE the same");
+    SetWindowPos(watched, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    show("SetWindowPos without change");
+    SetWindowPos(watched, NULL, 40, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    show("moved to 40,0");
+    SetWindowPos(watched, NULL, 0, 0, 290, 32, SWP_NOMOVE | SWP_NOZORDER);
+    show("made 290 wide");
+    SendMessageA(watched, TB_INSERTBUTTONA, 0, (LPARAM)buttons);
+    show("TB_INSERTBUTTON");
+    SendMessageA(watched, TB_MOVEBUTTON, 0, 3);
+    show("TB_MOVEBUTTON");
+    SendMessageA(watched, TB_SETSTYLE, 0, SendMessageA(watched, TB_GETSTYLE, 0, 0) | TBSTYLE_TOOLTIPS);
+    show("TB_SETSTYLE TBSTYLE_TOOLTIPS");
+    SetWindowLongA(watched, GWL_STYLE, GetWindowLongA(watched, GWL_STYLE) | CCS_ADJUSTABLE);
+    show("style CCS_ADJUSTABLE added");
+    SendMessageA(watched, WM_SETFONT, (WPARAM)GetStockObject(SYSTEM_FONT), TRUE);
+    show("WM_SETFONT");
+    SendMessageA(watched, TB_SETPADDING, 0, MAKELPARAM(12, 12));
+    show("TB_SETPADDING 12x12");
+    ShowWindow(watched, SW_HIDE);
+    ShowWindow(watched, SW_SHOWNA);
+    show("hidden and shown");
+    logging = FALSE;
+    DestroyWindow(parent);
+    ImageList_Destroy(images);
+}
+
 static void run_all(void)
 {
     static const struct { const char *name; DWORD style; } styles[] =
@@ -148,6 +208,8 @@ static void run_all(void)
     GetModuleFileNameA(module, path, sizeof(path));
     say("\n=== common controls %lu.%lu.%lu\n", version.dwMajorVersion, version.dwMinorVersion, version.dwBuildNumber);
     say("    %s\n", path);
+
+    run_measure();
 
     /* the start height decides whether the bottom edge is kept, the start position whether it matters */
     run(styles[0].name, styles[0].style, -12, 38);
@@ -191,8 +253,15 @@ int main(void)
     HANDLE context;
     ULONG_PTR cookie;
     HDC dc;
+    int i;
 
     logfile = fopen("toolbarpos.log", "w");
+    for (i = 0; i < 9; i++)
+    {
+        buttons[i].iBitmap = i;
+        buttons[i].idCommand = 101 + i;
+        buttons[i].fsState = TBSTATE_ENABLED;
+    }
     dc = GetDC(NULL);
     say("dpi %d, SM_CYEDGE %d, SM_CYBORDER %d\n", GetDeviceCaps(dc, LOGPIXELSY), GetSystemMetrics(SM_CYEDGE),
         GetSystemMetrics(SM_CYBORDER));
