@@ -165,6 +165,30 @@ swl_ask_serial() {
     done
 }
 
+# Store the serial number from file $1 where SOLIDWORKS' own package writes it, for 64-bit and 32-bit
+# programs. It travels in private files: a command line is visible to every user of the computer.
+swl_store_serial() {
+    local serial groups dir view status=0
+    serial=$(LC_ALL=C tr -cd 'A-Za-z0-9' < "$1")
+    groups=$(sed 's/..../& /g; s/ $//' <<< "$serial")
+    dir=$(mktemp -d)                            # readable only by this user
+    {
+        printf 'Windows Registry Editor Version 5.00\r\n'
+        for view in 'Software' 'Software\Wow6432Node'; do
+            printf '\r\n[HKEY_LOCAL_MACHINE\\%s\\SolidWorks\\Licenses\\Serial Numbers]\r\n"SolidWorks"="%s"\r\n' "$view" "$groups"
+            printf '\r\n[HKEY_LOCAL_MACHINE\\%s\\SolidWorks\\Security]\r\n"Serial Number"="%s"\r\n"Serial Number Extra"="%s"\r\n' \
+                "$view" "${groups:0:19}" "${groups:20}"
+        done
+    } > "$dir/serial.reg"
+    ( swl_use_wine
+      export WINEDEBUG=-all
+      wine regedit /S "$(winepath -w "$dir/serial.reg")" &&
+          [[ "$(wine reg query 'HKLM\Software\SolidWorks\Licenses\Serial Numbers' /v SolidWorks)" == *"$groups"* ]]
+    ) 2>/dev/null || status=1
+    rm -rf -- "$dir"
+    [[ $status == 0 ]] || swl_die "the serial number could not be saved in $WINEPREFIX"
+}
+
 # A path as people type or paste it: with quotes, spaces around it, or ~ for the home folder.
 swl_typed_path() {
     local path="$1"

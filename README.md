@@ -104,7 +104,9 @@ prepared prefix and selected media when they still match the installation.
 If you already have the installation files, pass the media folder directly. This works with
 Installation Manager downloads (`swwi/data/solidworks.msi`) and offline media
 (`SOLIDWORKS/SolidWorks.Msi`, including under `64bit/`). To install without being asked for the serial
-number, put it in a private file and set `SW_SERIAL_FILE` to its path.
+number, put it in a private file and set `SW_SERIAL_FILE` to its path. Nothing checks the number
+before the first start: if SOLIDWORKS says that it is incorrect, enter it again with
+`./install.sh --serial`.
 
 ```bash
 ./install.sh --media "$HOME/Downloads/SOLIDWORKS Downloads/SOLIDWORKS 2026 SP05.4"
