@@ -159,11 +159,11 @@ exit "$rc"
         drawing_msi.touch()
         self.env["EDRAWINGS_EXIT"] = "67"
         output = self.run_installer("edrawings", status=1)
-        self.assertIn("edrawings MSI failed with exit 67", output)
+        self.assertIn("eDrawings MSI failed with exit 67", output)
         self.assertNotIn("installed. Next", output)
 
         output = self.run_installer()
-        self.assertIn("edrawings MSI failed with exit 67", output)
+        self.assertIn("eDrawings MSI failed with exit 67", output)
         self.assertIn("installed. Next", output)
 
     def test_default_install_includes_the_addins_in_the_media(self):
@@ -172,27 +172,33 @@ exit "$rc"
             (self.media / name).parent.mkdir()
             (self.media / name).touch()
         output = self.run_installer()
-        self.assertIn("products: core flow plastics cam marketplace\n", output)
-        for name in ("flow", "plastics", "cam", "marketplace"):
-            self.assertIn(f"{name}: msiexec exit 0", output)
+        self.assertIn("products: SOLIDWORKS, Flow Simulation, SOLIDWORKS Plastics, SOLIDWORKS CAM, 3DEXPERIENCE Marketplace\n", output)
+        for name in ("Flow Simulation", "SOLIDWORKS Plastics", "SOLIDWORKS CAM", "3DEXPERIENCE Marketplace"):
+            self.assertIn(f"installing {name}\n", output)
+        self.assertNotIn("MSI failed", output)
 
         self.env["FLOW_EXIT"] = "67"
         output = self.run_installer()
-        self.assertIn("flow MSI failed with exit 67", output)
-        self.assertIn("plastics: msiexec exit 0", output)
+        self.assertIn("Flow Simulation MSI failed with exit 67", output)
+        self.assertIn("installing SOLIDWORKS Plastics\n", output)
+        self.assertNotIn("Plastics MSI failed", output)
         self.assertIn("installed. Next", output)
 
         self.env["SWL_ADDINS"] = "0"
-        self.assertIn("products: core\n", self.run_installer())
+        self.assertIn("products: SOLIDWORKS\n", self.run_installer())
+        self.env["SWL_FROM_INSTALL"] = "1"     # install.sh goes on by itself
+        self.assertNotIn("Next:", self.run_installer())
 
     def test_package_that_msibuild_would_damage_is_installed_unedited(self):
         packages = {"marketplace": "marketplace/3dexperience marketplace.msi", "cam": "cam/SOLIDWORKS CAM.msi"}
-        for name, text in (("marketplace", "long text"), ("cam", "short text")):
+        for name, label, text in (("marketplace", "3DEXPERIENCE Marketplace", "long text"),
+                                  ("cam", "SOLIDWORKS CAM", "short text")):
             msi = self.media / packages[name]
             msi.parent.mkdir()
             msi.write_text(text)
             output = self.run_installer(name)
-            self.assertIn(f"{name}: msiexec exit 0", output)
+            self.assertIn(f"installing {label}\n", output)
+            self.assertNotIn("MSI failed", output)
             self.assertNotIn("CRITICAL", output)
             staged, = self.data.glob(f"msiwork/media/*/{packages[name]}")
             self.assertEqual(staged.read_text(), text)
@@ -208,12 +214,12 @@ exit "$rc"
             with self.subTest(state=state):
                 self.env["DRAWING_FEATURES"] = state
                 output = self.run_installer("edrawings", status=1)
-                self.assertIn("edrawings: could not read the MSI feature list", output)
-                self.assertNotIn("installing edrawings", output)
+                self.assertIn("eDrawings: could not read the MSI feature list", output)
+                self.assertNotIn("installing eDrawings", output)
                 self.assertNotIn("installed. Next", output)
 
         output = self.run_installer()
-        self.assertIn("edrawings: could not read the MSI feature list", output)
+        self.assertIn("eDrawings: could not read the MSI feature list", output)
         self.assertIn("installed. Next", output)
         self.assertFalse((self.logs / "msi-edrawings.log.summary").exists())
 
@@ -241,7 +247,7 @@ exit "$rc"
                 self.assertEqual(staged.read_text(), "previous complete MSI")
                 self.assertEqual(list(staged.parent.iterdir()), [staged])
                 self.assertIn(message, output)
-                self.assertNotIn("installing edrawings", output)
+                self.assertNotIn("installing eDrawings", output)
 
         self.run_installer("edrawings")
         self.assertEqual(staged.read_text(), "updated MSI")

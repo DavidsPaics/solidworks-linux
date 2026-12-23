@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Create the Wine prefix and install the runtimes SOLIDWORKS needs.
-# Takes 15-30 minutes, mostly .NET Framework 4.8.
+# Takes 3 to 30 minutes depending on the computer, mostly .NET Framework 4.8.
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 swl_use_wine
@@ -12,14 +12,16 @@ rm -f "$WINEPREFIX/.swl-prefix-ready"
 swl_log "prefix: $WINEPREFIX"
 # Bootstrap must not wait on Wine's optional Mono or Gecko dialogs.
 # Winetricks installs the native .NET runtime after wineboot finishes.
-WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}mscoree,mshtml=d" wine wineboot -i
+WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}mscoree,mshtml=d" \
+    swl_busy "creating the Wine prefix" "$SWL_LOGS/wineboot.log" wine wineboot -i ||
+    swl_die "the Wine prefix could not be created, see $SWL_LOGS/wineboot.log"
 swl_ignore_root_drive_for_rg
 wineserver -w || true
 
 if ! swl_has_dotnet48; then
     # Winetricks uses this marker to skip a previous installation.
     rm -f -- "$WINEPREFIX/drive_c/windows/dotnet48.installed.workaround"
-    swl_busy "installing .NET Framework 4.8 (15 to 30 minutes)" "$SWL_LOGS/winetricks.log" winetricks -q dotnet48 ||
+    swl_busy "installing .NET Framework 4.8 (2 to 30 minutes)" "$SWL_LOGS/winetricks.log" winetricks -q dotnet48 ||
         swl_die ".NET Framework 4.8 could not be installed, see $SWL_LOGS/winetricks.log"
     wineserver -w
     swl_has_dotnet48 || swl_die ".NET Framework 4.8 was not detected after installation"

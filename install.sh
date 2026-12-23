@@ -247,7 +247,7 @@ if [[ $needs_install == 0 ]]; then
 else
     [[ ! -f "$install_pending" ]] || swl_log "retrying unfinished installation"
     touch -- "$install_pending"
-    "$REPO/scripts/03b-install-from-media.sh" "$MEDIA"
+    SWL_FROM_INSTALL=1 "$REPO/scripts/03b-install-from-media.sh" "$MEDIA"
     rm -f -- "$install_pending"
 fi
 
