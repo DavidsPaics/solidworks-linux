@@ -1,0 +1,174 @@
+server: Fix the visibility check for windows with hidden parents.
+
+Backport of three commits by Rémi Bernon from Wine 12.0-rc1:
+
+  07e54d109efb server: Return 1 from is_window_visible for visible desktop windows.
+  46ed56cb8532 server: Pass window pointer to is_window_visible and is_window_transparent.
+  13464a6bc356 server: Restore calls to is_window_visible instead of is_visible.
+
+Since Wine 11.23 a window counted as visible even when its parent was hidden.
+In SOLIDWORKS a web page in the Task Pane was still drawn after switching to
+another tab.
+
+diff --git a/server/queue.c b/server/queue.c
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -567,6 +567,7 @@
+     desktop_shm_t *desktop_shm = desktop->shared;
+     int updated;
+     unsigned int time = get_tick_count();
++    struct window *window;
+ 
+     x = max( min( x, desktop_shm->cursor.clip.right - 1 ), desktop_shm->cursor.clip.left );
+     y = max( min( y, desktop_shm->cursor.clip.bottom - 1 ), desktop_shm->cursor.clip.top );
+@@ -580,7 +581,8 @@
+     }
+     SHARED_WRITE_END;
+ 
+-    if (!win || !is_window_visible( win ) || is_window_transparent( win ))
++    if (!win || !(window = get_user_object( win, NTUSER_OBJ_WINDOW )) ||
++        !is_window_visible( window ) || is_window_transparent( window ))
+         win = shallow_window_from_point( desktop, x, y );
+     if (update_desktop_cursor_window( desktop, win )) updated = 1;
+ 
+@@ -1915,7 +1917,8 @@
+     case QS_MOUSEBUTTON:
+         if (!input || !(win = input_shm->capture))
+         {
+-            if (is_window_visible( msg->win ) && !is_window_transparent( msg->win )) win = msg->win;
++            struct window *window = get_user_object( msg->win, NTUSER_OBJ_WINDOW );
++            if (is_window_visible( window ) && !is_window_transparent( window )) win = msg->win;
+             else win = shallow_window_from_point( desktop, msg->x, msg->y );
+             *thread = window_thread_from_point( win, msg->x, msg->y );
+         }
+diff --git a/server/user.h b/server/user.h
+--- a/server/user.h
++++ b/server/user.h
+@@ -179,8 +179,8 @@
+ extern int is_child_window( user_handle_t parent, user_handle_t child );
+ extern struct thread *make_window_foreground( struct desktop *desktop, user_handle_t window,
+                                               int *is_desktop, int *set_foreground );
+-extern int is_window_visible( user_handle_t window );
+-extern int is_window_transparent( user_handle_t window );
++extern int is_window_visible( struct window *win );
++extern int is_window_transparent( struct window *win );
+ extern int make_window_active( user_handle_t window );
+ extern struct thread *get_window_thread( user_handle_t handle );
+ extern user_handle_t shallow_window_from_point( struct desktop *desktop, int x, int y );
+diff --git a/server/window.c b/server/window.c
+--- a/server/window.c
++++ b/server/window.c
+@@ -1032,24 +1032,20 @@
+ }
+ 
+ /* check if window and all its ancestors are visible */
+-int is_window_visible( user_handle_t window )
+-{
+-    struct window *win = get_user_object( window, NTUSER_OBJ_WINDOW );
++int is_window_visible( struct window *win )
++{
+     for (;;)
+     {
+         if (!is_visible( win )) return 0;
+-        win = win->parent;
++        if (!(win = win->parent)) return 1;
+         /* if parent is minimized children are not visible */
+         if (is_minimized( win )) return 0;
+     }
+-    return 1;
+-}
+-
+-int is_window_transparent( user_handle_t window )
+-{
+-    struct window *win = get_user_object( window, NTUSER_OBJ_WINDOW );
+-    if (!win) return 0;
+-    return is_layered( win ) && is_transparent( win );
++}
++
++int is_window_transparent( struct window *win )
++{
++    return win && is_layered( win ) && is_transparent( win );
+ }
+ 
+ static bool is_window_using_parent_dc( struct window *win )
+@@ -1414,7 +1410,7 @@
+ 
+     /* first check if all ancestors are visible */
+ 
+-    if (!is_visible( win )) return region;  /* empty region */
++    if (!is_window_visible( win )) return region;  /* empty region */
+ 
+     if (is_desktop_window( win ))
+     {
+@@ -1970,7 +1966,7 @@
+ 
+     /* if some parent is not visible start from the next sibling */
+ 
+-    if (!is_visible( win )) return 0;
++    if (!is_window_visible( win )) return 0;
+     for (ptr = from_child; ptr; ptr = ptr->parent)
+     {
+         if (!is_visible( ptr ) || is_minimized( ptr )) from_sibling = ptr;
+@@ -2103,7 +2099,7 @@
+     int zorder_changed = 0;
+     bool visible;
+ 
+-    if (win->parent && !is_visible( win->parent )) visible = false;
++    if (win->parent && !is_window_visible( win->parent )) visible = 0;
+     else visible = is_visible( win ) || (swp_flags & SWP_SHOWWINDOW);
+ 
+     if (visible && !(old_vis_rgn = get_visible_region( win, DCX_WINDOW ))) return;
+@@ -2274,7 +2270,7 @@
+     struct region *old_vis_rgn = NULL, *exposed_rgn;
+ 
+     /* no need to redraw if window is not visible */
+-    if (redraw && !is_visible( win )) redraw = 0;
++    if (redraw && !is_window_visible( win )) redraw = 0;
+ 
+     if (redraw) old_vis_rgn = get_visible_region( win, DCX_WINDOW );
+ 
+@@ -2308,7 +2304,7 @@
+     assert( win->handle );
+ 
+     /* hide the window */
+-    if (is_visible(win))
++    if (is_window_visible(win))
+     {
+         struct region *vis_rgn = get_visible_region( win, DCX_WINDOW );
+ 
+@@ -2995,7 +2991,7 @@
+     reply->new_ex_style = win->shared->info.style.ex;
+ 
+     top = get_top_clipping_window( win );
+-    if (is_visible( top ) && (top->paint_flags & PAINT_HAS_SURFACE)) reply->surface_win = top->handle;
++    if (is_window_visible( top ) && (top->paint_flags & PAINT_HAS_SURFACE)) reply->surface_win = top->handle;
+ }
+ 
+ 
+@@ -3165,7 +3161,7 @@
+     reply->visible_rect = win->visible_rect;
+     if (req->surface)
+     {
+-        if (!is_visible( win )) return;
++        if (!is_window_visible( win )) return;
+ 
+         if ((region = get_surface_region( win )))
+         {
+@@ -3296,7 +3292,7 @@
+     struct window *ptr, *win;
+     struct rectangle tmp;
+ 
+-    if (!(win = get_window( window )) || !win->parent || !is_visible( win )) return;  /* nothing to do */
++    if (!(win = get_window( window )) || !win->parent || !is_window_visible( win )) return;  /* nothing to do */
+ 
+     map_point_raw_to_virt( win->desktop, &rect.left, &rect.top );
+     map_point_raw_to_virt( win->desktop, &rect.right, &rect.bottom );
+@@ -3351,7 +3347,7 @@
+         if (is_desktop_window( win )) flags &= ~RDW_ALLCHILDREN;
+     }
+ 
+-    if (!is_visible( win )) return;  /* nothing to do */
++    if (!is_window_visible( win )) return;  /* nothing to do */
+ 
+     if (flags & (RDW_VALIDATE|RDW_INVALIDATE))
+     {
