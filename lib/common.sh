@@ -97,6 +97,14 @@ swl_log()  { printf '\033[1;34m[swl]\033[0m %s\n' "$*" >&2; }
 swl_warn() { printf '\033[1;33m[swl] warning:\033[0m %s\n' "$*" >&2; }
 swl_die()  { printf '\033[1;31m[swl] error:\033[0m %s\n' "$*" >&2; exit 1; }
 
+# Arch removes the modules of the running kernel when it updates that kernel. Programs keep running, but
+# drivers that are not loaded yet (a new USB device, uinput) can't be loaded until the next restart.
+swl_note_restart() {  # [modules directory]
+    local modules="${1:-/usr/lib/modules}"
+    [[ -d "$modules" && ! -d "$modules/$(uname -r)" ]] || return 0
+    swl_warn "the system update replaced the running Linux kernel. Restart the computer when it suits you: until then, newly connected devices may not work"
+}
+
 # Run a long command that shows nothing itself. Its output goes to a log; the terminal shows the
 # elapsed time and how much was written to the disk, so that a slow step does not look hung.
 swl_busy() {  # <what it does> <log> <command...>
