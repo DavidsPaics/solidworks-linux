@@ -77,6 +77,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0076 | winex11 | The close button of the Measure window is missing in KDE | KWin adds a maximize button when a visible window becomes resizable, but its Breeze title bar (seen with 6.8.4) pushes the close button out of the window until the width changes. The width now changes by one pixel for a moment. |
 | 0077 | windowscodecs | The first document of a session opens slowly | Patch 0071 asked the wineserver for every search whether the list of image decoders had changed. It now gets a notification when that happens. Loading a small PNG icon takes about 28 µs instead of 40. Test: `tests/native/test_codec_cache.c`. |
 | 0078 | winemapi | File → Send To opens the mail program, which says that the file does not exist | SOLIDWORKS deletes its temporary file as soon as `MAPISendMail` returns, while the mail program is still starting. It now gets a copy, which also has the name of the document instead of `SW3B0C.tmp`. Copies are removed after a day, when the next mail is sent. Test: `tests/run-mail-smoke.sh`. |
+| 0079 | user32 | Esc answers questions that have no Cancel button | In message boxes with only OK, Esc now returns OK. In "Yes, No" and "Abort, Retry, Ignore" it does nothing, like the close button. Wine returned Cancel in all of them, which applications don't expect. SOLIDWORKS' own messages are task dialogs and don't change. Test: `tests/native/test_message_box_cancel.c`. |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 
