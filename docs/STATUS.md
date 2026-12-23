@@ -99,7 +99,8 @@ The installer includes Flow Simulation and Plastics by default since 2026-12-22,
 packages themselves were installed by name, not yet in a full fresh install.
 `scripts/swregister.py` (run by 03b) redoes SOLIDWORKS' COM registrations: regsvr32, RegAsm (64-bit,
 and 32-bit for x86-only assemblies), type libraries (the MSI registered them for win32 only) and
-Simulation's add-in entry. 104 of 115 registrations succeed; log in `$SWL_DATA/logs/swregister.log`.
+Simulation's add-in entry. On Arch with SP5.4 (2026-12-23) all 113 registrations of installed files
+succeeded; log in `$SWL_DATA/logs/swregister.log`.
 
 *Tools > Add-ins* lists the same Premium add-ins as the registry of a Windows installation, each once. On
 2026-12-22 all twelve were switched on together in that dialog and loaded. Loading is not a test of
