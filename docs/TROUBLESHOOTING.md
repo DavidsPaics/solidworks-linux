@@ -105,9 +105,12 @@ The helper builds on first use with `x86_64-w64-mingw32-gcc`.
 Rarely, SOLIDWORKS crashes while exiting: the log ends with `virtual_setup_exception stack overflow`
 and `Unhandled page fault on execute access`. Its windows are gone, but `ps` shows
 `[SLDWORKS.exe] <defunct>` with many threads, which keep its memory and the Wine server alive.
-`bin/solidworks` ends such a leftover session at the next start ("ending a SOLIDWORKS session that
-did not exit cleanly"). To end it straight away, use `kill -9 <pid>`, or `bin/sw-wine wineserver -k`
-if nothing else runs in the prefix.
+The launcher ends such a leftover session about 10 seconds after the last window has closed, or at the next
+start ("ending a SOLIDWORKS session that did not exit cleanly"). To end it straight away, use
+`kill -9 <pid>`, or `bin/sw-wine wineserver -k` if nothing else runs in the prefix.
+
+Wine's own processes and the licence service end a few seconds after the last program in the prefix has
+closed. If they stay, something is still open there: `bin/sw-wine winedbg --command "info proc"` lists it.
 
 ## Debug channels
 
