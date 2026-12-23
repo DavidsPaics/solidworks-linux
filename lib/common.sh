@@ -829,9 +829,9 @@ swl_start_webview2_scheduler() {
 
 swl_install_webview2_runtime() {
     local installer="$1" status=0 i
-    swl_log "installing the WebView2 runtime"
     swl_start_webview2_scheduler
-    timeout --kill-after=10s "${SWL_WEBVIEW2_INSTALL_TIMEOUT:-300s}" wine "$installer" /silent /install || status=$?
+    swl_busy "installing the WebView2 runtime" "$SWL_LOGS/webview2.log" \
+        timeout --kill-after=10s "${SWL_WEBVIEW2_INSTALL_TIMEOUT:-300s}" wine "$installer" /silent /install || status=$?
     if ((status == 0)); then
         # The updater may finish publishing the runtime after the launcher exits.
         for ((i = 0; i < 20; i++)); do
