@@ -112,6 +112,7 @@ if [[ $app == solidworks ]]; then
     swl_gl_identity
     swl_realview
     swl_sw_settings
+    swl_remove_old_icons
 fi
 log=$(mktemp -- "$SWL_LOGS/$app-$(date +%Y%m%d-%H%M%S)-XXXXXXXX.log") ||
     swl_die "could not create a launch log in $SWL_LOGS"

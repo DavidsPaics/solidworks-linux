@@ -116,6 +116,9 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o textwidth.exe "$repo/tests/native/textwidth.c" -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o shapemask.exe "$repo/tests/native/shapemask.c" -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o wizdefault.exe "$repo/tests/native/wizdefault.c" -lcomctl32 -luser32
+    x86_64-w64-mingw32-gcc -O2 -Wall -o codeccache.exe "$repo/tests/native/test_codec_cache.c" \
+        -lgdiplus -lwindowscodecs -lole32 -luuid -ladvapi32
+    x86_64-w64-mingw32-gcc -O2 -Wall -o imagelist.exe "$repo/tests/native/test_imagelist_growth.c" -lcomctl32 -lgdi32
     timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
         set -e
         "$1" ./test_winrecover.exe
@@ -145,6 +148,8 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 60s "$1" ./textwidth.exe
         timeout --kill-after=3s 60s "$1" ./shapemask.exe
         timeout --kill-after=3s 60s "$1" ./wizdefault.exe
+        timeout --kill-after=3s 60s "$1" ./codeccache.exe
+        timeout --kill-after=3s 60s "$1" ./imagelist.exe
     ' bash "$wine"
 else
     # Initialize without a display so Wine's first-run windows never reach the kiosk shell.

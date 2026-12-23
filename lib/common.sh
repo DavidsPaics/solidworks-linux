@@ -582,6 +582,20 @@ swl_sw_settings() {
     [[ "$value" == 0 && -z "${SWL_PERF_PIPELINE:-}" ]] || touch "$marker"
 }
 
+# SOLIDWORKS unpacks about 800 toolbar icons into the Temp folder in each session and deletes them when it
+# exits. A session that crashed leaves them behind. Wine compares each new file name with all files of the
+# folder, so thousands of old icons slow down every temporary file. Delete those older than a day.
+swl_remove_old_icons() {
+    local temp uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+    swl_prefix_busy && return 0
+    for temp in "$WINEPREFIX/drive_c/users/"*/AppData/Local/Temp; do
+        [[ -d "$temp" ]] || continue
+        find "$temp/" -maxdepth 1 -type f -mmin +1440 -regextype posix-extended \
+            -iregex ".*/(swt[0-9a-f]{1,4}|swpt_$uuid)\.tmp" -print0 2>/dev/null |
+            LC_ALL=C xargs -0r grep -lZaP '^\x89PNG\r$' 2>/dev/null | xargs -0r rm -f -- || true
+    done
+}
+
 # A fixed runtime bypasses the Evergreen updater. Remember an explicitly supplied Linux directory
 # during setup so later launches through the desktop entry can find it too.
 swl_prepare_webview2_runtime() {

@@ -1,0 +1,25 @@
+Subject: comctl32: Let long image lists grow in larger steps
+
+ImageList_Add() made room for cGrow + 1 more images each time and copied the whole list, so filling a list one
+image at a time took quadratic time: 346 ms for 2000 images of 32x32 pixels, 0.4 seconds while SOLIDWORKS opens
+the first document.
+
+Let a list with 64 images or more grow by a quarter: 24 ms for the same 2000 images. Shorter lists keep their
+sizes, which are visible in ImageList_GetImageInfo() and ImageList_Write().
+
+diff --git a/dlls/comctl32/imagelist.c b/dlls/comctl32/imagelist.c
+--- a/dlls/comctl32/imagelist.c
++++ b/dlls/comctl32/imagelist.c
+@@ -338,7 +338,11 @@
+     if (himl->cCurImage + nImageCount < himl->cMaxImage)
+         return;
+ 
+-    nNewCount = himl->cMaxImage + max(nImageCount, himl->cGrow) + 1;
++    nNewCount = max(nImageCount, himl->cGrow);
++    /* Every step copies all images. Take larger steps in a long list that is filled one by one. */
++    if (himl->cMaxImage >= 64)
++        nNewCount = max(nNewCount, himl->cMaxImage / 4);
++    nNewCount += himl->cMaxImage + 1;
+ 
+     imagelist_get_bitmap_size(himl, nNewCount, &sz);
+ 
