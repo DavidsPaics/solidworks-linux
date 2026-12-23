@@ -6,7 +6,8 @@
  * (issue 85). Closing the second menu also made Wine forget the submenus of the first one, which then
  * stayed on the screen.
  *
- * The test needs no mouse and no keyboard; it opens a few menus for about three seconds.
+ * The test needs no mouse and no keyboard; it opens a few menus for about two seconds. It passes on
+ * Windows (build 26300). Exit 0 if everything is right.
  *
  * x86_64-w64-mingw32-gcc -O2 -Wall -o nestedmenu.exe nestedmenu.c -luser32
  */
@@ -118,8 +119,7 @@ static LRESULT CALLBACK owner_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         SetLastError( 0xdeadbeef );
         TrackPopupMenu( inner, TPM_RETURNCMD, 260, 260, 0, hwnd, NULL );
         error = GetLastError();
-        printf( "info: right after EndMenu, a second menu %s, last error %lu\n",
-                inner_opened ? "opens" : "does not open", error );
+        check( !inner_opened && error == ERROR_POPUP_ALREADY_ACTIVE, "right after EndMenu a second menu is still refused" );
         stage = ENDED_DONE;
         break;
     case ENDED_DONE:

@@ -1,7 +1,7 @@
 # Status
 
 What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0090`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+patches `0001`–`0091`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -61,6 +61,7 @@ Linux container.
 |---|---|
 | The first document of a session took 11 seconds to open, now 6 | Patches 0071, 0072 and 0077; the launcher removes icons that crashed sessions left behind |
 | The first short click on a button did nothing, and the next right-click in the feature tree opened the menu of the window | Patch 0074 |
+| Several menus opened on top of each other after a second right-click, and some stayed on the screen | Patch 0091 |
 | The Measure and Add-Ins windows had an old-fashioned title bar instead of the desktop's | Patches 0075 and 0076 |
 | File → Send To: the mail program said that the file does not exist | Patch 0078 |
 | Esc answered "Yes, No" questions with an answer that applications don't expect | Patch 0079 |
