@@ -33,7 +33,7 @@ work. All 59 scripted feature checks pass (`tests/run-api-sweep.sh`).
 
 Known problems (details in [docs/STATUS.md](docs/STATUS.md)):
 
-- SOLIDWORKS CAM doesn't work.
+- SOLIDWORKS CAM: the simulation of a toolpath does not draw the removed material.
 - The panel of the 3DEXPERIENCE Marketplace stays white.
 - The 3DEXPERIENCE sign-in page opens, but signing in and the PDM connector haven't been tested.
 - On the Arch Linux computer, very short clicks on ribbon buttons were sometimes ignored. A cause was fixed
@@ -131,13 +131,13 @@ Start SOLIDWORKS from the menu, or with `bin/solidworks`. The first time:
 
 The installer sets up the usual add-ins: Simulation, Motion, Toolbox, Routing, FeatureWorks, MBD,
 Utilities, CircuitWorks, Design Checker, ScanTo3D and TolAnalyst come with SOLIDWORKS; Flow Simulation,
-Plastics and the 3DEXPERIENCE Marketplace are installed after it (`--no-addins` leaves these three out).
-Turn add-ins on or off in *Tools > Add-ins*. SOLIDWORKS CAM does not work yet.
+Plastics, CAM and the 3DEXPERIENCE Marketplace are installed after it (`--no-addins` leaves these four out).
+Turn add-ins on or off in *Tools > Add-ins*.
 
 If you installed before one of them was included, update with `./update.sh` and add it with
 
 ```bash
-scripts/03b-install-from-media.sh ~/Downloads/"SOLIDWORKS Downloads"/"SOLIDWORKS 2026 SP05.4" flow plastics marketplace
+scripts/03b-install-from-media.sh ~/Downloads/"SOLIDWORKS Downloads"/"SOLIDWORKS 2026 SP05.4" flow plastics cam marketplace
 ```
 
 ### View a part or drawing in eDrawings

@@ -172,8 +172,8 @@ exit "$rc"
             (self.media / name).parent.mkdir()
             (self.media / name).touch()
         output = self.run_installer()
-        self.assertIn("products: core flow plastics marketplace\n", output)
-        for name in ("flow", "plastics", "marketplace"):
+        self.assertIn("products: core flow plastics cam marketplace\n", output)
+        for name in ("flow", "plastics", "cam", "marketplace"):
             self.assertIn(f"{name}: msiexec exit 0", output)
 
         self.env["FLOW_EXIT"] = "67"

@@ -1,0 +1,50 @@
+oleaut32: Check the limit in SafeArrayLock before writing.
+
+When a part has no tolerance annotations, SOLIDWORKS returns an empty VARIANT
+with a stale pointer. SOLIDWORKS CAM passes that pointer to
+SafeArrayAccessData and expects an error, but Wine incremented the lock count
+first and crashed, because the pointer is to read-only memory. Extracting
+machinable features failed.
+
+Windows returns E_UNEXPECTED for such an array and doesn't write to it, which
+was checked on Windows 11 (oleaut32 10.0.26100).
+
+diff --git a/dlls/oleaut32/safearray.c b/dlls/oleaut32/safearray.c
+--- a/dlls/oleaut32/safearray.c
++++ b/dlls/oleaut32/safearray.c
+@@ -794,22 +794,25 @@
+  */
+ HRESULT WINAPI SafeArrayLock(SAFEARRAY *psa)
+ {
+-  ULONG ulLocks;
++  ULONG ulLocks, prev;
+ 
+   TRACE("(%p)\n", psa);
+     
+   if (!psa)
+     return E_INVALIDARG;
+ 
+-  ulLocks = InterlockedIncrement( (LONG*) &psa->cLocks);
+-
+-  if (ulLocks > 0xffff) /* Maximum of 16384 locks at a time */
+-  {
+-    WARN("Out of locks!\n");
+-    InterlockedDecrement( (LONG*) &psa->cLocks);
+-    return E_UNEXPECTED;
+-  }
+-  return S_OK;
++  /* Check the counter before writing to it. SOLIDWORKS CAM passes on whatever pointer is in
++   * an empty VARIANT and relies on the error; the pointer may be to read-only memory. */
++  for (ulLocks = psa->cLocks;; ulLocks = prev)
++  {
++    if (ulLocks >= 0xffff) /* Maximum number of locks at a time */
++    {
++      WARN("Out of locks!\n");
++      return E_UNEXPECTED;
++    }
++    prev = InterlockedCompareExchange( (LONG*) &psa->cLocks, ulLocks + 1, ulLocks);
++    if (prev == ulLocks) return S_OK;
++  }
+ }
+ 
+ /*************************************************************************
