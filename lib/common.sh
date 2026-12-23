@@ -243,6 +243,54 @@ swl_ignore_root_drive_for_rg() {
     done
 }
 
+# Wine shows HTML pages (SOLIDWORKS Resources, help, some add-ins) with Gecko, which is not part of Wine.
+# Version and checksums are those in Wine's dlls/appwiz.cpl/addons.c. Wine looks for the files in the same
+# places: the distribution's package and ~/.cache/wine.
+SWL_GECKO_VERSION=2.47.4
+SWL_GECKO_SHA256_x86=26cecc47706b091908f7f814bddb074c61beb8063318e9efc5a7f789857793d6
+SWL_GECKO_SHA256_x86_64=e590b7d988a32d6aa4cf1d8aa3aa3d33766fdd4cf4c89c2dcc2095ecb28d066f
+
+swl_has_gecko() {
+    local dir
+    for dir in system32 syswow64; do
+        [[ -s "$WINEPREFIX/drive_c/windows/$dir/gecko/$SWL_GECKO_VERSION/wine_gecko/xul.dll" ]] || return 1
+    done
+}
+
+swl_gecko_file() {  # <x86|x86_64>: prints the path of a verified installer, downloads it if necessary
+    local name="wine-gecko-$SWL_GECKO_VERSION-$1.msi" want="SWL_GECKO_SHA256_$1" dir file partial
+    local cache="${XDG_CACHE_HOME:-$HOME/.cache}/wine"
+    want="${!want}"
+    for dir in /usr/share/wine/gecko "$cache"; do
+        file="$dir/$name"
+        [[ -f "$file" && "$(sha256sum < "$file")" == "$want "* ]] && { printf '%s\n' "$file"; return 0; }
+    done
+    mkdir -p -- "$cache" && partial=$(mktemp -- "$cache/$name.XXXXXXXX") || return 1
+    if curl -fsSL --retry 3 --connect-timeout 20 -o "$partial" \
+            "https://dl.winehq.org/wine/wine-gecko/$SWL_GECKO_VERSION/$name" &&
+       [[ "$(sha256sum < "$partial")" == "$want "* ]]; then
+        mv -fT -- "$partial" "$cache/$name" && printf '%s\n' "$cache/$name"
+    else
+        rm -f -- "$partial"
+        return 1
+    fi
+}
+
+# Without Gecko SOLIDWORKS still works, so a failed download is no reason to stop. update.sh tries again.
+swl_install_gecko() {
+    local arch file
+    swl_has_gecko && return 0
+    swl_log "installing Wine Gecko $SWL_GECKO_VERSION (shows HTML pages)"
+    for arch in x86 x86_64; do
+        if ! file=$(swl_gecko_file "$arch"); then
+            swl_warn "could not download Wine Gecko: SOLIDWORKS Resources and other HTML pages stay empty until ./update.sh can get it"
+            return 0
+        fi
+        wine msiexec /i "$(winepath -w "$file")" /qn || true
+    done
+    swl_has_gecko || swl_warn "Wine Gecko was not installed: SOLIDWORKS Resources and other HTML pages stay empty"
+}
+
 # .NET 4.0 through 4.8 share the same CLR path. Check Microsoft's minimum
 # Release DWORD for 4.8 without starting Wine just to read the registry.
 swl_has_dotnet48() {
