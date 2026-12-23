@@ -191,6 +191,8 @@ swl_sync_theme
             shutil.copy2(REPO / "bin/solidworks", root / "bin/solidworks")
             (root / "lib/common.sh").write_text('''
 swl_use_wine() { :; }
+swl_claim_prefix() { :; }
+swl_end_background_when_closed() { :; }
 swl_check_screen_layout() { echo layout >> "$ORDER"; }
 swl_sync_dpi() { echo dpi >> "$ORDER"; }
 swl_sync_theme() { :; }

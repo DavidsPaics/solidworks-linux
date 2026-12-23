@@ -70,6 +70,8 @@ if [[ -z "${WINEDEBUG:-}" ]]; then
     else export WINEDEBUG="err+all,fixme-all,warn-all"; fi
 fi
 
+swl_claim_prefix
+
 # A session that crashed while exiting can leave threads behind without any window; end it.
 for stuck in $(swl_stuck_processes SLDWORKS.exe eDrawings.exe); do
     swl_warn "ending a SOLIDWORKS session that did not exit cleanly (process $stuck)"
@@ -126,5 +128,7 @@ if [[ $app == edrawings ]]; then
         swl_warn "could not build the eDrawings startup repaint helper (requires x86_64-w64-mingw32-gcc)"
     fi
 fi
+# In a detached process, so that it outlives SOLIDWORKS and a terminal that is closed.
+( trap '' HUP; swl_end_background_when_closed >>"$log" 2>&1 </dev/null & )
 cd -- "$drive_c/${app_exe%/*}"
 exec wine "${args[@]}" >>"$log" 2>&1

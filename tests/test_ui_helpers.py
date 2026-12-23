@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -130,6 +131,92 @@ esac
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")
         self.assertIn("window manager did not activate window 40", result.stderr)
+
+
+class EndBackgroundTests(unittest.TestCase):
+    """The watcher that ends Wine's leftover services after SOLIDWORKS has closed, with stand-in programs."""
+
+    WATCH = """
+source lib/common.sh
+swl_wineserver_running() { [[ -n $(swl_prefix_processes) ]]; }
+sleep() { command sleep 0.05; }
+"""
+
+    def setUp(self):
+        self.prefix = tempfile.TemporaryDirectory()
+        self.addCleanup(self.prefix.cleanup)
+        tools = tempfile.TemporaryDirectory()   # never the real Wine: it would create a prefix here
+        self.addCleanup(tools.cleanup)
+        wine = Path(tools.name) / "wine"
+        wine.write_text('#!/bin/sh\necho "$*" >> "$WINEPREFIX/wine-calls"\n'
+                        'pkill -f "^C:.remotesolverdispatcherservice.exe 30$"\n')
+        wine.chmod(0o755)
+        self.env = os.environ | {"WINEPREFIX": self.prefix.name, "PATH": f"{tools.name}:{os.environ['PATH']}"}
+        self.programs = []
+        self.addCleanup(lambda: [(p.kill(), p.wait()) for p in self.programs])
+
+    def program(self, name):
+        proc = subprocess.Popen([f"C:\\{name}", "30"], executable=shutil.which("sleep"), env=self.env)
+        self.programs.append(proc)
+        return proc
+
+    def watcher(self, script="swl_end_background_when_closed"):
+        proc = subprocess.Popen(["bash", "-euo", "pipefail", "-c", self.WATCH + script], cwd=REPO, env=self.env,
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.programs.append(proc)
+        self.addCleanup(proc.stdout.close)
+        return proc
+
+    def test_services_end_only_after_the_last_program(self):
+        solidworks, notepad = self.program("SLDWORKS.exe"), self.program("notepad.exe")
+        services = [self.program("remotesolverdispatcherservice.exe"), self.program("MicrosoftEdgeUpdate.exe")]
+        watcher = self.watcher()
+        for proc in (solidworks, notepad):
+            time.sleep(0.5)
+            self.assertEqual([p.poll() for p in services], [None, None])
+            proc.kill()
+            proc.wait()
+        for proc in services:
+            proc.wait(timeout=5)
+        output, _ = watcher.communicate(timeout=5)
+        self.assertEqual(watcher.returncode, 0, output)
+        self.assertEqual((Path(self.prefix.name) / "wine-calls").read_text(), "net stop RemoteSolverDispatcher\n")
+
+    def test_helpers_of_a_crashed_session_are_ended(self):
+        helper = self.program("sldProcMon.exe")
+        watcher = self.watcher()
+        helper.wait(timeout=10)
+        output, _ = watcher.communicate(timeout=5)
+        self.assertEqual(watcher.returncode, 0, output)
+        self.assertIn("ending what SOLIDWORKS left running", output)
+
+    def test_a_claim_holds_the_watcher_back_and_ends_with_the_process(self):
+        # `exec` as in bin/solidworks: the claim must stay valid for the program that replaces the shell.
+        service = self.program("MicrosoftEdgeUpdate.exe")
+        launcher = subprocess.Popen(["bash", "-c", "source lib/common.sh; swl_claim_prefix; exec sleep 30"],
+                                    cwd=REPO, env=self.env)
+        self.programs.append(launcher)
+        deadline = time.monotonic() + 5
+        while not (Path(self.prefix.name) / ".swl-in-use").exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        watcher = self.watcher()
+        time.sleep(0.7)
+        self.assertIsNone(service.poll())
+        launcher.kill()
+        launcher.wait()
+        service.wait(timeout=5)
+        self.assertEqual(watcher.wait(timeout=5), 0)
+
+    def test_a_start_waits_for_a_cleanup_in_progress(self):
+        with subprocess.Popen(["flock", str(Path(self.prefix.name) / ".swl-closing"), "sleep", "1"]):
+            time.sleep(0.2)
+            begin = time.monotonic()
+            result = subprocess.run(["bash", "-c", "source lib/common.sh; swl_claim_prefix; swl_prefix_claimed"],
+                                    cwd=REPO, env=self.env, text=True, capture_output=True, timeout=5)
+            self.assertGreater(time.monotonic() - begin, 0.5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("waiting for the previous session", result.stderr)
 
 
 class ScreenLayoutTests(unittest.TestCase):
