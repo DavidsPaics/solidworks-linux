@@ -1,0 +1,261 @@
+oleaut32: Store custom data of functions, parameters, variables and interfaces.
+
+ICreateTypeInfo2::SetFuncCustData, SetParamCustData, SetVarCustData and SetImplTypeCustData were stubs that
+returned E_NOTIMPL. .NET Framework describes a class that has no type library file by creating a library in
+memory, and marks the functions of properties with SetFuncCustData. It gave up on the whole library at the first
+error, so IDispatch::GetTypeInfoCount and GetTypeInfo failed for every such object.
+
+SOLIDWORKS hands .NET objects to the pages in its embedded browser and finds their methods through this type
+information. The objects never appeared in the pages: the 3DEXPERIENCE Marketplace panel waited for
+"sw3DPrintConnector" for ever and stayed white.
+
+TLB_relink_custdata took a list with exactly one entry for an empty one and dropped the entry. That happened
+whenever a function, variable or interface was added after one with a single value, which is the order .NET uses.
+Empty lists are now marked before they move.
+
+Data of parameters and implemented interfaces is also written to files. The reader already understood both.
+
+diff --git a/dlls/oleaut32/typelib.c b/dlls/oleaut32/typelib.c
+--- a/dlls/oleaut32/typelib.c
++++ b/dlls/oleaut32/typelib.c
+@@ -1862,10 +1862,19 @@
+     return VariantCopy(&cust_data->data, var);
+ }
+ 
++/* A list head can't be copied to another address as it is, because the list points back to it. Use this before
++ * the move, and TLB_relink_custdata afterwards. An empty list has to be marked: once its head has moved, it can't
++ * be told from a list with one entry. */
++static void TLB_unlink_custdata(struct list *custdata_list)
++{
++    if (list_empty(custdata_list))
++        custdata_list->next = custdata_list->prev = NULL;
++}
++
+ /* Used to update list pointers after list itself was moved. */
+ static void TLB_relink_custdata(struct list *custdata_list)
+ {
+-    if (custdata_list->prev == custdata_list->next)
++    if (!custdata_list->next)
+         list_init(custdata_list);
+     else
+     {
+@@ -9561,6 +9570,16 @@
+     return ret;
+ }
+ 
++static BOOL TLB_func_has_param_custdata(const TLBFuncDesc *desc)
++{
++    int i;
++
++    for (i = 0; i < desc->funcdesc.cParams; ++i)
++        if (!list_empty(&desc->pParamDesc[i].custdata_list))
++            return TRUE;
++    return FALSE;
++}
++
+ static DWORD WMSFT_compile_typeinfo_aux(ITypeInfoImpl *info,
+         WMSFT_TLBFile *file)
+ {
+@@ -9577,8 +9596,9 @@
+         recorded_size += 6 * sizeof(INT); /* mandatory fields */
+ 
+         /* optional fields */
+-        /* TODO: oArgCustData - FuncSetCustData not impl yet */
+-        if(!list_empty(&desc->custdata_list))
++        if(TLB_func_has_param_custdata(desc))
++            recorded_size += (7 + desc->funcdesc.cParams) * sizeof(INT);
++        else if(!list_empty(&desc->custdata_list))
+             recorded_size += 7 * sizeof(INT);
+         else if(desc->HelpStringContext != 0)
+             recorded_size += 6 * sizeof(INT);
+@@ -9641,6 +9661,7 @@
+     for(i = 0; i < info->typeattr.cFuncs; ++i){
+         TLBFuncDesc *desc = &info->funcdescs[i];
+         DWORD size = 6 * sizeof(INT), paramdefault_size = 0, *paramdefault;
++        BOOL param_custdata = TLB_func_has_param_custdata(desc);
+ 
+         funcrecord->funcdescsize = sizeof(desc->funcdesc) + desc->funcdesc.cParams * sizeof(ELEMDESC);
+         funcrecord->DataType = WMSFT_append_typedesc(&desc->funcdesc.elemdescFunc.tdesc, file, NULL, &funcrecord->funcdescsize);
+@@ -9659,7 +9680,7 @@
+         funcrecord->FKCCIC =
+             desc->funcdesc.funckind |
+             (desc->funcdesc.invkind << 3) |
+-            (list_empty(&desc->custdata_list) ? 0 : 0x80) |
++            (list_empty(&desc->custdata_list) && !param_custdata ? 0 : 0x80) |
+             (desc->funcdesc.callconv << 8);
+ 
+         if(desc->Entry && desc->Entry != (TLBString*)-1 && IS_INTRESOURCE(desc->Entry))
+@@ -9679,7 +9700,7 @@
+ 
+         /* optional fields */
+         /* res9? resA? */
+-        if(!list_empty(&desc->custdata_list)){
++        if(!list_empty(&desc->custdata_list) || param_custdata){
+             size += 7 * sizeof(INT);
+             funcrecord->HelpContext = desc->helpcontext;
+             if(desc->HelpString)
+@@ -9696,6 +9717,11 @@
+             funcrecord->resA = -1;
+             funcrecord->HelpStringContext = desc->HelpStringContext;
+             funcrecord->oCustData = WMSFT_compile_custdata(&desc->custdata_list, file);
++            if(param_custdata){
++                size += desc->funcdesc.cParams * sizeof(INT);
++                for(j = 0; j < desc->funcdesc.cParams; ++j)
++                    funcrecord->oArgCustData[j] = WMSFT_compile_custdata(&desc->pParamDesc[j].custdata_list, file);
++            }
+         }else if(desc->HelpStringContext != 0){
+             size += 6 * sizeof(INT);
+             funcrecord->HelpContext = desc->helpcontext;
+@@ -9860,7 +9886,7 @@
+ typedef struct tagWMSFT_RefChunk {
+     DWORD href;
+     DWORD res04;
+-    DWORD res08;
++    DWORD oCustData;
+     DWORD next;
+ } WMSFT_RefChunk;
+ 
+@@ -9877,7 +9903,7 @@
+     for(i = 0; i < info->typeattr.cImplTypes; ++i){
+         chunk->href = info->impltypes[i].hRef;
+         chunk->res04 = info->impltypes[i].implflags;
+-        chunk->res08 = -1;
++        chunk->oCustData = WMSFT_compile_custdata(&info->impltypes[i].custdata_list, file);
+         if(i < info->typeattr.cImplTypes - 1)
+             chunk->next = offs + sizeof(WMSFT_RefChunk) * (i + 1);
+         else
+@@ -10750,6 +10776,9 @@
+     tmp_func_desc.pParamDesc = TLBParDesc_Constructor(funcDesc->cParams);
+ 
+     if (This->funcdescs) {
++        for (i = 0; i < This->typeattr.cFuncs; ++i)
++            TLB_unlink_custdata(&This->funcdescs[i].custdata_list);
++
+         This->funcdescs = realloc(This->funcdescs, sizeof(TLBFuncDesc) * (This->typeattr.cFuncs + 1));
+ 
+         if (index < This->typeattr.cFuncs) {
+@@ -10811,6 +10840,9 @@
+     if (This->impltypes){
+         UINT i;
+ 
++        for (i = 0; i < This->typeattr.cImplTypes; ++i)
++            TLB_unlink_custdata(&This->impltypes[i].custdata_list);
++
+         This->impltypes = realloc(This->impltypes, sizeof(TLBImplType) * (This->typeattr.cImplTypes + 1));
+ 
+         if (index < This->typeattr.cImplTypes) {
+@@ -10903,6 +10935,9 @@
+ 
+     if (This->vardescs){
+         UINT i;
++
++        for (i = 0; i < This->typeattr.cVars; ++i)
++            TLB_unlink_custdata(&This->vardescs[i].custdata_list);
+ 
+         This->vardescs = realloc(This->vardescs, sizeof(TLBVarDesc) * (This->typeattr.cVars + 1));
+ 
+@@ -11272,6 +11307,8 @@
+     --This->typeattr.cFuncs;
+     if (index != This->typeattr.cFuncs)
+     {
++        for (i = index; i < This->typeattr.cFuncs; ++i)
++            TLB_unlink_custdata(&This->funcdescs[i + 1].custdata_list);
+         memmove(This->funcdescs + index, This->funcdescs + index + 1,
+                 sizeof(*This->funcdescs) * (This->typeattr.cFuncs - index));
+         for (i = index; i < This->typeattr.cFuncs; ++i)
+@@ -11320,6 +11357,8 @@
+ 
+     if (index < This->typeattr.cImplTypes)
+     {
++        for (i = index; i < This->typeattr.cImplTypes; ++i)
++            TLB_unlink_custdata(&This->impltypes[i + 1].custdata_list);
+         memmove(This->impltypes + index, This->impltypes + index + 1, (This->typeattr.cImplTypes - index) *
+                 sizeof(*This->impltypes));
+         for (i = index; i < This->typeattr.cImplTypes; ++i)
+@@ -11350,32 +11389,78 @@
+         UINT index, REFGUID guid, VARIANT *varVal)
+ {
+     ITypeInfoImpl *This = info_impl_from_ICreateTypeInfo2(iface);
+-    FIXME("%p %u %s %p - stub\n", This, index, debugstr_guid(guid), varVal);
+-    return E_NOTIMPL;
++    TLBGuid *tlbguid;
++
++    TRACE("%p %u %s %p\n", This, index, debugstr_guid(guid), varVal);
++
++    if (!guid || !varVal)
++        return E_INVALIDARG;
++
++    if (index >= This->typeattr.cFuncs)
++        return TYPE_E_ELEMENTNOTFOUND;
++
++    tlbguid = TLB_append_guid(&This->pTypeLib->guid_list, guid, -1);
++
++    return TLB_set_custdata(&This->funcdescs[index].custdata_list, tlbguid, varVal);
+ }
+ 
+ static HRESULT WINAPI ICreateTypeInfo2_fnSetParamCustData(ICreateTypeInfo2 *iface,
+         UINT funcIndex, UINT paramIndex, REFGUID guid, VARIANT *varVal)
+ {
+     ITypeInfoImpl *This = info_impl_from_ICreateTypeInfo2(iface);
+-    FIXME("%p %u %u %s %p - stub\n", This, funcIndex, paramIndex, debugstr_guid(guid), varVal);
+-    return E_NOTIMPL;
++    TLBGuid *tlbguid;
++
++    TRACE("%p %u %u %s %p\n", This, funcIndex, paramIndex, debugstr_guid(guid), varVal);
++
++    if (!guid || !varVal)
++        return E_INVALIDARG;
++
++    if (funcIndex >= This->typeattr.cFuncs)
++        return TYPE_E_ELEMENTNOTFOUND;
++    if (paramIndex >= This->funcdescs[funcIndex].funcdesc.cParams)
++        return TYPE_E_ELEMENTNOTFOUND;
++
++    tlbguid = TLB_append_guid(&This->pTypeLib->guid_list, guid, -1);
++
++    return TLB_set_custdata(&This->funcdescs[funcIndex].pParamDesc[paramIndex].custdata_list, tlbguid, varVal);
+ }
+ 
+ static HRESULT WINAPI ICreateTypeInfo2_fnSetVarCustData(ICreateTypeInfo2 *iface,
+         UINT index, REFGUID guid, VARIANT *varVal)
+ {
+     ITypeInfoImpl *This = info_impl_from_ICreateTypeInfo2(iface);
+-    FIXME("%p %u %s %p - stub\n", This, index, debugstr_guid(guid), varVal);
+-    return E_NOTIMPL;
++    TLBGuid *tlbguid;
++
++    TRACE("%p %u %s %p\n", This, index, debugstr_guid(guid), varVal);
++
++    if (!guid || !varVal)
++        return E_INVALIDARG;
++
++    if (index >= This->typeattr.cVars)
++        return TYPE_E_ELEMENTNOTFOUND;
++
++    tlbguid = TLB_append_guid(&This->pTypeLib->guid_list, guid, -1);
++
++    return TLB_set_custdata(&This->vardescs[index].custdata_list, tlbguid, varVal);
+ }
+ 
+ static HRESULT WINAPI ICreateTypeInfo2_fnSetImplTypeCustData(ICreateTypeInfo2 *iface,
+         UINT index, REFGUID guid, VARIANT *varVal)
+ {
+     ITypeInfoImpl *This = info_impl_from_ICreateTypeInfo2(iface);
+-    FIXME("%p %u %s %p - stub\n", This, index, debugstr_guid(guid), varVal);
+-    return E_NOTIMPL;
++    TLBGuid *tlbguid;
++
++    TRACE("%p %u %s %p\n", This, index, debugstr_guid(guid), varVal);
++
++    if (!guid || !varVal)
++        return E_INVALIDARG;
++
++    if (index >= This->typeattr.cImplTypes)
++        return TYPE_E_ELEMENTNOTFOUND;
++
++    tlbguid = TLB_append_guid(&This->pTypeLib->guid_list, guid, -1);
++
++    return TLB_set_custdata(&This->impltypes[index].custdata_list, tlbguid, varVal);
+ }
+ 
+ static HRESULT WINAPI ICreateTypeInfo2_fnSetHelpStringContext(ICreateTypeInfo2 *iface,
