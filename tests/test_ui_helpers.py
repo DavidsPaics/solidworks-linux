@@ -193,11 +193,11 @@ sleep() { command sleep 0.05; }
     def test_a_claim_holds_the_watcher_back_and_ends_with_the_process(self):
         # `exec` as in bin/solidworks: the claim must stay valid for the program that replaces the shell.
         service = self.program("MicrosoftEdgeUpdate.exe")
-        launcher = subprocess.Popen(["bash", "-c", "source lib/common.sh; swl_claim_prefix; exec sleep 30"],
+        launcher = subprocess.Popen(["bash", "-c", "source lib/common.sh; swl_claim_prefix solidworks; exec sleep 30"],
                                     cwd=REPO, env=self.env)
         self.programs.append(launcher)
         deadline = time.monotonic() + 5
-        while not (Path(self.prefix.name) / ".swl-in-use").exists():
+        while not (Path(self.prefix.name) / ".swl-in-use.solidworks").exists():
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.02)
         watcher = self.watcher()
@@ -212,7 +212,7 @@ sleep() { command sleep 0.05; }
         with subprocess.Popen(["flock", str(Path(self.prefix.name) / ".swl-closing"), "sleep", "1"]):
             time.sleep(0.2)
             begin = time.monotonic()
-            result = subprocess.run(["bash", "-c", "source lib/common.sh; swl_claim_prefix; swl_prefix_claimed"],
+            result = subprocess.run(["bash", "-c", "source lib/common.sh; swl_claim_prefix update; swl_prefix_claimed"],
                                     cwd=REPO, env=self.env, text=True, capture_output=True, timeout=5)
             self.assertGreater(time.monotonic() - begin, 0.5)
         self.assertEqual(result.returncode, 0, result.stderr)

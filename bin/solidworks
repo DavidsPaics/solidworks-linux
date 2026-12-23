@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Start SOLIDWORKS. Linux file paths given as arguments are converted to Windows paths,
 # so this works as a file-manager "Open with" handler:  solidworks ~/part.SLDPRT
+# If SOLIDWORKS is already open or starting, the files open there, and its window comes to the front.
 #
 # Environment:
 #   SWL_DEBUG=1     verbose Wine log (err+all, seh, loaddll) in $SWL_LOGS
@@ -78,7 +79,61 @@ if [[ -z "${WINEDEBUG:-}" ]]; then
     else export WINEDEBUG="err+all,fixme-all,warn-all"; fi
 fi
 
-swl_claim_prefix
+# Small Windows programs that the launcher needs, built on first use. Prints the path.
+build_helper() (  # <name of scripts/*.c> <linker flags...>
+    local source="$SWL_REPO/scripts/$1.c"
+    local helper="$SWL_DATA/tools/$1.exe" candidate
+    if [[ ! -s "$helper" || "$source" -nt "$helper" ]]; then
+        command -v x86_64-w64-mingw32-gcc >/dev/null || return 1
+        mkdir -p -- "${helper%/*}" || return 1
+        candidate=$(mktemp -- "$helper.XXXXXXXX") || return 1
+        trap 'rm -f -- "$candidate"' EXIT
+        x86_64-w64-mingw32-gcc -O2 -municode -mconsole "$source" -o "$candidate" "${@:2}" || return 1
+        mv -fT -- "$candidate" "$helper" || return 1
+    fi
+    printf '%s\n' "$helper"
+)
+
+windows_args() {  # sets args
+    local a path converted
+    args=()
+    for a in "$@"; do
+        if [[ "$a" == -* || ! -e "$a" ]]; then args+=("$a"); continue; fi
+        path=$(readlink -f -- "$a") || swl_die "could not resolve file path: $a"
+        converted=$(winepath -w "$path") || swl_die "could not convert file path for Wine: $a"
+        [[ -n "$converted" ]] || swl_die "could not convert file path for Wine: $a"
+        args+=("$converted")
+    done
+}
+
+# Open the files in the SOLIDWORKS that is open or starting. Returns 2 if it has ended meanwhile.
+use_open_session() {
+    local helper window status=0
+    swl_log "SOLIDWORKS is already open or starting: using that session"
+    helper=$(build_helper open-in-running -lole32 -loleaut32 -luuid -lshell32 -luser32) ||
+        swl_die "SOLIDWORKS is already open (opening files there requires x86_64-w64-mingw32-gcc)"
+    # Start no Windows program before SOLIDWORKS itself: the launcher may have to restart Wine first.
+    until swl_solidworks_runs; do
+        swl_claimed solidworks || return 2
+        sleep 0.5
+    done
+    windows_args "$@"
+    window=$(WINEDEBUG=-all wine "$helper" "${args[@]}" | tr -d '\r') || status=$?
+    if (( status != 0 && status != 2 )); then
+        notify-send -a SOLIDWORKS "SOLIDWORKS is already open" "It does not respond." 2>/dev/null || true
+        swl_die "SOLIDWORKS is already open, but does not respond"
+    fi
+    (( status )) || python3 "$SWL_REPO/scripts/activate-window.py" "$window" || true
+    return $status
+}
+
+if [[ $app == solidworks ]]; then
+    until swl_claim_prefix solidworks; do
+        if use_open_session "$@"; then exit 0; fi
+    done
+else
+    swl_claim_prefix edrawings
+fi
 
 # A session that crashed while exiting can leave threads behind without any window; end it.
 for stuck in $(swl_stuck_processes SLDWORKS.exe eDrawings.exe); do
@@ -93,28 +148,8 @@ swl_sync_dpi
 swl_sync_theme
 swl_prepare_webview2_runtime
 
-build_edrawings_startup() (
-    local source="$SWL_REPO/scripts/edrawings-startup.c"
-    local helper="$SWL_DATA/tools/edrawings-startup.exe" candidate
-    if [[ ! -s "$helper" || "$source" -nt "$helper" ]]; then
-        command -v x86_64-w64-mingw32-gcc >/dev/null || return 1
-        mkdir -p -- "${helper%/*}" || return 1
-        candidate=$(mktemp -- "$helper.XXXXXXXX") || return 1
-        trap 'rm -f -- "$candidate"' EXIT
-        x86_64-w64-mingw32-gcc -O2 -municode -mconsole "$source" -o "$candidate" -luser32 -lshell32 || return 1
-        mv -fT -- "$candidate" "$helper" || return 1
-    fi
-    printf '%s\n' "$helper"
-)
-
-args=("C:\\${app_exe//\//\\}")
-for a in "$@"; do
-    if [[ "$a" == -* || ! -e "$a" ]]; then args+=("$a"); continue; fi
-    path=$(readlink -f -- "$a") || swl_die "could not resolve file path: $a"
-    converted=$(winepath -w "$path") || swl_die "could not convert file path for Wine: $a"
-    [[ -n "$converted" ]] || swl_die "could not convert file path for Wine: $a"
-    args+=("$converted")
-done
+windows_args "$@"
+args=("C:\\${app_exe//\//\\}" "${args[@]}")
 
 swl_gst_registry
 if [[ $app == solidworks ]]; then
@@ -130,7 +165,7 @@ ln -sfnT -- "${log##*/}" "$SWL_LOGS/$app-latest.log" ||
     swl_warn "could not update $SWL_LOGS/$app-latest.log"
 swl_log "log: $log"
 if [[ $app == edrawings ]]; then
-    if helper=$(build_edrawings_startup 2>>"$log"); then
+    if helper=$(build_helper edrawings-startup -luser32 -lshell32 2>>"$log"); then
         args=("$helper" "${args[@]}")
     else
         swl_warn "could not build the eDrawings startup repaint helper (requires x86_64-w64-mingw32-gcc)"
