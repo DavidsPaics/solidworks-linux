@@ -35,8 +35,8 @@ Known problems (details in [docs/STATUS.md](docs/STATUS.md)):
 
 - SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work.
 - The 3DEXPERIENCE sign-in page opens, but signing in and the PDM connector haven't been tested.
-- On the Arch Linux computer, very short clicks on ribbon buttons were sometimes ignored. This has not
-  happened on the Fedora laptop.
+- On the Arch Linux computer, very short clicks on ribbon buttons were sometimes ignored. A cause was fixed
+  on the Fedora laptop; the fix has not been checked on Arch yet.
 
 Tested on Fedora 45 (KDE, Intel + NVIDIA laptop) with the installer, and on Arch Linux (KDE, AMD)
 with a copy of a Windows install.

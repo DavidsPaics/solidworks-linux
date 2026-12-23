@@ -131,10 +131,21 @@ renderer the test exercised.
 
 ### Fast clicks on ribbon buttons are ignored
 
-A ~50 ms click on a CommandManager (ribbon) button sometimes does nothing; a normal click works. Seen on
-the Arch/AMD computer only. On the Fedora/Intel laptop (2026-12-22) 46 clicks and 12 double tab changes all
-worked: button down 8, 20 or 50 ms after the pointer jumped onto the button, with the tooltip showing, and
-with the pointer moving between button down and up while the tooltip appeared.
+A ~50 ms click on a CommandManager (ribbon) button sometimes did nothing on the Arch/AMD computer; a normal
+click worked.
+
+On the Fedora/Intel laptop this could be reproduced on 2026-12-23 with the first click of a session: wait
+until the large tooltip shows, then click for 50 ms. Patch 0074 fixed it there. The steps were:
+
+1. SOLIDWORKS repaints its whole window in its mouse hook while the large tooltip shows. That takes 50 to
+   140 ms, so a short click is over before `WM_LBUTTONDOWN` is delivered.
+2. The button-down handler captures the mouse and reads messages in a loop of its own until the button goes
+   up.
+3. That loop dispatched a message to the hidden window of Wine's Gecko (`nsAppShell:EventWindow`). Gecko then
+   took the waiting `WM_LBUTTONUP` out of the queue, so the loop never saw it.
+
+**Not checked again on the Arch/AMD computer.** The traces below are from there and show no button-down
+either, so there may be a second cause. If it still happens with patch 0074, continue with these notes.
 
 A separate effect, not this bug (2026-12-22): clicking the *same* sketch-tool button again right
 after Esc does nothing, and the click after that works, so it alternates. A `WH_GETMESSAGE` probe
@@ -160,7 +171,8 @@ distinct from the lost-click bug below, where no button-down reaches a window.
   `msg 0202` lines, inspect Wine's routing and capture changes. If neither trace records the
   click, check input delivery in the compositor and X server first.
 - `+relay` slows SOLIDWORKS so much that the bug disappears.
-- The mouse capture sometimes stays stuck on `swCmdMgr`; possibly the same cause.
+- The mouse capture sometimes stayed stuck on `swCmdMgr`. With patch 0074 it was free after every click tested
+  on the Fedora/Intel laptop.
 
 Patch 0027 fixes a reproducible Wine input failure with stacked popups. X11 can deliver both
 button events to a popup that returns `HTTRANSPARENT`. Wine used to try only the immediately

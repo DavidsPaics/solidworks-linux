@@ -72,6 +72,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0071 | windowscodecs | The first document of a session opens slowly | Wine searched the registry for all image decoders and metadata readers again for every PNG file: 230 wineserver round trips for a small icon, and SOLIDWORKS loads thousands of icons with the first document. The lists are now kept until the registry key changes. Test: `tests/native/test_codec_cache.c`. |
 | 0072 | comctl32 | The same | A long image list that is filled one image at a time was copied again every few images. Lists with 64 images or more now grow by a quarter. Test: `tests/native/test_imagelist_growth.c`. |
 | 0073 | comdlg32 | File → Print → Page Setup says "Invalid parameter." and has no paper sizes | SOLIDWORKS reads the paper sizes when its hook gets `WM_INITDIALOG`. Wine called the hook before it filled in the dialog; Windows does it the other way round. Test: `tests/native/test_page_setup_hook.c`. |
+| 0074 | mshtml | The first short click on a button does nothing, and the mouse capture stays stuck | While a button is down, SOLIDWORKS reads the mouse in a loop of its own. Gecko, the browser engine of Wine, takes messages out of the queue before each of its events, and took the button release that SOLIDWORKS was waiting for. It now leaves the queue to the application, and lets waiting input, painting and timers go first. Test: `tests/native/test_browser_messages.c`. |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 
