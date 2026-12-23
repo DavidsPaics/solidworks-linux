@@ -2,7 +2,7 @@
  *   Left half of the window: drop target. Drag something over it; it logs the names, media and sizes of all formats, and the allowed effects. It never logs contents or folder names.
  *   Right half: drag source. Press the button there and drag to another program; it offers CF_HDROP with the file given
  *   on the command line and logs every effect that the target under the cursor answers.
- * Log: dragwatch.log beside the program.   x86_64-w64-mingw32-gcc -municode -o dragwatch.exe dragwatch.c -lole32 -luuid -lgdi32 -mwindows */
+ * Log: dragwatch.log beside the program.   x86_64-w64-mingw32-gcc -municode -o dragwatch.exe dragwatch.c -lole32 -luuid -lgdi32 -lshell32 -mwindows */
 #define COBJMACROS
 #include <windows.h>
 #include <ole2.h>
