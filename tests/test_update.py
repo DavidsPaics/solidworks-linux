@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+import time
 import unittest
 
 
@@ -209,6 +210,14 @@ swl_settings_id > "$WINEPREFIX/.swl-settings"
         self.assertIn("update.sh", notice())
         self.assertIn("update.sh", notice())
         self.assertEqual(len(self.traced()), 1)
+
+    def test_a_missing_notification_service_does_not_delay_the_start(self):
+        # Without a service, notify-send waits a minute for one.
+        script(self.tools / "notify-send", "exec sleep 20\n")
+        start = time.monotonic()
+        subprocess.run(["bash", "-c", 'source "$1/lib/common.sh"; swl_notify title text', "bash", REPO],
+                       env=self.env, check=True)
+        self.assertLess(time.monotonic() - start, 10)
 
 
 if __name__ == "__main__":

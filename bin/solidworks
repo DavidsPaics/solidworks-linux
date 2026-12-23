@@ -120,7 +120,7 @@ use_open_session() {
     windows_args "$@"
     window=$(WINEDEBUG=-all wine "$helper" "${args[@]}" | tr -d '\r') || status=$?
     if (( status != 0 && status != 2 )); then
-        notify-send -a SOLIDWORKS "SOLIDWORKS is already open" "It does not respond." 2>/dev/null || true
+        swl_notify "SOLIDWORKS is already open" "It does not respond."
         swl_die "SOLIDWORKS is already open, but does not respond"
     fi
     (( status )) || python3 "$SWL_REPO/scripts/activate-window.py" "$window" || true
