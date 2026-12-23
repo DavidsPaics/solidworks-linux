@@ -31,6 +31,8 @@ cc -O2 -Wall -Wextra -o "$work/set-active" "$repo/tests/native/set_x11_active_wi
 cc -O2 -Wall -Wextra -o "$work/xdnd-drop" "$repo/tests/native/xdnd_drop.c" -lX11
 x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/focus.exe" \
     "$repo/tests/native/test_wm_take_focus.c" -luser32
+x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/late-frame.exe" \
+    "$repo/tests/native/test_late_frame.c" -luser32
 for arch in x86_64 i686; do
     "$arch-w64-mingw32-gcc" -O2 -Wall -Wextra -o "$work/auth-$arch.exe" \
         "$repo/tests/native/test_wininet_auth_dialog.c" -lwininet -lws2_32 -luser32
@@ -111,6 +113,18 @@ check_focus "$owner" owner 'An X11 active-window update for a popup preserves fo
 
 kill "$focus"
 wait "$focus" || true
+
+"$wine" "$work/late-frame.exe" 5 &
+target=$!
+late=$(timeout 15s xdotool search --sync --onlyvisible --name '^SWL late frame$')
+decorations=$(xprop -id "$late" _MOTIF_WM_HINTS | cut -d, -f3)
+if (( decorations == 0 )); then
+    echo 'A window that became resizable late has no title bar' >&2
+    exit 1
+fi
+echo 'A window that became resizable late keeps its title bar: pass'
+wait "$target"
+
 for arch in x86_64 i686; do
     printf '\nWinINet dialogs (%s)\n' "$arch"
     timeout --kill-after=2s 25s "$wine" "$work/auth-$arch.exe"

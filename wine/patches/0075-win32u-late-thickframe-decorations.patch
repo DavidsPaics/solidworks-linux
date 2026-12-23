@@ -1,0 +1,67 @@
+win32u: Keep the decorations of windows that become resizable late.
+
+SOLIDWORKS adds WS_THICKFRAME to its Measure and Add-Ins windows without
+SWP_FRAMECHANGED. The client rect then still fits the fixed frame, which
+is one pixel narrower than the resizable one, and Wine concluded that the
+application draws into the frame. It turned off the title bar of the
+window manager and drew its own.
+
+On Windows both kinds of frame have the same size, so the change makes no
+difference there.
+
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2194,6 +2194,26 @@
+ }
+ 
+ 
++static BOOL get_undecorated_rect( const struct window_rects *rects, UINT style, UINT ex_style, UINT dpi, RECT *visible_rect )
++{
++    RECT rect = {0};
++
++    *visible_rect = rects->window;
++    if (!adjust_window_rect( &rect, style, FALSE, ex_style, dpi )) return FALSE;
++
++    visible_rect->left   -= rect.left;
++    visible_rect->right  -= rect.right;
++    visible_rect->top    -= rect.top;
++    visible_rect->bottom -= rect.bottom;
++    if (visible_rect->top >= visible_rect->bottom) visible_rect->bottom = visible_rect->top + 1;
++    if (visible_rect->left >= visible_rect->right) visible_rect->right = visible_rect->left + 1;
++
++    /* the client rect must not extend into the non-visible area */
++    return rects->client.top >= visible_rect->top && rects->client.left >= visible_rect->left &&
++           rects->client.bottom <= visible_rect->bottom && rects->client.right <= visible_rect->right;
++}
++
++
+ static RECT get_visible_rect( HWND hwnd, BOOL shaped, UINT style, UINT ex_style, const struct window_rects *rects )
+ {
+     UINT dpi = get_dpi_for_window( hwnd );
+@@ -2203,19 +2223,12 @@
+     if (get_present_rect( hwnd, &rect, get_thread_dpi() )) return rect;
+     if (IsRectEmpty( &rects->window ) || EqualRect( &rects->window, &rects->client ) || shaped || !decorated_mode) return rects->window;
+     if (!user_driver->pGetWindowStyleMasks( hwnd, style, ex_style, &style_mask, &ex_style_mask )) return rects->window;
+-    if (!adjust_window_rect( &rect, style & style_mask, FALSE, ex_style & ex_style_mask, dpi )) return rects->window;
+-
+-    visible_rect = rects->window;
+-    visible_rect.left   -= rect.left;
+-    visible_rect.right  -= rect.right;
+-    visible_rect.top    -= rect.top;
+-    visible_rect.bottom -= rect.bottom;
+-    if (visible_rect.top >= visible_rect.bottom) visible_rect.bottom = visible_rect.top + 1;
+-    if (visible_rect.left >= visible_rect.right) visible_rect.right = visible_rect.left + 1;
+-
+-    /* if client rect extends into non-visible area, use the full window rect */
+-    if (rects->client.top < visible_rect.top || rects->client.left < visible_rect.left ||
+-        rects->client.bottom > visible_rect.bottom || rects->client.right > visible_rect.right)
++
++    /* If WS_THICKFRAME was added without SWP_FRAMECHANGED, the client rect still belongs to the fixed frame. Such a
++     * window keeps its decorations on Windows, where both kinds of frame have the same size. */
++    if (!get_undecorated_rect( rects, style & style_mask, ex_style & ex_style_mask, dpi, &visible_rect ) &&
++        !(((style & (WS_CAPTION | WS_THICKFRAME)) == (WS_CAPTION | WS_THICKFRAME)) &&
++          get_undecorated_rect( rects, style & style_mask & ~WS_THICKFRAME, ex_style & ex_style_mask, dpi, &visible_rect )))
+         visible_rect = rects->window;
+ 
+     TRACE( "hwnd %p, rects %s, style %#x, ex_style %#x -> visible_rect %s\n", hwnd,
