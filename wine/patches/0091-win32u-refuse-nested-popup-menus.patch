@@ -1,0 +1,68 @@
+win32u: Refuse a second popup menu without TPM_RECURSE.
+
+While a thread shows a menu, TrackPopupMenu fails with
+ERROR_POPUP_ALREADY_ACTIVE unless the caller passes TPM_RECURSE. Wine only
+checked whether the same menu is already open, and opened any other one.
+
+SOLIDWORKS relies on the error: its menu bar has a message filter hook that
+repeats the last right-click when the mouse moves below the bar while a menu
+is open. So a CommandManager menu opened with each click.
+
+With TPM_RECURSE, restore the state of the first menu when the second one is
+closed. Otherwise Wine forgets the first menu, and nobody destroys its
+submenus: they stay on the screen.
+
+The state is still kept per process, not per thread, as before.
+
+diff --git a/dlls/win32u/menu.c b/dlls/win32u/menu.c
+--- a/dlls/win32u/menu.c
++++ b/dlls/win32u/menu.c
+@@ -4532,8 +4532,11 @@
+ BOOL WINAPI NtUserTrackPopupMenuEx( HMENU handle, UINT flags, INT x, INT y, HWND hwnd,
+                                     TPMPARAMS *params )
+ {
++    HMENU prev_popup_hmenu = top_popup_hmenu;
++    HWND prev_popup = top_popup;
++    BOOL prev_exit_menu = exit_menu;
++    BOOL ret = FALSE, recurse = FALSE;
+     struct menu *menu;
+-    BOOL ret = FALSE;
+ 
+     TRACE( "hmenu %p flags %04x (%d,%d) hwnd %p params %p rect %s\n",
+            handle, flags, x, y, hwnd, params,
+@@ -4551,6 +4554,20 @@
+         return FALSE;
+     }
+ 
++    /* While this thread shows a menu, another one needs TPM_RECURSE. Closing it must not end
++     * the tracking of the first menu, or nobody destroys that menu's submenus. */
++    if (prev_popup && get_window_thread( prev_popup, NULL ) == GetCurrentThreadId())
++    {
++        if (!(flags & TPM_RECURSE))
++        {
++            RtlSetLastWin32Error( ERROR_POPUP_ALREADY_ACTIVE );
++            return FALSE;
++        }
++        recurse = TRUE;
++        top_popup = 0;
++        top_popup_hmenu = NULL;
++    }
++
+     if (init_popup( hwnd, handle, flags ))
+     {
+         init_tracking( hwnd, handle, TRUE, flags );
+@@ -4580,6 +4597,14 @@
+         RtlSetLastWin32Error( 0 );
+     }
+ 
++    if (recurse)
++    {
++        top_popup = prev_popup;
++        top_popup_hmenu = prev_popup_hmenu;
++        exit_menu = prev_exit_menu;
++        if (!exit_menu) set_capture_window( prev_popup, GUI_INMENUMODE, NULL );
++    }
++
+     return ret;
+ }
+ 
