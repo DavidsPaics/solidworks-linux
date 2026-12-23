@@ -400,7 +400,7 @@ swl_program_kind() {
         lsass.exe|conhost.exe|explorer.exe|fnplicensingservice*.exe|\
         remotesolverdispatcherservice.exe|dispatcher.exe|microsoftedgeupdate.exe|mscorsvw.exe) echo service ;;
         sldprocmon.exe|sldsurfacing.exe|swcefsubproc.exe|msedgewebview2.exe|\
-        sldworks_fs.exe|sldbgdwld.exe) echo helper ;;
+        sldworks_fs.exe|sldbgdwld.exe|document-windows.exe) echo helper ;;
         *) echo program ;;
     esac
 }

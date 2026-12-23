@@ -210,6 +210,7 @@ The downloaded installation files are in `~/Downloads/SOLIDWORKS Downloads/`.
 | `SWL_DPI=144` | set the UI scale (default: your desktop's `Xft.dpi`) |
 | `SWL_THEME=light` or `dark` | set the theme of the Open and Save As dialogs (default: your desktop's) |
 | `SWL_PERF_PIPELINE=0` or `1` | turn SOLIDWORKS' newer renderer off or on (default: on, then whatever is set in SOLIDWORKS' options) |
+| `SWL_DOCUMENT_WINDOWS=0` or `1` | show one entry in Alt+Tab and the taskbar for all documents, or one for each (default: one for each on KDE Plasma) |
 | `SWL_DEBUG=1` | write a detailed Wine log to `$SWL_DATA/logs` |
 | `SWL_WEBVIEW2_DIR` | use an unpacked x64 WebView2 runtime directory containing `msedgewebview2.exe` |
 
