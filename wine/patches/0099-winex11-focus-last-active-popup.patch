@@ -1,0 +1,150 @@
+winex11: Give the focus back to the last active popup of a window.
+
+When the user comes back from another program, Windows activates the popup of the window that was used
+last. The window manager only knows the main window, so SOLIDWORKS' main window got the focus while its
+Modify box was open, and typed numbers didn't reach the box. A click on the window itself still
+activates that window.
+
+Alt+Tab goes from the popup to its main window first, because the popup isn't in the window manager's
+list, and only then to the next program. Remember the popup in that case.
+
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -643,7 +643,7 @@
+ 
+         if (can_activate_window(hwnd))
+         {
+-            set_focus( event->display, hwnd, event_time );
++            set_focus( event->display, window_to_activate( event->display, hwnd, foreground ), event_time );
+             return;
+         }
+         else if (hwnd == NtUserGetDesktopWindow())
+@@ -1268,8 +1268,11 @@
+  */
+ void X11DRV_ActivateWindow( HWND hwnd, HWND previous )
+ {
++    HWND owner = NtUserGetWindowRelative( hwnd, GW_OWNER );
+     struct x11drv_win_data *data;
+     BOOL flush = FALSE;
++
++    if (owner) forget_last_popup( owner );
+ 
+     if (!is_virtual_desktop())
+     {
+diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
+--- a/dlls/winex11.drv/mouse.c
++++ b/dlls/winex11.drv/mouse.c
+@@ -1602,6 +1602,7 @@
+         window_set_user_time( data, event->time, FALSE );
+         release_win_data( data );
+     }
++    if (button < 3) forget_last_popup( hwnd );
+ 
+     pt = map_event_coords( hwnd, event->window, event->root, root, pt );
+     send_mouse_input( hwnd, pt, MOUSEEVENTF_ABSOLUTE | flags, button_down_data[button], time, NULL );
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -104,6 +104,8 @@
+     {'_','_','w','i','n','e','_','x','1','1','_','c','l','i','p','_','w','i','n','d','o','w',0};
+ static const WCHAR focus_time_prop[] =
+     {'_','_','w','i','n','e','_','x','1','1','_','f','o','c','u','s','_','t','i','m','e',0};
++static const WCHAR last_popup_prop[] =
++    {'_','_','w','i','n','e','_','x','1','1','_','l','a','s','t','_','p','o','p','u','p',0};
+ 
+ static const char *debugstr_mwm_hints( const MwmHints *hints )
+ {
+@@ -1921,6 +1923,58 @@
+ }
+ 
+ /***********************************************************************
++ *		forget_last_popup
++ *
++ * The user went back to the popup or clicked on its owner: GetLastActivePopup is right again.
++ */
++void forget_last_popup( HWND hwnd )
++{
++    if (NtUserGetProp( hwnd, last_popup_prop )) NtUserRemoveProp( hwnd, last_popup_prop );
++}
++
++/***********************************************************************
++ *		window_to_activate
++ *
++ * When the WM activates a window after alt-tab or a taskbar click, Windows activates the window's
++ * last active popup instead. This is right if the window is disabled by a modal popup, or if the
++ * user comes back from another program without clicking on the window itself. The desktop process
++ * calls this for windows of other processes, too.
++ *
++ * Popups are not in the WM's list of windows, so alt-tab goes from a popup to its owner first, and
++ * only then to the next program. Remember the popup for when the user comes back.
++ */
++HWND window_to_activate( Display *display, HWND hwnd, HWND foreground )
++{
++    HWND popup = NtUserGetLastActivePopup( hwnd ), last_popup;
++    int root_x, root_y, x, y;
++    unsigned int buttons;
++    Window root, child;
++
++    if ((!popup || popup == hwnd) && (last_popup = NtUserGetProp( hwnd, last_popup_prop )) &&
++        NtUserGetWindowRelative( last_popup, GW_OWNER ) == hwnd) popup = last_popup;
++    if (!popup || popup == hwnd || !NtUserIsWindowEnabled( popup )) return hwnd;
++    if (!(NtUserGetWindowLongW( popup, GWL_STYLE ) & WS_VISIBLE)) return hwnd;
++
++    if (NtUserIsWindowEnabled( hwnd ))
++    {
++        if (NtUserGetWindowLongW( popup, GWL_STYLE ) & WS_MINIMIZE) return hwnd;
++        if (NtUserGetWindowLongW( popup, GWL_EXSTYLE ) & WS_EX_NOACTIVATE) return hwnd;
++        if (XQueryPointer( display, root_window, &root, &child, &root_x, &root_y, &x, &y, &buttons ) &&
++            (buttons & (Button1Mask | Button2Mask | Button3Mask))) return hwnd;
++        if (foreground && foreground != NtUserGetDesktopWindow() &&
++            NtUserGetWindowThread( foreground, NULL ) == GetCurrentThreadId())
++        {
++            if (foreground == popup && NtUserGetWindowRelative( popup, GW_OWNER ) == hwnd)
++                NtUserSetProp( hwnd, last_popup_prop, popup );
++            return hwnd;
++        }
++    }
++
++    TRACE( "WM activated %p, using its popup %p\n", hwnd, popup );
++    return popup;
++}
++
++/***********************************************************************
+  *      GetWindowStateUpdates   (X11DRV.@)
+  */
+ BOOL X11DRV_GetWindowStateUpdates( HWND hwnd, UINT *state_cmd, UINT *swp_flags, RECT *rect, HWND *foreground )
+@@ -1950,16 +2004,12 @@
+     {
+         HWND new_foreground = hwnd_from_window( thread_data->display, thread_data->current_state.net_active_window );
+ 
+-        /* When the WM activates a window that is disabled by a modal popup, for instance after
+-         * alt-tab or a taskbar click, Windows activates the window's last active popup instead. */
+-        if (new_foreground && !NtUserIsWindowEnabled( new_foreground ))
+-        {
+-            HWND popup = NtUserGetLastActivePopup( new_foreground );
+-
+-            if (popup && popup != new_foreground && NtUserIsWindowEnabled( popup ) &&
+-                (NtUserGetWindowLongW( popup, GWL_STYLE ) & WS_VISIBLE))
++        if (new_foreground)
++        {
++            HWND popup = window_to_activate( thread_data->display, new_foreground, old_foreground );
++
++            if (popup != new_foreground)
+             {
+-                TRACE( "WM activated disabled %p, using its popup %p\n", new_foreground, popup );
+                 set_net_active_window( popup, new_foreground );
+                 new_foreground = popup;
+             }
+diff --git a/dlls/winex11.drv/x11drv.h b/dlls/winex11.drv/x11drv.h
+--- a/dlls/winex11.drv/x11drv.h
++++ b/dlls/winex11.drv/x11drv.h
+@@ -727,6 +727,8 @@
+ 
+ extern BOOL window_is_reparenting( HWND hwnd );
+ extern BOOL window_should_take_focus( HWND hwnd, Time time );
++extern HWND window_to_activate( Display *display, HWND hwnd, HWND foreground );
++extern void forget_last_popup( HWND hwnd );
+ extern BOOL window_has_pending_wm_state( HWND hwnd, UINT state );
+ extern void window_wm_state_notify( struct x11drv_win_data *data, unsigned long serial, UINT value, Time time );
+ extern void window_net_wm_state_notify( struct x11drv_win_data *data, unsigned long serial, UINT value );

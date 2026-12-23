@@ -29,6 +29,7 @@ cleanup() {
 trap cleanup EXIT
 cc -O2 -Wall -Wextra -o "$work/set-active" "$repo/tests/native/set_x11_active_window.c" -lX11
 cc -O2 -Wall -Wextra -o "$work/xdnd-drop" "$repo/tests/native/xdnd_drop.c" -lX11
+cc -O2 -Wall -Wextra -o "$work/x11-window" "$repo/tests/native/x11_window.c" -lX11
 x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/focus.exe" \
     "$repo/tests/native/test_wm_take_focus.c" -luser32
 x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/late-frame.exe" \
@@ -112,6 +113,37 @@ expect_focus "$owner" "$owner" owner 'Focus returns to the captioned application
 sleep .4
 check_focus "$owner" owner 'An X11 active-window update for a popup preserves focus'
 "$work/set-active" "$owner"
+
+# Another program comes to the front; what gets the focus when the user comes back?
+"$work/x11-window" 'SWL focus other program' &
+other_program=$!
+other=$(window 'other program')
+leave() {
+    xdotool windowactivate "$other"
+    for ((i = 0; i < 30; i++)); do
+        if [[ $(xdotool getwindowfocus 2>/dev/null || true) == "$other" ]]; then sleep .3; return; fi
+        sleep .1
+    done
+    echo 'The other program did not get the X focus' >&2
+    return 1
+}
+leave
+expect_focus "$owner" "$owner" owner 'Coming back activates the main window if it was used last'
+xdotool key F8
+check_focus "$popup" popup 'The application activates its popup again'
+leave
+expect_focus "$owner" "$popup" popup 'Coming back from another program activates the last popup'
+expect_focus "$owner" "$owner" owner 'Within the application, the main window can get the focus'
+leave
+expect_focus "$owner" "$popup" popup 'The popup is remembered when Alt+Tab went to its main window first'
+leave
+eval "$(xdotool getwindowgeometry --shell "$owner")"
+xdotool mousemove $((X + 250)) $((Y + 100)) click 1
+check_focus "$owner" owner 'A click on the main window activates the main window'
+leave
+expect_focus "$owner" "$owner" owner 'After that click the popup is forgotten'
+kill "$other_program"
+wait "$other_program" || true
 
 kill "$focus"
 wait "$focus" || true
