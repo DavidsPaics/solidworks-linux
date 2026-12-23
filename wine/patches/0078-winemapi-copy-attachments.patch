@@ -1,0 +1,139 @@
+winemapi: Give the mail program a copy of the attachments.
+
+Applications may delete their file when MAPISendMail returns. The mail
+program is still starting at that time, and then reports that the file
+does not exist. SOLIDWORKS does this in File > Send To.
+
+The copy also gets the name that the application asks for, instead of the
+name of a temporary file. Copies are removed after a day, when the next
+mail is sent.
+
+diff --git a/dlls/winemapi/sendmail.c b/dlls/winemapi/sendmail.c
+--- a/dlls/winemapi/sendmail.c
++++ b/dlls/winemapi/sendmail.c
+@@ -98,14 +98,96 @@
+     }
+ }
+ 
+-static void add_file(struct args *args, const char *path)
+-{
++/* Removes copies of attachments that are older than a day. */
++static void remove_old_attachments(const WCHAR *temp)
++{
++    WCHAR pattern[MAX_PATH], dir[MAX_PATH], file[MAX_PATH];
++    ULARGE_INTEGER now, written;
++    WIN32_FIND_DATAW data, file_data;
++    HANDLE find, find_file;
++    FILETIME time;
++
++    GetSystemTimeAsFileTime(&time);
++    now.u.LowPart = time.dwLowDateTime;
++    now.u.HighPart = time.dwHighDateTime;
++
++    if (swprintf(pattern, ARRAY_SIZE(pattern), L"%swinemapi-*", temp) < 0) return;
++    if ((find = FindFirstFileW(pattern, &data)) == INVALID_HANDLE_VALUE) return;
++    do
++    {
++        if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
++        if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
++        written.u.LowPart = data.ftLastWriteTime.dwLowDateTime;
++        written.u.HighPart = data.ftLastWriteTime.dwHighDateTime;
++        if (now.QuadPart < written.QuadPart + (ULONGLONG)24 * 3600 * 10000000) continue;
++
++        if (swprintf(dir, ARRAY_SIZE(dir), L"%s%s", temp, data.cFileName) < 0) continue;
++        if (swprintf(pattern, ARRAY_SIZE(pattern), L"%s\\*", dir) < 0) continue;
++        if ((find_file = FindFirstFileW(pattern, &file_data)) != INVALID_HANDLE_VALUE)
++        {
++            do
++            {
++                if (file_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
++                if (swprintf(file, ARRAY_SIZE(file), L"%s\\%s", dir, file_data.cFileName) >= 0) DeleteFileW(file);
++            } while (FindNextFileW(find_file, &file_data));
++            FindClose(find_file);
++        }
++        RemoveDirectoryW(dir);
++    } while (FindNextFileW(find, &data));
++    FindClose(find);
++}
++
++/* The application may delete its file as soon as MAPISendMail returns, but the mail program is still starting then.
++ * Give it a copy, with the name that the application wants the attachment to have. */
++static WCHAR *copy_attachment(const WCHAR *path, const WCHAR *name)
++{
++    static LONG counter;
++    WCHAR temp[MAX_PATH], dir[MAX_PATH], *copy;
++    unsigned int i;
++    size_t len;
++
++    if (!GetTempPathW(ARRAY_SIZE(temp), temp)) return NULL;
++    remove_old_attachments(temp);
++
++    if (name) name = PathFindFileNameW(name);
++    if (!name || !*name || wcspbrk(name, L"\\/:*?\"<>|") || !wcscmp(name, L".") || !wcscmp(name, L".."))
++        name = PathFindFileNameW(path);
++
++    for (i = 0; i < 100; i++)
++    {
++        if (swprintf(dir, ARRAY_SIZE(dir), L"%swinemapi-%lx-%lx", temp, GetCurrentProcessId(),
++                     GetTickCount() + InterlockedIncrement(&counter)) < 0) return NULL;
++        if (CreateDirectoryW(dir, NULL)) break;
++        if (GetLastError() != ERROR_ALREADY_EXISTS) return NULL;
++    }
++    if (i == 100) return NULL;
++
++    len = wcslen(dir) + wcslen(name) + 2;
++    if ((copy = malloc(len * sizeof(WCHAR))))
++    {
++        swprintf(copy, len, L"%s\\%s", dir, name);
++        if (CopyFileW(path, copy, TRUE))
++        {
++            SetFileAttributesW(copy, FILE_ATTRIBUTE_NORMAL); /* it can't be removed later if it is read-only */
++            return copy;
++        }
++        WARN("Failed to copy %s to %s, error %lu.\n", debugstr_w(path), debugstr_w(copy), GetLastError());
++        free(copy);
++    }
++    RemoveDirectoryW(dir);
++    return NULL;
++}
++
++static void add_file(struct args *args, const char *path, const char *name)
++{
++    WCHAR *pathW, *nameW, *copy;
+     char *unixpath;
+-    WCHAR *pathW;
+ 
+     pathW = strdupAtoW(path);
+-
+-    unixpath = wine_get_unix_file_name(pathW);
++    nameW = strdupAtoW(name);
++    copy = pathW ? copy_attachment(pathW, nameW) : NULL;
++
++    unixpath = pathW ? wine_get_unix_file_name(copy ? copy : pathW) : NULL;
+     if (unixpath)
+     {
+         add_argument(args, "--attach");
+@@ -114,9 +196,11 @@
+     }
+     else
+     {
+-        ERR("Cannot find unix path of '%s'; not attaching.\n", debugstr_w(pathW));
+-    }
+-
++        ERR("Cannot find unix path of %s; not attaching.\n", debugstr_w(pathW));
++    }
++
++    free(copy);
++    free(nameW);
+     free(pathW);
+ }
+ 
+@@ -153,7 +237,7 @@
+     {
+         TRACE("File Path: %s, name %s\n", debugstr_a(message->lpFiles[i].lpszPathName),
+                 debugstr_a(message->lpFiles[i].lpszFileName));
+-        add_file(&args, message->lpFiles[i].lpszPathName);
++        add_file(&args, message->lpFiles[i].lpszPathName, message->lpFiles[i].lpszFileName);
+     }
+ 
+     if (is_non_empty(message->lpszSubject))

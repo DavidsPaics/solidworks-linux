@@ -602,6 +602,8 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
   Python’s PyGObject bindings, both MinGW compilers, and patched Wine. For the Btrfs case,
   set `SWL_BTRFS_TEST_MOUNT` to a different subvolume on the same single-disk filesystem
   as `TMPDIR`.
+- `tests/run-mail-smoke.sh` sends two files with `MAPISendMail` to a stand-in for the mail program and deletes
+  them, then checks that the attachments are complete and have the right names.
 - `tests/run-hostname-smoke.sh` uses private Linux user, UTS, mount, and network namespaces to test
   patch 0029. If the normal resolver cannot find Wine's truncated local NetBIOS name, Wine retries
   the full local hostname. The check verifies that an existing resolver entry keeps precedence.
