@@ -104,15 +104,29 @@ static HRESULT write_library(const WCHAR *path, const GUID *iid, int count)
     return hr;
 }
 
+/* for the user only: this needs no administrator */
 static HRESULT register_library(const WCHAR *path)
 {
+    HRESULT (WINAPI *reg)(ITypeLib *, OLECHAR *, OLECHAR *);
     ITypeLib *lib;
     HRESULT hr;
 
+    reg = (void *)GetProcAddress(GetModuleHandleA("oleaut32.dll"), "RegisterTypeLibForUser");
+    if (!reg) return E_NOTIMPL;
     if (FAILED(hr = LoadTypeLibEx(path, REGKIND_NONE, &lib))) return hr;
-    hr = RegisterTypeLib(lib, path, NULL);
+    hr = reg(lib, (WCHAR *)path, NULL);
     ITypeLib_Release(lib);
     return hr;
+}
+
+/* reads the library from its file, so the file must still be there */
+static HRESULT unregister_library(void)
+{
+    HRESULT (WINAPI *unreg)(REFGUID, WORD, WORD, LCID, SYSKIND);
+
+    unreg = (void *)GetProcAddress(GetModuleHandleA("oleaut32.dll"), "UnRegisterTypeLibForUser");
+    if (!unreg) return E_NOTIMPL;
+    return unreg(&lib_guid, 1, 0, LOCALE_NEUTRAL, sizeof(void *) == 8 ? SYS_WIN64 : SYS_WIN32);
 }
 
 /* creates the stub, which needs the type library, and destroys it again */
@@ -132,7 +146,6 @@ static HRESULT hand_over(const GUID *iid)
 
 int main(void)
 {
-    const SYSKIND kind = sizeof(void *) == 8 ? SYS_WIN64 : SYS_WIN32;
     WCHAR dir[MAX_PATH], path[MAX_PATH];
     double start, load, first, again = 0;
     ITypeLib *lib;
@@ -164,14 +177,15 @@ int main(void)
     }
     check(i == 20, "hand it over 20 more times");
     printf("loading the library %.1f ms, first object %.1f ms, every other object %.2f ms\n", load, first, again);
-    check(again < load / 4, "the library is not loaded for every object");
+    check(i == 20 && again < load / 4, "the library is not loaded for every object");
 
+    check(unregister_library() == S_OK, "unregister it");
     check(DeleteFileW(path), "the file is not locked");
     check(SUCCEEDED(write_library(path, &iid_second, 1)), "write another library to the same file");
     check(SUCCEEDED(register_library(path)), "register it");
     check(hand_over(&iid_second) == S_OK, "an interface of the new library works");
 
-    check(UnRegisterTypeLib(&lib_guid, 1, 0, LOCALE_NEUTRAL, kind) == S_OK, "unregister it");
+    check(unregister_library() == S_OK, "unregister it");
     DeleteFileW(path);
     printf("%d failures\n", failures);
     return failures != 0;
