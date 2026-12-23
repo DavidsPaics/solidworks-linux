@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise focus handoffs and WinINet dialogs on a private X display.
+# Exercise focus handoffs, WinINet dialogs and drag and drop on a private X display.
 set -euo pipefail
 umask 077
 
@@ -28,11 +28,14 @@ cleanup() {
 }
 trap cleanup EXIT
 cc -O2 -Wall -Wextra -o "$work/set-active" "$repo/tests/native/set_x11_active_window.c" -lX11
+cc -O2 -Wall -Wextra -o "$work/xdnd-drop" "$repo/tests/native/xdnd_drop.c" -lX11
 x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/focus.exe" \
     "$repo/tests/native/test_wm_take_focus.c" -luser32
 for arch in x86_64 i686; do
     "$arch-w64-mingw32-gcc" -O2 -Wall -Wextra -o "$work/auth-$arch.exe" \
         "$repo/tests/native/test_wininet_auth_dialog.c" -lwininet -lws2_32 -luser32
+    "$arch-w64-mingw32-gcc" -O2 -Wall -Wextra -o "$work/drop-$arch.exe" \
+        "$repo/tests/native/test_drop_dialog.c" -lole32 -luuid -luser32 -lshell32
 done
 
 timeout --kill-after=5s 90s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -s -- \
@@ -111,5 +114,12 @@ wait "$focus" || true
 for arch in x86_64 i686; do
     printf '\nWinINet dialogs (%s)\n' "$arch"
     timeout --kill-after=2s 25s "$wine" "$work/auth-$arch.exe"
+
+    printf '\nWindow opened during a drop (%s)\n' "$arch"
+    timeout --kill-after=2s 20s "$wine" "$work/drop-$arch.exe" &
+    target=$!
+    timeout 15s xdotool search --sync --onlyvisible --name '^SWL drop target$' >/dev/null
+    timeout --kill-after=2s 15s "$work/xdnd-drop" file:///etc/hostname
+    wait "$target"
 done
 PROBE

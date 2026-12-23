@@ -1,0 +1,99 @@
+Subject: winex11: Carry out a drop outside of the X11 event handler
+
+handle_xdnd_drop_event() called IDropTarget::Drop() directly. No X11 events are processed while an event handler
+runs, so a target that opens a dialog in Drop() got neither Expose nor input events: the dialog stayed empty and
+couldn't be closed.
+
+SOLIDWORKS asks "Are you trying to make a derived part?" when a part file is dropped on an open part, and froze
+for good.
+
+Post a driver message instead, like Wine does for changes of the active window.
+
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -1568,24 +1568,40 @@
+ }
+ 
+ 
+-static void handle_xdnd_drop_event( HWND hwnd, XClientMessageEvent *event )
++static void send_xdnd_finished( Display *display, Window source, Window target, UINT effect )
+ {
+     XClientMessageEvent e;
+-    UINT effect;
+-
+-    effect = drag_drop_drop( hwnd );
+-
+-    /* Tell the target we are finished. */
++
+     memset( &e, 0, sizeof(e) );
+     e.type = ClientMessage;
+-    e.display = event->display;
+-    e.window = event->data.l[0];
++    e.display = display;
++    e.window = source;
+     e.message_type = x11drv_atom(XdndFinished);
+     e.format = 32;
+-    e.data.l[0] = event->window;
++    e.data.l[0] = target;
+     e.data.l[1] = !!effect;
+     e.data.l[2] = drop_effect_to_xdnd_action( effect );
+-    XSendEvent( event->display, event->data.l[0], False, NoEventMask, (XEvent *)&e );
++    XSendEvent( display, source, False, NoEventMask, (XEvent *)&e );
++}
++
++
++/* Carry out a drop. The target may run a message loop, for example for a dialog. That dialog needs X11 events,
++ * and those aren't processed inside an event handler, so this is called for a posted message. */
++void xdnd_drop( HWND hwnd, Window source, Window target )
++{
++    Display *display = x11drv_thread_data()->display;
++
++    send_xdnd_finished( display, source, target, drag_drop_drop( hwnd ) );
++    XFlush( display );
++}
++
++
++static void handle_xdnd_drop_event( HWND hwnd, XClientMessageEvent *event )
++{
++    if (NtUserPostMessage( hwnd, WM_X11DRV_XDND_DROP, event->data.l[0], event->window )) return;
++
++    drag_drop_leave();
++    send_xdnd_finished( event->display, event->data.l[0], event->window, DROPEFFECT_NONE );
+ }
+ 
+ 
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -3704,6 +3704,9 @@
+     case WM_X11DRV_ADD_TAB:
+         taskbar_add_tab( hwnd );
+         return 0;
++    case WM_X11DRV_XDND_DROP:
++        xdnd_drop( hwnd, wp, lp );
++        return 0;
+     default:
+         FIXME( "got window msg %x hwnd %p wp %lx lp %lx\n", msg, hwnd, (long)wp, lp );
+         return 0;
+diff --git a/dlls/winex11.drv/x11drv.h b/dlls/winex11.drv/x11drv.h
+--- a/dlls/winex11.drv/x11drv.h
++++ b/dlls/winex11.drv/x11drv.h
+@@ -615,6 +615,7 @@
+ extern BOOL X11DRV_DestroyNotify( HWND hwnd, XEvent *event );
+ extern BOOL X11DRV_SelectionRequest( HWND hWnd, XEvent *event );
+ extern BOOL X11DRV_SelectionClear( HWND hWnd, XEvent *event );
++extern void xdnd_drop( HWND hwnd, Window source, Window target );
+ extern BOOL X11DRV_MappingNotify( HWND hWnd, XEvent *event );
+ extern BOOL X11DRV_GenericEvent( HWND hwnd, XEvent *event );
+ 
+@@ -635,7 +636,8 @@
+     WM_X11DRV_UPDATE_CLIPBOARD = WM_WINE_FIRST_DRIVER_MSG,
+     WM_X11DRV_SET_WIN_REGION,
+     WM_X11DRV_DELETE_TAB,
+-    WM_X11DRV_ADD_TAB
++    WM_X11DRV_ADD_TAB,
++    WM_X11DRV_XDND_DROP
+ };
+ 
+ /* _NET_WM_STATE properties that we keep track of */
