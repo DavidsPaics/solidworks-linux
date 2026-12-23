@@ -136,10 +136,7 @@ if [[ $needs_install == 1 ]]; then
 fi
 
 # The last steps end every program in the prefix.
-check_closed() {
-    [[ $needs_install == 1 ]] || ! swl_prefix_busy ||
-        swl_die "close SOLIDWORKS and the other Windows programs in $WINEPREFIX first"
-}
+check_closed() { [[ $needs_install == 1 ]] || swl_require_closed; }
 check_closed
 
 step "2/7 patched Wine"
