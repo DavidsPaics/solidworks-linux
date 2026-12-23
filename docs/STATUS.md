@@ -1,7 +1,7 @@
 # Status
 
 What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0076`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+patches `0001`–`0077`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -61,7 +61,7 @@ SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work; see [Add-ins](#add-i
 
 | Problem | Fix |
 |---|---|
-| The first document of a session took 11 seconds to open, now 6 | Patches 0071 and 0072; the launcher removes icons that crashed sessions left behind |
+| The first document of a session took 11 seconds to open, now 6 | Patches 0071, 0072 and 0077; the launcher removes icons that crashed sessions left behind |
 | The first short click on a button did nothing, and the next right-click in the feature tree opened the menu of the window | Patch 0074 |
 | The Measure and Add-Ins windows had an old-fashioned title bar instead of the desktop's | Patches 0075 and 0076 |
 | Page Setup said "Invalid parameter." and had no paper sizes | Patch 0073 |
