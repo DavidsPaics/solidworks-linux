@@ -1,0 +1,153 @@
+oleaut32: Keep the type libraries that the marshaler used last.
+
+The marshaler needs the type library of an interface for every new proxy and stub. LoadTypeLib only
+finds libraries that are still in use, so a program that gets many objects from another process loaded
+and parsed the same file for each of them. That takes 0.7 seconds for the library of SOLIDWORKS.
+
+Keep a reference to the eight libraries used last. LoadTypeLib now also checks that the file of a
+library in use wasn't changed.
+
+diff --git a/dlls/oleaut32/typelib.c b/dlls/oleaut32/typelib.c
+--- a/dlls/oleaut32/typelib.c
++++ b/dlls/oleaut32/typelib.c
+@@ -1106,6 +1106,9 @@
+     struct list entry;
+     WCHAR *path;
+     INT index;
++    /* to notice that the file was changed */
++    FILETIME file_time;
++    DWORD file_size;
+ } ITypeLibImpl;
+ 
+ static const ITypeLib2Vtbl tlbvt;
+@@ -3297,6 +3300,7 @@
+     LPVOID pBase = NULL;
+     DWORD dwTLBLength = 0;
+     IUnknown *pFile = NULL;
++    BY_HANDLE_FILE_INFORMATION info = {0};
+     HANDLE h;
+ 
+     *ppTypeLib = NULL;
+@@ -3335,6 +3339,7 @@
+     h = CreateFileW(pszPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+     if(h != INVALID_HANDLE_VALUE){
+         GetFinalPathNameByHandleW(h, pszPath, cchPath, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
++        GetFileInformationByHandle(h, &info);
+         CloseHandle(h);
+     }
+ 
+@@ -3344,7 +3349,9 @@
+     EnterCriticalSection(&cache_section);
+     LIST_FOR_EACH_ENTRY(entry, &tlb_cache, ITypeLibImpl, entry)
+     {
+-        if (!wcsicmp(entry->path, pszPath) && entry->index == index)
++        if (!wcsicmp(entry->path, pszPath) && entry->index == index
++                && entry->file_size == info.nFileSizeLow
++                && !CompareFileTime(&entry->file_time, &info.ftLastWriteTime))
+         {
+             TRACE("cache hit\n");
+             *ppTypeLib = &entry->ITypeLib2_iface;
+@@ -3389,6 +3396,8 @@
+ 	impl->path = wcsdup(pszPath);
+ 	/* We should really canonicalise the path here. */
+         impl->index = index;
++        impl->file_time = info.ftLastWriteTime;
++        impl->file_size = info.nFileSizeLow;
+ 
+         /* FIXME: check if it has added already in the meantime */
+         EnterCriticalSection(&cache_section);
+diff --git a/dlls/oleaut32/oleaut.c b/dlls/oleaut32/oleaut.c
+--- a/dlls/oleaut32/oleaut.c
++++ b/dlls/oleaut32/oleaut.c
+@@ -891,10 +891,70 @@
+     return S_OK;
+ }
+ 
++/* A type library is needed for every new proxy and stub. Keep the ones that were used last, newest
++ * first, because loading a large one takes a long time.
++ */
++static struct cached_typelib
++{
++    ITypeLib *typelib;
++    WCHAR *module;
++    FILETIME time;
++    DWORD size;
++} typelib_cache[8];
++static SRWLOCK typelib_cache_lock = SRWLOCK_INIT;
++
++static ITypeLib *get_cached_typelib(const WCHAR *module, const WIN32_FILE_ATTRIBUTE_DATA *data)
++{
++    struct cached_typelib entry;
++    ITypeLib *typelib = NULL;
++    unsigned int i;
++
++    AcquireSRWLockExclusive(&typelib_cache_lock);
++    for (i = 0; i < ARRAY_SIZE(typelib_cache) && typelib_cache[i].typelib; i++)
++    {
++        if (wcsicmp(typelib_cache[i].module, module)) continue;
++        entry = typelib_cache[i];
++        /* cache_typelib() replaces the entry if the file was changed */
++        if (entry.size != data->nFileSizeLow || CompareFileTime(&entry.time, &data->ftLastWriteTime)) break;
++        memmove(&typelib_cache[1], &typelib_cache[0], i * sizeof(*typelib_cache));
++        typelib_cache[0] = entry;
++        typelib = entry.typelib;
++        ITypeLib_AddRef(typelib);
++        break;
++    }
++    ReleaseSRWLockExclusive(&typelib_cache_lock);
++    return typelib;
++}
++
++static void cache_typelib(const WCHAR *module, const WIN32_FILE_ATTRIBUTE_DATA *data, ITypeLib *typelib)
++{
++    struct cached_typelib entry, old;
++    unsigned int i;
++
++    if (!(entry.module = wcsdup(module))) return;
++    entry.typelib = typelib;
++    entry.time = data->ftLastWriteTime;
++    entry.size = data->nFileSizeLow;
++    ITypeLib_AddRef(typelib);
++
++    AcquireSRWLockExclusive(&typelib_cache_lock);
++    for (i = 0; i < ARRAY_SIZE(typelib_cache) - 1 && typelib_cache[i].typelib; i++)
++        if (!wcsicmp(typelib_cache[i].module, module)) break;
++    old = typelib_cache[i];
++    memmove(&typelib_cache[1], &typelib_cache[0], i * sizeof(*typelib_cache));
++    typelib_cache[0] = entry;
++    ReleaseSRWLockExclusive(&typelib_cache_lock);
++
++    if (old.typelib) ITypeLib_Release(old.typelib);
++    free(old.module);
++}
++
+ static HRESULT get_typeinfo_for_iid(REFIID iid, ITypeInfo **typeinfo)
+ {
++    WIN32_FILE_ATTRIBUTE_DATA data;
+     WCHAR module[MAX_PATH];
+     ITypeLib *typelib;
++    BOOL is_file;
+     HRESULT hr;
+ 
+     *typeinfo = NULL;
+@@ -907,10 +967,16 @@
+             return hr;
+     }
+ 
+-    hr = LoadTypeLib(module, &typelib);
+-    if (hr != S_OK) {
+-        ERR("Failed to load typelib for %s, but it should be there.\n", debugstr_guid(iid));
+-        return hr;
++    /* this fails if the path has the index of a resource at the end */
++    is_file = GetFileAttributesExW(module, GetFileExInfoStandard, &data);
++    if (!is_file || !(typelib = get_cached_typelib(module, &data)))
++    {
++        hr = LoadTypeLib(module, &typelib);
++        if (hr != S_OK) {
++            ERR("Failed to load typelib for %s, but it should be there.\n", debugstr_guid(iid));
++            return hr;
++        }
++        if (is_file) cache_typelib(module, &data, typelib);
+     }
+ 
+     hr = ITypeLib_GetTypeInfoOfGuid(typelib, iid, typeinfo);

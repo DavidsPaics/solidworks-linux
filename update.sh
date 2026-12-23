@@ -66,6 +66,7 @@ if [[ $PULL == 1 ]]; then
         if [[ $DEPS == 1 ]] && ! git -C "$REPO" diff --quiet "$old" "$new" -- scripts/00-install-deps.sh; then
             step "system packages"
             "$REPO/scripts/00-install-deps.sh"
+            swl_note_restart
         fi
         exec "$REPO/update.sh" --no-pull   # continue with the new version of this script
     fi

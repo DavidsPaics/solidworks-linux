@@ -94,6 +94,8 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0093 | winex11 | SOLIDWORKS covers the whole screen, and after a menu was closed it no longer reacts to the mouse | Wine keeps the pointer inside a window that covers the whole screen. It puts an invisible window on top and grabs the pointer for it. A standard menu takes that grab over, and Wine released it when the menu closed, but the invisible window stayed and swallowed all input. Wine now gives the grab back to it. This happens only without a visible panel, for example on a test display, and only after a dialog. Test: `tests/native/menuclip.c` (needs real clicks) |
 | 0095 | win32u | After switching to another window and back, the number field of a new line or rectangle no longer has the focus | The field calls `SetFocus` on itself when it loses the focus. Wine refused that while another program was in front. On Windows it works: the program remembers the field, and it has the focus again when the user comes back. Compared with Windows, message by message. Test: `tests/native/bgfocus.c` |
 | 0096 | winex11 | After switching to another window and back, SOLIDWORKS ignores Esc and every other key until the next switch | Patch 0003 refuses the focus for popups without a title bar. SOLIDWORKS draws its title bar itself, so its main window has no `WS_CAPTION` either and was refused too. The desktop showed the window as active, but the keys went nowhere. The rule now applies only to `WS_POPUP` windows, and only while another Wine window is in front |
+| 0097 | oleaut32 | Programs that use the SOLIDWORKS API from outside wait about 0.7 seconds for every new object | To pass an object to another process, COM needs the type library of its interface. Wine loaded and parsed the library again for each object (`sldworks.tlb` has 2 MB). It now keeps the last eight. `LoadTypeLib` also checks that the file of a library in use wasn't changed. Test: `tests/native/typelibcache.c` |
+| 0098 | rpcrt4 | A dome on several faces gets a rebuild error and disappears | SOLIDWORKS leaves the surface to its helper program `sldsurfacing.exe` and talks to it through COM. Its type library doesn't say for any parameter whether it goes in or comes out. Wine took them all for [in], so the results never came back. Pointers without a direction are now passed both ways. Test: `tests/native/nodirection.c` |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 
@@ -218,6 +220,7 @@ and `SWRegTlb` tables, because SOLIDWORKS' own `SWRegistration` action fails par
   assemblies with the 32-bit RegAsm.
 - Windows Installer supplies the installed paths for component IDs, including custom destinations.
   Unselected components are skipped even when another copy of their DLL exists in the prefix.
+- Entries with an install condition that is always false (`0 and ...`: three Hoops files) are left out.
 - Type libraries for win64 as well (the MSI registers them for win32 only). The script builds
   `scripts/swregister-helper.c` with the 64-bit MinGW compiler for component lookup and type-library
   registration.

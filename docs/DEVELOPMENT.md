@@ -525,6 +525,15 @@ on `+event` with warnings and look for "Ignoring window ... WM_TAKE_FOCUS" (patc
 After such a switch the status bar says "(Locked Focus)" if a line was being drawn. That is SOLIDWORKS' own
 state. It also appears when Esc works.
 
+### Surfaces that SOLIDWORKS doesn't compute itself
+
+Domes on several faces come from `surfacing/sldsurfacing.exe`, a COM server with CATIA's geometry
+kernel. SOLIDWORKS starts it once and keeps the connection. If you end the server, SOLIDWORKS doesn't start it
+again. To trace it, start it by hand with `-Embedding` before SOLIDWORKS; SOLIDWORKS then uses that one.
+
+A round face alone doesn't need the server: SOLIDWORKS makes a sphere with Parasolid. So test
+with two faces.
+
 ### Measure dialog
 
 The Measure box opens collapsed (406×40: toolbar and selection box) as on Windows. The ⌄ button at

@@ -87,7 +87,9 @@ media_complete() {  # check the core MSI's external cabinets and Spatial archive
 
 if [[ $DEPS == 1 ]]; then
     step "1/7 system packages"
+    ! command -v pacman >/dev/null || swl_log "on Arch this updates the whole system too"
     "$REPO/scripts/00-install-deps.sh"
+    swl_note_restart
 fi
 
 needs_install=0
@@ -266,3 +268,4 @@ choose the units and dimension standard for the default templates.
 The selected installation files can be deleted once you no longer need to reinstall.
 Media directory: ${MEDIA:-not selected in this run}
 EOF
+[[ $DEPS == 0 ]] || swl_note_restart   # the first note is far above by now
