@@ -93,7 +93,7 @@ which add-ins work.
 ## eDrawings doesn't start, or its licence text is blank
 
 If eDrawings reports that it cannot load `PresentationFramework.Aero2`, close the apps using the
-prefix and run `scripts/03-setup-prefix.sh` again. It restores the theme assembly from the .NET
+prefix and run `./update.sh`. It restores the theme assembly from the .NET
 Framework 4.8 installer in the winetricks cache when that file and `7z` are available.
 
 If the licence text is blank when eDrawings first starts, use `bin/solidworks --edrawings` with a
