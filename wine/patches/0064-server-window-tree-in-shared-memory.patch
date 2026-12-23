@@ -1,0 +1,242 @@
+Subject: server, win32u: Read window siblings and children from shared memory
+
+GetWindow() asked the wineserver for every step through the window tree, which takes about 5 us and a
+switch to another process. On Windows it only reads memory.
+
+SOLIDWORKS walks through all its windows very often: about 39,000 calls for a new part, 34,000 while the
+mouse crosses the model once and 7,000 per second while idle. That was most of its wineserver requests.
+
+Keep the links in the shared window object, update them wherever the Z-order lists change, and read them
+in GetWindow().
+
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -816,6 +816,44 @@
+     return old_parent;
+ }
+ 
++/* read a Z-order link from shared memory */
++static BOOL get_shared_window_relative( HWND hwnd, UINT rel, HWND *ret )
++{
++    struct object_lock lock = OBJECT_LOCK_INIT;
++    const window_shm_t *window_shm = NULL;
++    user_handle_t handle = 0;
++    NTSTATUS status;
++
++    switch (rel)
++    {
++    case GW_HWNDFIRST:
++    case GW_HWNDLAST:
++        if (!(hwnd = NtUserGetAncestor( hwnd, GA_PARENT ))) return FALSE;
++        break;
++    case GW_HWNDNEXT:
++    case GW_HWNDPREV:
++    case GW_CHILD:
++        break;
++    default:
++        return FALSE;
++    }
++
++    while ((status = get_shared_window( hwnd, &lock, &window_shm )) == STATUS_PENDING)
++    {
++        switch (rel)
++        {
++        case GW_HWNDFIRST:
++        case GW_CHILD:     handle = window_shm->first_child; break;
++        case GW_HWNDLAST:  handle = window_shm->last_child; break;
++        case GW_HWNDNEXT:  handle = window_shm->next_sibling; break;
++        case GW_HWNDPREV:  handle = window_shm->prev_sibling; break;
++        }
++    }
++    if (status) return FALSE;  /* let the server set the error */
++    *ret = wine_server_ptr_handle( handle );
++    return TRUE;
++}
++
+ /* see GetWindow */
+ HWND get_window_relative( HWND hwnd, UINT rel )
+ {
+@@ -859,6 +897,7 @@
+         }
+         /* else fall through to server call */
+     }
++    else if (get_shared_window_relative( hwnd, rel, &retval )) return retval;
+ 
+     SERVER_START_REQ( get_window_tree )
+     {
+diff --git a/include/wine/server_protocol.h b/include/wine/server_protocol.h
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -1094,6 +1094,10 @@
+     struct ratio         scale;
+     data_size_t          private_size;
+     data_size_t          extra_size;
++    user_handle_t        next_sibling;
++    user_handle_t        prev_sibling;
++    user_handle_t        first_child;
++    user_handle_t        last_child;
+     struct window_info   info;
+     char                 extra[];
+ } window_shm_t;
+@@ -7225,6 +7229,6 @@
+     struct alpc_create_port_reply alpc_create_port_reply;
+ };
+ 
+-#define SERVER_PROTOCOL_VERSION 988
++#define SERVER_PROTOCOL_VERSION 989
+ 
+ #endif /* __WINE_WINE_SERVER_PROTOCOL_H */
+diff --git a/server/protocol.def b/server/protocol.def
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -1110,6 +1110,10 @@
+     struct ratio         scale;            /* scale ratio of the window monitor */
+     data_size_t          private_size;     /* length of private extra bytes range */
+     data_size_t          extra_size;       /* size of the extra info */
++    user_handle_t        next_sibling;     /* next sibling in Z-order */
++    user_handle_t        prev_sibling;     /* previous sibling in Z-order */
++    user_handle_t        first_child;      /* first child in Z-order */
++    user_handle_t        last_child;       /* last child in Z-order */
+     struct window_info   info;             /* window info (GWLP_*) */
+     char                 extra[];          /* extra bytes storage */
+ } window_shm_t;
+diff --git a/server/window.c b/server/window.c
+--- a/server/window.c
++++ b/server/window.c
+@@ -145,6 +145,7 @@
+ 
+     if (win->parent)
+     {
++        assert( !win->is_linked );
+         list_remove( &win->entry );
+         release_object( win->parent );
+     }
+@@ -375,6 +376,68 @@
+     return NTUSER_DPI_CONTEXT_GET_DPI( win->shared->dpi_context );
+ }
+ 
++/* update the Z-order links of a window in shared memory */
++static void update_shared_links( struct window *win )
++{
++    struct window *next = NULL, *prev = NULL, *first = get_first_child( win ), *last = get_last_child( win );
++    user_handle_t next_sibling, prev_sibling, first_child, last_child;
++
++    if (win->parent && win->is_linked)
++    {
++        next = get_next_window( win );
++        prev = get_prev_window( win );
++    }
++    next_sibling = next ? next->handle : 0;
++    prev_sibling = prev ? prev->handle : 0;
++    first_child  = first ? first->handle : 0;
++    last_child   = last ? last->handle : 0;
++
++    if (win->shared->next_sibling == next_sibling && win->shared->prev_sibling == prev_sibling &&
++        win->shared->first_child == first_child && win->shared->last_child == last_child) return;
++
++    SHARED_WRITE_BEGIN( win->shared, window_shm_t )
++    {
++        shared->next_sibling = next_sibling;
++        shared->prev_sibling = prev_sibling;
++        shared->first_child  = first_child;
++        shared->last_child   = last_child;
++    }
++    SHARED_WRITE_END;
++}
++
++/* update the shared links of a window that was added to its parent's Z-order list, and of its neighbors */
++static void update_linked_window( struct window *win )
++{
++    struct window *next = get_next_window( win ), *prev = get_prev_window( win );
++
++    update_shared_links( win );
++    if (next) update_shared_links( next );
++    if (prev) update_shared_links( prev );
++    update_shared_links( win->parent );
++}
++
++/* remove a window from the list of its current parent */
++static void unlink_window( struct window *win )
++{
++    struct window *next = NULL, *prev = NULL;
++    bool was_linked = win->is_linked;
++
++    if (was_linked)
++    {
++        next = get_next_window( win );
++        prev = get_prev_window( win );
++    }
++    list_remove( &win->entry );
++    list_init( &win->entry );
++    win->is_linked = 0;
++
++    if (!was_linked) return;
++    update_shared_links( win );
++    if (next) update_shared_links( next );
++    if (prev) update_shared_links( prev );
++    update_shared_links( win->parent );
++}
++
+ /* link a window at the right place in the siblings list */
+ static int link_window( struct window *win, struct window *previous )
+ {
+@@ -389,7 +452,7 @@
+     }
+ 
+     old_prev = win->is_linked ? win->entry.prev : NULL;
+-    list_remove( &win->entry );  /* unlink it from the previous location */
++    unlink_window( win );  /* unlink it from the previous location */
+ 
+     if (previous == WINPTR_BOTTOM)
+     {
+@@ -439,6 +502,7 @@
+     SHARED_WRITE_END;
+ 
+     win->is_linked = 1;
++    update_linked_window( win );
+     return old_prev != win->entry.prev;
+ }
+ 
+@@ -511,6 +575,7 @@
+         struct thread *parent_thread = get_parent_input_thread( win, parent );
+ 
+         if (parent_thread != get_parent_input_thread( win, win->parent )) detach_window_input( win->parent_input );
++        unlink_window( win );  /* while the previous parent is still there */
+         if (win->parent) release_object( win->parent );
+         win->parent = (struct window *)grab_object( parent );
+         attach_parent_thread( win, parent_thread );
+@@ -524,9 +589,8 @@
+     }
+     else  /* move it to parent unlinked list */
+     {
+-        list_remove( &win->entry );  /* unlink it from the previous location */
++        unlink_window( win );  /* unlink it from the previous location */
+         list_add_head( &win->parent->unlinked, &win->entry );
+-        win->is_linked = 0;
+         win->is_orphan = 1;
+     }
+     return 1;
+@@ -785,6 +849,10 @@
+         shared->dpi             = dpi;
+         shared->scale           = scale;
+         shared->extra_size      = extra_size;
++        shared->next_sibling    = 0;
++        shared->prev_sibling    = 0;
++        shared->first_child     = 0;
++        shared->last_child      = 0;
+         memset( (void *)shared->extra, 0, extra_size );
+     }
+     SHARED_WRITE_END;
+@@ -3252,8 +3320,10 @@
+         /* making sure to not violate the topmost rule */
+         if (!is_topmost( ptr ) || is_topmost( win ))
+         {
+-            list_remove( &win->entry );
++            unlink_window( win );
+             list_add_before( &ptr->entry, &win->entry );
++            win->is_linked = 1;
++            update_linked_window( win );
+         }
+         break;
+     }
