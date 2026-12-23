@@ -519,9 +519,8 @@ restart:
 
 The Measure box opens collapsed (406×40: toolbar and selection box) as on Windows. The ⌄ button at
 the right end of its toolbar expands it to show the selection list and the results. Before patches
-0041 and 0042 that button was invisible, so results were only visible in the status bar. Still open:
-SOLIDWORKS creates the toolbars at y = −12, so the top 8 pixels of the icons are cut off. The
-Windows layout of this row hasn't been compared yet.
+0041 and 0042 that button was invisible, so results were only visible in the status bar. SOLIDWORKS
+creates the toolbars at y = −12 and relies on Windows moving them down to −2 (patch 0092).
 
 Minimizing the Measure window with KWin's title bar button hid it for good before patch 0039
 (KWin offers minimize on every window). A Measure window left open when SOLIDWORKS exits is
