@@ -1,7 +1,7 @@
 # Status
 
 What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0072`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+patches `0001`–`0073`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -62,6 +62,7 @@ SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work; see [Add-ins](#add-i
 | Problem | Fix |
 |---|---|
 | The first document of a session took 11 seconds to open, now 6 | Patches 0071 and 0072; the launcher removes icons that crashed sessions left behind |
+| Page Setup said "Invalid parameter." and had no paper sizes | Patch 0073 |
 | SOLIDWORKS froze for good when a part file was dropped on an open part | Patch 0070 |
 | Text was measured wider than it was drawn: gaps in values, labels off center, wrong underlines | Patches 0066 and 0067 |
 | A black line beside the arrow of the large tooltips | Patch 0068 |
