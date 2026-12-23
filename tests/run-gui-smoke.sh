@@ -98,6 +98,7 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o toolbarerase.exe "$repo/tests/native/toolbarerase.c" -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o deferbits.exe "$repo/tests/native/deferbits.c" -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o docopen.exe "$repo/tests/native/docopen.c" -lole32 -loleaut32 -luuid
+    x86_64-w64-mingw32-gcc -O2 -Wall -o sharedname.exe "$repo/tests/native/sharedname.c" -lole32 -loleaut32 -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o comstale.exe "$repo/tests/native/comstale.c" -lole32 -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o siblingshow.exe "$repo/tests/native/siblingshow.c" -lcomctl32 -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o ownerthread.exe "$repo/tests/native/ownerthread.c" -luser32
@@ -133,6 +134,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 30s "$1" ./toolbarerase.exe
         timeout --kill-after=3s 30s "$1" ./deferbits.exe
         timeout --kill-after=3s 60s "$1" ./docopen.exe
+        timeout --kill-after=3s 60s "$1" ./sharedname.exe
         timeout --kill-after=3s 60s "$1" ./comstale.exe
         timeout --kill-after=3s 60s "$1" ./siblingshow.exe
         timeout --kill-after=3s 60s "$1" ./ownerthread.exe

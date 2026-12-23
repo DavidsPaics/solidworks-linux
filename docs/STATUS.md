@@ -1,7 +1,7 @@
 # Status
 
 What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0086` and `0090`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+patches `0001`–`0087` and `0090`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -69,6 +69,7 @@ Linux container.
 | SOLIDWORKS CAM reported "an issue with SQLite Database Engine" | Patches 0083 and 0084 |
 | SOLIDWORKS CAM: the simulation of a toolpath showed neither the tool nor the removed material | Patch 0085 |
 | The panel of the 3DEXPERIENCE Marketplace stayed white | Patch 0086 |
+| SOLIDWORKS Resources: the entry in "Subscription Services" had no text | Patch 0087 |
 | The 3DEXPERIENCE Marketplace could not be installed (msiexec 1627) | Patch 0082 and a change in `scripts/03b` |
 | Page Setup said "Invalid parameter." and had no paper sizes | Patch 0073 |
 | SOLIDWORKS froze for good when a part file was dropped on an open part | Patch 0070 |

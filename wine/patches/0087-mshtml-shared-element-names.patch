@@ -1,0 +1,165 @@
+mshtml: Return all elements for a name that several elements share.
+
+In document modes before IE 9, collection.NAME returns a collection if several elements have
+that id or name, like the item method. mshtml always returned the first element.
+
+The SOLIDWORKS Resources page of the Task Pane has two elements with the id
+IDS_WELCOME_SUBSCRSERVICES, the heading and the link below it. Its script fills all elements of
+document.all.IDS_WELCOME_SUBSCRSERVICES, so the link had an icon but no text.
+
+Such a name gets its own DISPID after those of the elements. IE 9 and later modes are unchanged.
+
+diff --git a/dlls/mshtml/htmlelemcol.c b/dlls/mshtml/htmlelemcol.c
+--- a/dlls/mshtml/htmlelemcol.c
++++ b/dlls/mshtml/htmlelemcol.c
+@@ -37,6 +37,10 @@
+ 
+     HTMLElement **elems;
+     DWORD len;
++
++    /* names that belong to more than one element, their DISPIDs follow those of the elements */
++    WCHAR **shared_names;
++    DWORD shared_names_cnt;
+ } HTMLElementCollection;
+ 
+ typedef struct {
+@@ -365,10 +369,71 @@
+ static void HTMLElementCollection_destructor(DispatchEx *dispex)
+ {
+     HTMLElementCollection *This = impl_from_DispatchEx(dispex);
++    DWORD i;
++
++    for(i = 0; i < This->shared_names_cnt; i++)
++        free(This->shared_names[i]);
++    free(This->shared_names);
+     free(This);
+ }
+ 
+ #define DISPID_ELEMCOL_0 MSHTML_DISPID_CUSTOM_MIN
++
++static BOOL is_elem_id_or_name(HTMLElement *elem, const WCHAR *name)
++{
++    return is_elem_id(elem, name) || is_elem_name(elem, name);
++}
++
++static HRESULT get_shared_name_dispid(HTMLElementCollection *This, const WCHAR *name, DISPID *dispid)
++{
++    WCHAR **names;
++    DWORD i;
++
++    for(i = 0; i < This->shared_names_cnt; i++) {
++        if(!wcscmp(This->shared_names[i], name))
++            break;
++    }
++
++    if(i == This->shared_names_cnt) {
++        if(!(names = realloc(This->shared_names, (i + 1) * sizeof(*names))))
++            return E_OUTOFMEMORY;
++        This->shared_names = names;
++        if(!(names[i] = wcsdup(name)))
++            return E_OUTOFMEMORY;
++        This->shared_names_cnt++;
++    }
++
++    *dispid = DISPID_ELEMCOL_0 + This->len + i;
++    return S_OK;
++}
++
++static HRESULT get_shared_name_elems(HTMLElementCollection *This, const WCHAR *name, IDispatch **ret)
++{
++    elem_vector_t buf = {NULL, 0, 8};
++    IHTMLElementCollection *col;
++    DWORD i;
++
++    if(!(buf.buf = malloc(buf.size * sizeof(*buf.buf))))
++        return E_OUTOFMEMORY;
++
++    for(i = 0; i < This->len; i++) {
++        if(is_elem_id_or_name(This->elems[i], name)) {
++            node_addref(&This->elems[i]->node);
++            elem_vector_add(&buf, This->elems[i]);
++        }
++    }
++    elem_vector_normalize(&buf);
++
++    if(!(col = HTMLElementCollection_Create(buf.buf, buf.len, &This->dispex))) {
++        for(i = 0; i < buf.len; i++)
++            node_release(&buf.buf[i]->node);
++        free(buf.buf);
++        return E_OUTOFMEMORY;
++    }
++
++    *ret = (IDispatch*)col;
++    return S_OK;
++}
+ 
+ static HRESULT HTMLElementCollection_get_dispid(DispatchEx *dispex, const WCHAR *name, DWORD flags, DISPID *dispid)
+ {
+@@ -385,9 +450,18 @@
+     if(*ptr) {
+         /* the name contains alpha characters, so search by name & id */
+         for(idx = 0; idx < This->len; ++idx) {
+-            if(is_elem_id(This->elems[idx], name) ||
+-                    is_elem_name(This->elems[idx], name))
++            if(is_elem_id_or_name(This->elems[idx], name))
+                 break;
++        }
++
++        /* old document modes return all the elements if there are more of them, like the item method */
++        if(dispex_compat_mode(&This->dispex) < COMPAT_MODE_IE9) {
++            DWORD next;
++
++            for(next = idx + 1; next < This->len; next++) {
++                if(is_elem_id_or_name(This->elems[next], name))
++                    return get_shared_name_dispid(This, name, dispid);
++            }
+         }
+     }
+ 
+@@ -399,6 +473,18 @@
+     return S_OK;
+ }
+ 
++static HRESULT HTMLElementCollection_get_prop_desc(DispatchEx *dispex, DISPID id, struct property_info *desc)
++{
++    HTMLElementCollection *This = impl_from_DispatchEx(dispex);
++    DWORD idx = id - DISPID_ELEMCOL_0;
++    HRESULT hres;
++
++    hres = dispex_index_prop_desc(dispex, id, desc);
++    if(SUCCEEDED(hres) && idx >= This->len && idx - This->len < This->shared_names_cnt)
++        desc->name = This->shared_names[idx - This->len];
++    return hres;
++}
++
+ static HRESULT HTMLElementCollection_invoke(DispatchEx *dispex, DISPID id, LCID lcid, WORD flags, DISPPARAMS *params,
+         VARIANT *res, EXCEPINFO *ei, IServiceProvider *caller)
+ {
+@@ -408,11 +494,17 @@
+     TRACE("(%p)->(%lx %lx %x %p %p %p %p)\n", This, id, lcid, flags, params, res, ei, caller);
+ 
+     idx = id - DISPID_ELEMCOL_0;
+-    if(idx >= This->len)
++    if(idx >= This->len && idx - This->len >= This->shared_names_cnt)
+         return DISP_E_MEMBERNOTFOUND;
+ 
+     switch(flags) {
+     case DISPATCH_PROPERTYGET:
++        if(idx >= This->len) {
++            HRESULT hres = get_shared_name_elems(This, This->shared_names[idx - This->len], &V_DISPATCH(res));
++            if(SUCCEEDED(hres))
++                V_VT(res) = VT_DISPATCH;
++            return hres;
++        }
+         V_VT(res) = VT_DISPATCH;
+         V_DISPATCH(res) = (IDispatch*)&This->elems[idx]->IHTMLElement_iface;
+         IHTMLElement_AddRef(&This->elems[idx]->IHTMLElement_iface);
+@@ -447,7 +539,7 @@
+     .traverse         = HTMLElementCollection_traverse,
+     .unlink           = HTMLElementCollection_unlink,
+     .get_dispid       = HTMLElementCollection_get_dispid,
+-    .get_prop_desc    = dispex_index_prop_desc,
++    .get_prop_desc    = HTMLElementCollection_get_prop_desc,
+     .invoke           = HTMLElementCollection_invoke,
+     .collection_len   = HTMLElementCollection_collection_len,
+     .collection_item  = HTMLElementCollection_collection_item,
