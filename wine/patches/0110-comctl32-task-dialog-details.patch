@@ -1,0 +1,18 @@
+comctl32: Redraw a task dialog after its details were opened or closed.
+
+The controls are moved one after the other. When a command link moves down, it covers the top of the next
+one, and that one then takes the covered part along. In the question "Save modified documents" of
+SOLIDWORKS, the frame of "Don't Save" was only a thin strip after a click on "See details".
+
+diff --git a/dlls/comctl32_v6/taskdialog.c b/dlls/comctl32_v6/taskdialog.c
+--- a/dlls/comctl32_v6/taskdialog.c
++++ b/dlls/comctl32_v6/taskdialog.c
+@@ -310,6 +310,8 @@
+     if (hwnd && hwnd == dialog_info->expando_button)
+     {
+         taskdialog_toggle_expando_control(dialog_info);
++        /* The controls were moved one after the other. Each took along what the one above had already drawn over it. */
++        RedrawWindow(dialog_info->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+         taskdialog_notify(dialog_info, TDN_EXPANDO_BUTTON_CLICKED, dialog_info->expanded, 0);
+         return;
+     }

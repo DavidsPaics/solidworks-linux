@@ -111,6 +111,7 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o nodirection.exe "$repo/tests/native/nodirection.c" -loleaut32 -lole32 -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o comstale.exe "$repo/tests/native/comstale.c" -lole32 -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o siblingshow.exe "$repo/tests/native/siblingshow.c" -lcomctl32 -lgdi32 -luser32
+    x86_64-w64-mingw32-gcc -O2 -Wall -D_WIN32_WINNT=0x0601 -o taskdlg.exe "$repo/tests/native/taskdlg.c" -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o ownerthread.exe "$repo/tests/native/ownerthread.c" -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o glbusy.exe "$repo/tests/native/glbusy.c" -lopengl32 -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o msvcenc.exe "$repo/tests/native/msvcenc.c" -lmsvfw32 -lavifil32 -lole32
@@ -162,6 +163,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 30s "$1" ./nodirection.exe
         timeout --kill-after=3s 60s "$1" ./comstale.exe
         timeout --kill-after=3s 60s "$1" ./siblingshow.exe
+        timeout --kill-after=3s 60s "$1" ./taskdlg.exe
         timeout --kill-after=3s 60s "$1" ./ownerthread.exe
         timeout --kill-after=3s 60s "$1" ./glbusy.exe
         timeout --kill-after=3s 120s "$1" ./msvcenc.exe

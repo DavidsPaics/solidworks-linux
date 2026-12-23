@@ -1,0 +1,62 @@
+comctl32: Treat an empty text in a task dialog like a missing one.
+
+SOLIDWORKS passes empty details and an empty footer for its question "Save modified documents". Wine
+then showed a "See details" button that opens an empty line. Windows shows no button, and gives the
+dialog the same size as without these texts.
+
+diff --git a/dlls/comctl32_v6/taskdialog.c b/dlls/comctl32_v6/taskdialog.c
+--- a/dlls/comctl32_v6/taskdialog.c
++++ b/dlls/comctl32_v6/taskdialog.c
+@@ -343,6 +343,12 @@
+         EndDialog(dialog_info->hwnd, command_id);
+ }
+ 
++/* Windows treats an empty text like a missing one */
++static BOOL taskdialog_has_text(const WCHAR *text)
++{
++    return text && (IS_INTRESOURCE(text) || *text);
++}
++
+ static WCHAR *taskdialog_gettext(struct taskdialog_info *dialog_info, BOOL user_resource, const WCHAR *text)
+ {
+     const WCHAR *textW = NULL;
+@@ -683,7 +689,7 @@
+ {
+     const TASKDIALOGCONFIG *taskconfig = dialog_info->taskconfig;
+ 
+-    if (!taskconfig->pszExpandedInformation) return;
++    if (!taskdialog_has_text(taskconfig->pszExpandedInformation)) return;
+ 
+     dialog_info->expanded = taskconfig->dwFlags & TDF_EXPANDED_BY_DEFAULT;
+     dialog_info->expanded_info = taskdialog_create_label(dialog_info, taskconfig->pszExpandedInformation,
+@@ -696,7 +702,7 @@
+     const TASKDIALOGCONFIG *taskconfig = dialog_info->taskconfig;
+     const WCHAR *textW;
+ 
+-    if (!taskconfig->pszExpandedInformation) return;
++    if (!taskdialog_has_text(taskconfig->pszExpandedInformation)) return;
+ 
+     if (!taskconfig->pszCollapsedControlText && !taskconfig->pszExpandedControlText)
+     {
+@@ -729,7 +735,7 @@
+     /* TDF_VERIFICATION_FLAG_CHECKED works even if pszVerificationText is not set */
+     if (taskconfig->dwFlags & TDF_VERIFICATION_FLAG_CHECKED) dialog_info->verification_checked = TRUE;
+ 
+-    if (!taskconfig->pszVerificationText) return;
++    if (!taskdialog_has_text(taskconfig->pszVerificationText)) return;
+ 
+     textW = taskdialog_gettext(dialog_info, TRUE, taskconfig->pszVerificationText);
+     dialog_info->verification_box = CreateWindowW(WC_BUTTONW, textW, style, 0, 0, 0, 0, dialog_info->hwnd, 0, 0, 0);
+@@ -845,6 +851,12 @@
+     SIZE size;
+ 
+     if (!hwnd) return;
++
++    if (!GetWindowTextLengthW(hwnd))
++    {
++        SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOZORDER);
++        return;
++    }
+ 
+     x = start_x + dialog_info->m.h_spacing;
+     y = *dialog_height + dialog_info->m.v_spacing;
