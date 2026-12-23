@@ -352,6 +352,25 @@ The untouched package failed as well, because `DllRegisterServer` of the add-in 
 the DLL, replaces the extension with `TLB` and loads that file. Wine gave the two files unrelated short names.
 Patch 0082 fixes this; `tests/native/test_short_names.c` checks it.
 
+### Pages in SOLIDWORKS' panels
+
+Several panels, such as the 3DEXPERIENCE Marketplace and the sign-in window, are pages in a Chromium (CEF) that
+runs inside `SLDWORKS.exe`. SOLIDWORKS passes its command line on to it, so the DevTools can be opened:
+
+```bash
+bin/solidworks --remote-debugging-port=9333
+$SWL_DATA/venv/bin/python tests/cdp.py --port 9333 list
+```
+
+Any program on the computer can read the pages through this port, including a signed-in one. Use it only while
+nobody is signed in, and close SOLIDWORKS afterwards.
+
+Add-ins give objects to a page by name (`AddJSHandler` in `SWCEFComWrapper.dll`). `swCefSubProc.exe`, the process of
+the page, receives the object as an `IDispatch` and creates one JavaScript function for each method that
+`GetTypeInfo` lists. If an object is missing in a page (`typeof sw3DPrintConnector` is `"undefined"`), check that
+call first. For .NET objects it needs a complete `ICreateTypeInfo2` in `oleaut32`: .NET describes them with a type
+library that it builds in memory. `WINEDEBUG=fixme+ole` shows stubs that are in its way.
+
 ### The newer renderer and its pixel format
 
 With "Use Performance Pipeline 2020" on, the graphics area stayed empty. `WINEDEBUG=+wgl,+opengl` showed
