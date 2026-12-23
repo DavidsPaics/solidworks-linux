@@ -201,6 +201,7 @@ swl_gl_identity() { :; }
 swl_gst_registry() { :; }
 swl_realview() { :; }
 swl_sw_settings() { :; }
+swl_remove_old_icons() { :; }
 swl_log() { :; }
 swl_die() { echo "$*" >&2; exit 1; }
 ''')

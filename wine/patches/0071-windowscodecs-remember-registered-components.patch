@@ -1,0 +1,443 @@
+Subject: windowscodecs: Don't search the registry again for every picture
+
+Creating a decoder or a metadata reader enumerated the registry keys of all registered components and read the
+vendor and format of each of them. GDI+ does that several times for every PNG file: 230 wineserver round trips
+and 0.75 ms for a 24x24 pixel icon with some text blocks.
+
+SOLIDWORKS loads thousands of icons when it opens the first document. That took 4 of 11 seconds.
+
+Keep the CLSIDs of each category and read them again only after the last write time or the number of subkeys of
+the category's Instance key has changed, so a component that is registered later is still found at once. Read
+vendor and format when the component info is created, like the patterns already are.
+
+diff --git a/dlls/windowscodecs/info.c b/dlls/windowscodecs/info.c
+--- a/dlls/windowscodecs/info.c
++++ b/dlls/windowscodecs/info.c
+@@ -39,16 +39,22 @@
+     LONG ref;
+     CLSID clsid;
+     HKEY classkey;
++    HRESULT vendor_hr, format_hr;
++    GUID vendor, format; /* Compared for every component when a codec or metadata handler is searched. */
+     struct wine_rb_entry entry;
+ } ComponentInfo;
+ 
++static HRESULT read_guid_value(HKEY classkey, LPCWSTR value, GUID *result);
++
+ static void component_info_init(ComponentInfo *object, HKEY classkey,
+-        REFGUID clsid, const IWICComponentInfoVtbl *vtbl)
++        REFGUID clsid, const WCHAR *format_name, const IWICComponentInfoVtbl *vtbl)
+ {
+     object->IWICComponentInfo_iface.lpVtbl = vtbl;
+     object->ref = 1;
+     object->classkey = classkey;
+     object->clsid = *clsid;
++    object->vendor_hr = read_guid_value(classkey, L"Vendor", &object->vendor);
++    object->format_hr = format_name ? read_guid_value(classkey, format_name, &object->format) : E_FAIL;
+ }
+ 
+ static void component_info_cleanup(ComponentInfo *info)
+@@ -86,32 +92,48 @@
+     return HRESULT_FROM_WIN32(ret);
+ }
+ 
+-static HRESULT ComponentInfo_GetGUIDValue(ComponentInfo *info, LPCWSTR value,
+-    GUID *result)
++static HRESULT read_guid_value(HKEY classkey, LPCWSTR value, GUID *result)
+ {
+     LONG ret;
+     WCHAR guid_string[39];
+     DWORD cbdata = sizeof(guid_string);
+     HRESULT hr;
+ 
++    ret = RegGetValueW(classkey, NULL, value, RRF_RT_REG_SZ|RRF_NOEXPAND, NULL,
++        guid_string, &cbdata);
++
++    if (ret != ERROR_SUCCESS)
++        return HRESULT_FROM_WIN32(ret);
++
++    if (cbdata < sizeof(guid_string))
++    {
++        ERR("incomplete GUID value\n");
++        return E_FAIL;
++    }
++
++    hr = CLSIDFromString(guid_string, result);
++
++    return hr;
++}
++
++static HRESULT ComponentInfo_GetVendor(ComponentInfo *info, GUID *result)
++{
+     if (!result)
+         return E_INVALIDARG;
+ 
+-    ret = RegGetValueW(info->classkey, NULL, value, RRF_RT_REG_SZ|RRF_NOEXPAND, NULL,
+-        guid_string, &cbdata);
+-
+-    if (ret != ERROR_SUCCESS)
+-        return HRESULT_FROM_WIN32(ret);
+-
+-    if (cbdata < sizeof(guid_string))
+-    {
+-        ERR("incomplete GUID value\n");
+-        return E_FAIL;
+-    }
+-
+-    hr = CLSIDFromString(guid_string, result);
+-
+-    return hr;
++    if (SUCCEEDED(info->vendor_hr))
++        *result = info->vendor;
++    return info->vendor_hr;
++}
++
++static HRESULT ComponentInfo_GetFormat(ComponentInfo *info, GUID *result)
++{
++    if (!result)
++        return E_INVALIDARG;
++
++    if (SUCCEEDED(info->format_hr))
++        *result = info->format;
++    return info->format_hr;
+ }
+ 
+ static HRESULT ComponentInfo_GetUINTValue(ComponentInfo *info, LPCWSTR value,
+@@ -309,7 +331,7 @@
+ 
+     TRACE("(%p,%p)\n", iface, pguidVendor);
+ 
+-    return ComponentInfo_GetGUIDValue(&This->base, L"Vendor", pguidVendor);
++    return ComponentInfo_GetVendor(&This->base, pguidVendor);
+ }
+ 
+ static HRESULT WINAPI BitmapDecoderInfo_GetVersion(IWICBitmapDecoderInfo *iface, UINT cchVersion,
+@@ -350,7 +372,7 @@
+ {
+     BitmapDecoderInfo *This = impl_from_IWICBitmapDecoderInfo(iface);
+     TRACE("(%p,%p)\n", iface, pguidContainerFormat);
+-    return ComponentInfo_GetGUIDValue(&This->base, L"ContainerFormat", pguidContainerFormat);
++    return ComponentInfo_GetFormat(&This->base, pguidContainerFormat);
+ }
+ 
+ static HRESULT WINAPI BitmapDecoderInfo_GetPixelFormats(IWICBitmapDecoderInfo *iface,
+@@ -674,7 +696,8 @@
+     if (!This)
+         return E_OUTOFMEMORY;
+ 
+-    component_info_init(&This->base, classkey, clsid, (const IWICComponentInfoVtbl *)&BitmapDecoderInfo_Vtbl);
++    component_info_init(&This->base, classkey, clsid, L"ContainerFormat",
++            (const IWICComponentInfoVtbl *)&BitmapDecoderInfo_Vtbl);
+ 
+     read_bitmap_patterns(This);
+ 
+@@ -785,7 +808,7 @@
+ 
+     TRACE("(%p,%p)\n", iface, pguidVendor);
+ 
+-    return ComponentInfo_GetGUIDValue(&This->base, L"Vendor", pguidVendor);
++    return ComponentInfo_GetVendor(&This->base, pguidVendor);
+ }
+ 
+ static HRESULT WINAPI BitmapEncoderInfo_GetVersion(IWICBitmapEncoderInfo *iface, UINT cchVersion,
+@@ -826,7 +849,7 @@
+ {
+     BitmapEncoderInfo *This = impl_from_IWICBitmapEncoderInfo(iface);
+     TRACE("(%p,%p)\n", iface, pguidContainerFormat);
+-    return ComponentInfo_GetGUIDValue(&This->base, L"ContainerFormat", pguidContainerFormat);
++    return ComponentInfo_GetFormat(&This->base, pguidContainerFormat);
+ }
+ 
+ static HRESULT WINAPI BitmapEncoderInfo_GetPixelFormats(IWICBitmapEncoderInfo *iface,
+@@ -960,7 +983,8 @@
+     if (!This)
+         return E_OUTOFMEMORY;
+ 
+-    component_info_init(&This->base, classkey, clsid, (const IWICComponentInfoVtbl *)&BitmapEncoderInfo_Vtbl);
++    component_info_init(&This->base, classkey, clsid, L"ContainerFormat",
++            (const IWICComponentInfoVtbl *)&BitmapEncoderInfo_Vtbl);
+ 
+     *ret = &This->base;
+     return S_OK;
+@@ -1068,7 +1092,7 @@
+ 
+     TRACE("(%p,%p)\n", iface, pguidVendor);
+ 
+-    return ComponentInfo_GetGUIDValue(&This->base, L"Vendor", pguidVendor);
++    return ComponentInfo_GetVendor(&This->base, pguidVendor);
+ }
+ 
+ static HRESULT WINAPI FormatConverterInfo_GetVersion(IWICFormatConverterInfo *iface, UINT cchVersion,
+@@ -1166,7 +1190,8 @@
+     if (!This)
+         return E_OUTOFMEMORY;
+ 
+-    component_info_init(&This->base, classkey, clsid, (const IWICComponentInfoVtbl *)&FormatConverterInfo_Vtbl);
++    component_info_init(&This->base, classkey, clsid, NULL,
++            (const IWICComponentInfoVtbl *)&FormatConverterInfo_Vtbl);
+ 
+     *ret = &This->base;
+     return S_OK;
+@@ -1282,7 +1307,7 @@
+ 
+     TRACE("(%p,%p)\n", iface, pguidVendor);
+ 
+-    return ComponentInfo_GetGUIDValue(&This->base, L"Vendor", pguidVendor);
++    return ComponentInfo_GetVendor(&This->base, pguidVendor);
+ }
+ 
+ static HRESULT WINAPI PixelFormatInfo_GetVersion(IWICPixelFormatInfo2 *iface, UINT cchVersion,
+@@ -1447,7 +1472,8 @@
+     if (!This)
+         return E_OUTOFMEMORY;
+ 
+-    component_info_init(&This->base, classkey, clsid, (const IWICComponentInfoVtbl *)&PixelFormatInfo_Vtbl);
++    component_info_init(&This->base, classkey, clsid, NULL,
++            (const IWICComponentInfoVtbl *)&PixelFormatInfo_Vtbl);
+ 
+     *ret = &This->base;
+     return S_OK;
+@@ -1585,7 +1611,7 @@
+ 
+     TRACE("(%p,%p)\n", iface, vendor);
+ 
+-    return ComponentInfo_GetGUIDValue(&This->base, L"Vendor", vendor);
++    return ComponentInfo_GetVendor(&This->base, vendor);
+ }
+ 
+ static HRESULT WINAPI MetadataReaderInfo_GetVersion(IWICMetadataReaderInfo *iface,
+@@ -1625,7 +1651,7 @@
+ {
+     MetadataReaderInfo *This = impl_from_IWICMetadataReaderInfo(iface);
+     TRACE("(%p,%p)\n", iface, format);
+-    return ComponentInfo_GetGUIDValue(&This->base, L"MetadataFormat", format);
++    return ComponentInfo_GetFormat(&This->base, format);
+ }
+ 
+ static HRESULT WINAPI MetadataReaderInfo_GetContainerFormats(IWICMetadataReaderInfo *iface,
+@@ -1963,7 +1989,8 @@
+     if (!This)
+         return E_OUTOFMEMORY;
+ 
+-    component_info_init(&This->base, classkey, clsid, (const IWICComponentInfoVtbl *)&MetadataReaderInfo_Vtbl);
++    component_info_init(&This->base, classkey, clsid, L"MetadataFormat",
++            (const IWICComponentInfoVtbl *)&MetadataReaderInfo_Vtbl);
+ 
+     if (!read_metadata_info(This))
+     {
+@@ -2080,7 +2107,7 @@
+ 
+     TRACE("(%p,%p)\n", iface, vendor);
+ 
+-    return ComponentInfo_GetGUIDValue(&info->base, L"Vendor", vendor);
++    return ComponentInfo_GetVendor(&info->base, vendor);
+ }
+ 
+ static HRESULT WINAPI metadata_writer_info_GetVersion(IWICMetadataWriterInfo *iface, UINT length,
+@@ -2119,7 +2146,7 @@
+ 
+     TRACE("(%p,%p)\n", iface, format);
+ 
+-    return ComponentInfo_GetGUIDValue(&info->base, L"MetadataFormat", format);
++    return ComponentInfo_GetFormat(&info->base, format);
+ }
+ 
+ static HRESULT WINAPI metadata_writer_info_GetContainerFormats(IWICMetadataWriterInfo *iface,
+@@ -2216,7 +2243,8 @@
+     if (!(obj = calloc(1, sizeof(*obj))))
+         return E_OUTOFMEMORY;
+ 
+-    component_info_init(&obj->base, classkey, clsid, (const IWICComponentInfoVtbl *)&metadata_writer_info_vtbl);
++    component_info_init(&obj->base, classkey, clsid, L"MetadataFormat",
++            (const IWICComponentInfoVtbl *)&metadata_writer_info_vtbl);
+ 
+     *info = &obj->base;
+     return S_OK;
+@@ -2339,9 +2367,87 @@
+     return hr;
+ }
+ 
++/* The components registered for each category. The registry is only read again after
++ * the Instance key of the category has changed. */
++static struct category_instances
++{
++    HKEY key;
++    FILETIME modified;
++    DWORD count;
++    CLSID *clsids;
++} category_instances[ARRAY_SIZE(categories)];
++
++static void free_category_instances(struct category_instances *instances)
++{
++    if (instances->key) RegCloseKey(instances->key);
++    free(instances->clsids);
++    memset(instances, 0, sizeof(*instances));
++}
++
++/* component_info_cache_cs must be held. */
++static LONG get_category_instances(const struct category *category, struct category_instances **ret)
++{
++    struct category_instances *instances = &category_instances[category - categories];
++    WCHAR path[64], guidstring[39];
++    DWORD count, size, i;
++    FILETIME modified;
++    LONG res;
++
++    if (instances->key)
++    {
++        res = RegQueryInfoKeyW(instances->key, NULL, NULL, NULL, &count, NULL, NULL, NULL, NULL, NULL,
++            NULL, &modified);
++        if (!res && count == instances->count && !CompareFileTime(&modified, &instances->modified))
++        {
++            *ret = instances;
++            return ERROR_SUCCESS;
++        }
++        free_category_instances(instances);
++    }
++
++    StringFromGUID2(category->catid, guidstring, 39);
++    swprintf(path, ARRAY_SIZE(path), L"CLSID\\%s\\Instance", guidstring);
++    if ((res = RegOpenKeyExW(HKEY_CLASSES_ROOT, path, 0, KEY_READ, &instances->key)))
++    {
++        instances->key = NULL;
++        return res;
++    }
++
++    if ((res = RegQueryInfoKeyW(instances->key, NULL, NULL, NULL, &instances->count, NULL, NULL, NULL,
++            NULL, NULL, NULL, &instances->modified)))
++        goto failed;
++
++    if (!(instances->clsids = calloc(max(instances->count, 1), sizeof(*instances->clsids))))
++    {
++        res = ERROR_OUTOFMEMORY;
++        goto failed;
++    }
++
++    for (i = 0; i < instances->count; i++)
++    {
++        size = ARRAY_SIZE(guidstring);
++        res = RegEnumKeyExW(instances->key, i, guidstring, &size, NULL, NULL, NULL, NULL);
++        /* Entries that aren't a CLSID stay GUID_NULL and are skipped. */
++        if (!res) CLSIDFromString(guidstring, &instances->clsids[i]);
++        else if (res == ERROR_NO_MORE_ITEMS) break;
++        else if (res != ERROR_MORE_DATA) goto failed;
++    }
++
++    *ret = instances;
++    return ERROR_SUCCESS;
++
++failed:
++    free_category_instances(instances);
++    return res;
++}
++
+ void ReleaseComponentInfos(void)
+ {
+     ComponentInfo *info, *next_info;
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(category_instances); i++)
++        free_category_instances(&category_instances[i]);
+     WINE_RB_FOR_EACH_ENTRY_DESTRUCTOR(info, next_info, &component_info_cache, ComponentInfo, entry)
+         IWICComponentInfo_Release(&info->IWICComponentInfo_iface);
+ }
+@@ -2569,25 +2675,16 @@
+     ComponentEnum *This;
+     ComponentEnumItem *item;
+     const struct category *category;
+-    HKEY clsidkey, catidkey, instancekey;
+-    WCHAR guidstring[39];
++    struct category_instances *instances;
+     LONG res;
+-    int i;
++    DWORD i;
+     HRESULT hr=S_OK;
+-    CLSID clsid;
+ 
+     if (options) FIXME("ignoring flags %lx\n", options);
+-
+-    res = RegOpenKeyExW(HKEY_CLASSES_ROOT, L"CLSID", 0, KEY_READ, &clsidkey);
+-    if (res != ERROR_SUCCESS)
+-        return HRESULT_FROM_WIN32(res);
+ 
+     This = malloc(sizeof(ComponentEnum));
+     if (!This)
+-    {
+-        RegCloseKey(clsidkey);
+         return E_OUTOFMEMORY;
+-    }
+ 
+     This->IEnumUnknown_iface.lpVtbl = &ComponentEnumVtbl;
+     This->ref = 1;
+@@ -2595,48 +2692,36 @@
+     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
+     This->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": ComponentEnum.lock");
+ 
++    EnterCriticalSection(&component_info_cache_cs);
++
+     for (category=categories; category->type && hr == S_OK; category++)
+     {
+         if ((category->type & componentTypes) == 0) continue;
+-        StringFromGUID2(category->catid, guidstring, 39);
+-        res = RegOpenKeyExW(clsidkey, guidstring, 0, KEY_READ, &catidkey);
+-        if (res == ERROR_SUCCESS)
++
++        if ((res = get_category_instances(category, &instances)))
+         {
+-            res = RegOpenKeyExW(catidkey, L"Instance", 0, KEY_READ, &instancekey);
+-            if (res == ERROR_SUCCESS)
++            hr = HRESULT_FROM_WIN32(res);
++            break;
++        }
++
++        for (i = 0; i < instances->count; i++)
++        {
++            if (IsEqualGUID(&instances->clsids[i], &GUID_NULL)) continue;
++
++            if (!(item = malloc(sizeof(ComponentEnumItem))))
+             {
+-                i=0;
+-                for (;;i++)
+-                {
+-                    DWORD guidstring_size = 39;
+-                    res = RegEnumKeyExW(instancekey, i, guidstring, &guidstring_size, NULL, NULL, NULL, NULL);
+-                    if (res != ERROR_SUCCESS) break;
+-
+-                    item = malloc(sizeof(ComponentEnumItem));
+-                    if (!item) { hr = E_OUTOFMEMORY; break; }
+-
+-                    hr = CLSIDFromString(guidstring, &clsid);
+-                    if (SUCCEEDED(hr))
+-                    {
+-                        hr = CreateComponentInfo(&clsid, (IWICComponentInfo**)&item->unk);
+-                        if (SUCCEEDED(hr))
+-                            list_add_tail(&This->objects, &item->entry);
+-                    }
+-
+-                    if (FAILED(hr))
+-                    {
+-                        free(item);
+-                        hr = S_OK;
+-                    }
+-                }
+-                RegCloseKey(instancekey);
++                hr = E_OUTOFMEMORY;
++                break;
+             }
+-            RegCloseKey(catidkey);
++
++            if (SUCCEEDED(CreateComponentInfo(&instances->clsids[i], (IWICComponentInfo**)&item->unk)))
++                list_add_tail(&This->objects, &item->entry);
++            else
++                free(item);
+         }
+-        if (res != ERROR_SUCCESS && res != ERROR_NO_MORE_ITEMS)
+-            hr = HRESULT_FROM_WIN32(res);
+-    }
+-    RegCloseKey(clsidkey);
++    }
++
++    LeaveCriticalSection(&component_info_cache_cs);
+ 
+     if (SUCCEEDED(hr))
+     {

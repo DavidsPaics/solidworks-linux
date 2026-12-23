@@ -1,7 +1,7 @@
 # Status
 
 What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0070`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+patches `0001`–`0072`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -11,7 +11,7 @@ patches `0001`–`0070`. Open investigations and plans are in [DEVELOPMENT.md](D
 | GPU | Intel Arrow Lake iGPU (Mesa iris) + NVIDIA RTX 5070 Laptop (kept asleep) | AMD Radeon RX 9060 XT (Mesa radeonsi) |
 | Display | 2048×1280 at 120 dpi | multi-monitor, fractional scaling |
 | SOLIDWORKS | 2026 SP5.4 Student, installed with `install.sh`, not yet activated (grace period) | 2026 SP4.1 Student, copied from Windows, activated |
-| Wine | `wine-11.23` + `wine/patches/0001`–`0070` | `wine-11.23` + `0001`–`0015` (not retested with the later patches) |
+| Wine | `wine-11.23` + `wine/patches/0001`–`0072` | `wine-11.23` + `0001`–`0015` (not retested with the later patches) |
 
 The Arch package list of `scripts/00-install-deps.sh` and the Wine build were also checked in an Arch
 Linux container.
@@ -61,6 +61,7 @@ SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work; see [Add-ins](#add-i
 
 | Problem | Fix |
 |---|---|
+| The first document of a session took 11 seconds to open, now 6 | Patches 0071 and 0072; the launcher removes icons that crashed sessions left behind |
 | SOLIDWORKS froze for good when a part file was dropped on an open part | Patch 0070 |
 | Text was measured wider than it was drawn: gaps in values, labels off center, wrong underlines | Patches 0066 and 0067 |
 | A black line beside the arrow of the large tooltips | Patch 0068 |
