@@ -1,7 +1,7 @@
 # Status
 
 What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0082`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+patches `0001`–`0084`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -39,6 +39,8 @@ Linux container.
 | Problem | What is known |
 |---|---|
 | The panel of the 3DEXPERIENCE Marketplace stays white | Seen on the Fedora/Intel laptop (2026-12-23), 15 seconds after opening it, without being signed in to 3DEXPERIENCE. The cause is not known |
+| SOLIDWORKS CAM: Simulate Toolpath runs, but the removed material is not drawn | Seen on the Fedora/Intel laptop (2026-12-23). The toolpaths themselves are drawn |
+| SOLIDWORKS stayed in memory after it was closed | Seen once (2026-12-23) after a long session with CAM and the 3DEXPERIENCE Marketplace loaded: threads of .NET waited for each other. Three later exits with both add-ins took 9 to 10 seconds |
 | Very short clicks (about 50 ms) on ribbon buttons are sometimes ignored on the Arch/AMD computer, and the mouse capture then stays stuck | On the Fedora/Intel laptop the same thing happened with the first short click of a session, and patch 0074 fixed it there. Not checked again on the Arch/AMD computer. Notes in [DEVELOPMENT.md](DEVELOPMENT.md) |
 | The menu bar sometimes shows a cropped second copy of the ribbon | Seen on the Arch/AMD computer. Not reproduced on the Fedora/Intel laptop |
 | A sketch kept its old proportions after its dimensions were changed (a 2:1 rectangle drawn about 3:4) | Seen on the Fedora/Intel laptop. Not reproduced on 2026-12-22 with the Modify box, Instant2D, on-screen numeric input or the Dimension PropertyManager, also after a short suspend and with the screen turned off and on |
@@ -48,8 +50,6 @@ Linux container.
 | The Installation Manager crashed at about 65 % of the download | Seen once. `scripts/03a` retries, and the download resumes |
 | The whole computer froze during an API test (2026-12-09) | Seen once. The system log shows nothing from Wine or the GPU drivers |
 | The Toolbox updater (`sldtoolboxupdater.exe`) never exits | It finishes its work, then waits in a window that is never shown. `scripts/03b` stops it once its output is complete |
-
-SOLIDWORKS CAM doesn't work; see [Add-ins](#add-ins-installer-route-2026-12-09).
 
 ### Not bugs
 
@@ -69,6 +69,7 @@ SOLIDWORKS CAM doesn't work; see [Add-ins](#add-ins-installer-route-2026-12-09).
 | Esc answered "Yes, No" questions with an answer that applications don't expect | Patch 0079 |
 | .NET windows, such as File → Share, drew a box instead of "-" | Patch 0080 and a font setting; `./update.sh` applies both |
 | Web pages in the Task Pane were drawn over the other tabs | Patch 0081 |
+| SOLIDWORKS CAM reported "an issue with SQLite Database Engine" | Patches 0083 and 0084 |
 | The 3DEXPERIENCE Marketplace could not be installed (msiexec 1627) | Patch 0082 and a change in `scripts/03b` |
 | Page Setup said "Invalid parameter." and had no paper sizes | Patch 0073 |
 | SOLIDWORKS froze for good when a part file was dropped on an open part | Patch 0070 |
@@ -89,9 +90,9 @@ SOLIDWORKS CAM doesn't work; see [Add-ins](#add-ins-installer-route-2026-12-09).
 
 ## Add-ins (installer route, 2026-12-09)
 
-The installer includes Flow Simulation and Plastics by default since 2026-12-22 and the 3DEXPERIENCE
-Marketplace since 2026-12-23. The default selection was tested with mocked packages; the packages themselves
-were installed by name, not yet in a full fresh install.
+The installer includes Flow Simulation and Plastics by default since 2026-12-22, and CAM and the
+3DEXPERIENCE Marketplace since 2026-12-23. The default selection was tested with mocked packages; the
+packages themselves were installed by name, not yet in a full fresh install.
 `scripts/swregister.py` (run by 03b) redoes SOLIDWORKS' COM registrations: regsvr32, RegAsm (64-bit,
 and 32-bit for x86-only assemblies), type libraries (the MSI registered them for win32 only) and
 Simulation's add-in entry. 104 of 115 registrations succeed; log in `$SWL_DATA/logs/swregister.log`.
@@ -109,7 +110,7 @@ every function; the table says what was used.
 | Plastics | yes | loads (not used yet) |
 | TolAnalyst, ScanTo3D, Design Checker, Autotrace, Presentation Manager | (core) | load |
 | Costing, Sustainability | (core) | work: Costing estimates a milled part, Sustainability shows its four charts (2026-12-23) |
-| CAM | yes | no: "SOLIDWORKS CAM detected an issue with SQLite Database Engine". Its add-in asks for class `{6015E885-0B0D-11D6-A982-00062999E55F}`; `cwapiu.dll` registers a year-versioned `{6015E885-0B0D-11D6-2012-2018CE99E55F}` instead |
+| CAM | yes | works since patches 0083 and 0084: in its milling example `mill2ax_1` it recognises five pockets and a hole group, plans 17 operations with tools from its database, generates the toolpaths and writes G-code; the Technology Database opens (2026-12-23). The simulation does not draw the removed material. Turning and changing the database were not tried |
 | 3DEXPERIENCE Exchange | yes | registered, not tested |
 | 3DEXPERIENCE Marketplace | yes, since patch 0082 | loads and adds its tab to the Task Pane, but its panel stays white (2026-12-23) |
 

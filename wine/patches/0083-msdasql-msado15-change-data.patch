@@ -1,0 +1,3790 @@
+msdasql, msado15: Let programs change data through ADO.
+
+SOLIDWORKS CAM keeps its tools and machining data in an SQLite file and reads
+it through ADO, the OLE DB provider for ODBC and its own ODBC driver. Wine's
+versions could only read rows forward, once, so CAM reported a problem with
+the "SQLite Database Engine" and stopped.
+
+msdasql:
+- Keep the rows that were read, so that a row set can move in both
+  directions, has bookmarks and an exact number of rows.
+- Add, change and delete rows with IRowsetChange and IRowsetUpdate. The
+  statements use parameters, and are only sent when the row can be identified
+  by its primary key.
+- Execute commands with parameters.
+- Report the driver's error message.
+- Accept a connection string without a data source name.
+
+msado15:
+- Implement Command.Execute with parameters, and commands as the source of a
+  Recordset.
+- Implement Recordset.Move, Delete and Source, and BookmarkEnum values.
+- Use the CursorLocation of the connection. A client cursor is always static.
+- Don't change VARIANT arguments in place: on x86_64 they are the memory of
+  the caller, which frees them.
+
+diff --git a/dlls/msado15/command.c b/dlls/msado15/command.c
+--- a/dlls/msado15/command.c
++++ b/dlls/msado15/command.c
+@@ -45,6 +45,10 @@
+     LONG             ref;
+     CommandTypeEnum  type;
+     BSTR             text;
++    BSTR             name;
++    LONG             timeout;
++    VARIANT_BOOL     prepared;
++    VARIANT_BOOL     named_parameters;
+     _Connection     *connection;
+ 
+     struct list parameters;
+@@ -59,6 +63,9 @@
+     DataTypeEnum datatype;
+     ParameterDirectionEnum direction;
+     ADO_LONGPTR size;
++    LONG attributes;
++    unsigned char precision;
++    unsigned char scale;
+     VARIANT value;
+ };
+ 
+@@ -189,8 +196,8 @@
+ 
+ static HRESULT WINAPI parameters_Refresh(Parameters *iface)
+ {
+-    FIXME( "%p\n", iface);
+-    return E_NOTIMPL;
++    FIXME( "%p semi-stub\n", iface);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI parameters_Append(Parameters *iface, IDispatch *object)
+@@ -209,40 +216,72 @@
+     return S_OK;
+ }
+ 
++static HRESULT find_parameter(struct command *command, VARIANT *index, struct param_item **ret)
++{
++    struct param_item *item;
++    LONG pos = 0;
++    VARIANT v;
++    HRESULT hr;
++
++    VariantInit(&v);
++    if (FAILED(hr = VariantCopyInd(&v, index))) return hr;
++    if (V_VT(&v) != VT_BSTR && FAILED(VariantChangeType(&v, &v, 0, VT_I4)))
++    {
++        VariantClear(&v);
++        return MAKE_ADO_HRESULT(adErrInvalidArgument);
++    }
++
++    *ret = NULL;
++    LIST_FOR_EACH_ENTRY(item, &command->parameters, struct param_item, entry)
++    {
++        if (V_VT(&v) == VT_I4)
++        {
++            if (pos++ == V_I4(&v)) *ret = item;
++        }
++        else
++        {
++            _Parameter *parameter;
++            BSTR name = NULL;
++
++            if (FAILED(IDispatch_QueryInterface(item->param, &IID__Parameter, (void **)&parameter))) continue;
++            _Parameter_get_Name(parameter, &name);
++            _Parameter_Release(parameter);
++            if (name && V_BSTR(&v) && !wcsicmp(name, V_BSTR(&v))) *ret = item;
++            SysFreeString(name);
++        }
++        if (*ret) break;
++    }
++    VariantClear(&v);
++    return *ret ? S_OK : MAKE_ADO_HRESULT(adErrItemNotFound);
++}
++
+ static HRESULT WINAPI parameters_Delete(Parameters *iface, VARIANT index)
+ {
+     struct command *command = impl_from_Parameters( iface );
+     struct param_item *para;
+-    int cnt = 0;
++    HRESULT hr;
+ 
+     TRACE( "%p, %s\n", iface, debugstr_variant(&index));
+ 
+-    if (V_VT(&index) != VT_I4)
+-    {
+-        FIXME("Unsupported index type %d\n", V_VT(&index));
+-        return E_NOTIMPL;
+-    }
+-
+-    LIST_FOR_EACH_ENTRY(para, &command->parameters, struct param_item, entry)
+-    {
+-        if(cnt == V_I4(&index))
+-        {
+-            list_remove(&para->entry);
+-            if (para->param)
+-                IDispatch_Release(para->param);
+-            free(para);
+-            return S_OK;
+-        }
+-        cnt++;
+-    }
+-
+-    return MAKE_ADO_HRESULT(adErrItemNotFound);
++    if (FAILED(hr = find_parameter(command, &index, &para))) return hr;
++    list_remove(&para->entry);
++    if (para->param)
++        IDispatch_Release(para->param);
++    free(para);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI parameters_get_Item(Parameters *iface, VARIANT index, _Parameter **object)
+ {
+-    FIXME( "%p, %s, %p\n", iface, debugstr_variant(&index), object);
+-    return E_NOTIMPL;
++    struct command *command = impl_from_Parameters( iface );
++    struct param_item *item;
++    HRESULT hr;
++
++    TRACE( "%p, %s, %p\n", iface, debugstr_variant(&index), object);
++
++    *object = NULL;
++    if (FAILED(hr = find_parameter(command, &index, &item))) return hr;
++    return IDispatch_QueryInterface(item->param, &IID__Parameter, (void **)object);
+ }
+ 
+ static const struct ParametersVtbl parameters_vtbl =
+@@ -316,6 +355,7 @@
+         }
+ 
+         if (command->connection) _Connection_Release(command->connection);
++        SysFreeString( command->name );
+         free( command->text );
+         free( command );
+     }
+@@ -404,10 +444,46 @@
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI command_put_ActiveConnection( _Command *iface, VARIANT connection )
+-{
+-    FIXME( "%p, %s\n", iface, debugstr_variant(&connection) );
+-    return E_NOTIMPL;
++static HRESULT WINAPI command_put_ActiveConnection( _Command *iface, VARIANT value )
++{
++    VARIANT connection = value; /* the caller frees its own copy, which may be the memory of the argument */
++    _Connection *conn = NULL;
++    HRESULT hr;
++
++    TRACE( "%p, %s\n", iface, debugstr_variant(&connection) );
++
++    if (V_VT(&connection) == (VT_VARIANT | VT_BYREF)) connection = *V_VARIANTREF(&connection);
++    switch (V_VT(&connection))
++    {
++    case VT_EMPTY:
++    case VT_NULL:
++        break;
++
++    case VT_BSTR:
++        if (FAILED(hr = Connection_create( (void **)&conn ))) return hr;
++        hr = _Connection_Open( conn, V_BSTR(&connection), NULL, NULL, adConnectUnspecified );
++        if (FAILED(hr))
++        {
++            _Connection_Release( conn );
++            return hr;
++        }
++        break;
++
++    case VT_UNKNOWN:
++    case VT_DISPATCH:
++        if (!V_UNKNOWN(&connection)) break;
++        hr = IUnknown_QueryInterface( V_UNKNOWN(&connection), &IID__Connection, (void **)&conn );
++        if (FAILED(hr)) return MAKE_ADO_HRESULT( adErrInvalidArgument );
++        break;
++
++    default:
++        FIXME( "unsupported connection %s\n", debugstr_variant(&connection) );
++        return MAKE_ADO_HRESULT( adErrInvalidArgument );
++    }
++
++    hr = _Command_putref_ActiveConnection( iface, conn );
++    if (conn) _Connection_Release( conn );
++    return hr;
+ }
+ 
+ static HRESULT WINAPI command_get_CommandText( _Command *iface, BSTR *text )
+@@ -437,33 +513,125 @@
+ 
+ static HRESULT WINAPI command_get_CommandTimeout( _Command *iface, LONG *timeout )
+ {
+-    FIXME( "%p, %p\n", iface, timeout );
+-    return E_NOTIMPL;
++    struct command *command = impl_from_Command( iface );
++
++    TRACE( "%p, %p\n", iface, timeout );
++
++    *timeout = command->timeout;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI command_put_CommandTimeout( _Command *iface, LONG timeout )
+ {
+-    FIXME( "%p, %ld\n", iface, timeout );
+-    return E_NOTIMPL;
++    struct command *command = impl_from_Command( iface );
++
++    TRACE( "%p, %ld\n", iface, timeout );
++
++    command->timeout = timeout;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI command_get_Prepared( _Command *iface, VARIANT_BOOL *prepared )
+ {
+-    FIXME( "%p, %p\n", iface, prepared );
+-    return E_NOTIMPL;
++    struct command *command = impl_from_Command( iface );
++
++    TRACE( "%p, %p\n", iface, prepared );
++
++    *prepared = command->prepared;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI command_put_Prepared( _Command *iface, VARIANT_BOOL prepared )
+ {
+-    FIXME( "%p, %d\n", iface, prepared );
+-    return E_NOTIMPL;
++    struct command *command = impl_from_Command( iface );
++
++    TRACE( "%p, %d\n", iface, prepared );
++
++    command->prepared = prepared;
++    return S_OK;
++}
++
++/* Stores a value that was passed to Execute. */
++static HRESULT set_parameter_value( struct command *command, LONG pos, VARIANT *value )
++{
++    _Parameter *parameter;
++    HRESULT hr;
++    VARIANT v;
++
++    if (V_VT(value) == VT_ERROR) return S_OK; /* keep the value of this parameter */
++
++    V_VT(&v) = VT_I4;
++    V_I4(&v) = pos;
++    hr = Parameters_get_Item( &command->Parameters_iface, v, &parameter );
++    if (hr == MAKE_ADO_HRESULT( adErrItemNotFound ))
++    {
++        hr = _Command_CreateParameter( &command->Command_iface, NULL, adVariant, adParamInput, 0, *value, &parameter );
++        if (SUCCEEDED(hr)) hr = Parameters_Append( &command->Parameters_iface, (IDispatch *)parameter );
++    }
++    else if (SUCCEEDED(hr)) hr = _Parameter_put_Value( parameter, *value );
++    else return hr;
++
++    if (parameter) _Parameter_Release( parameter );
++    return hr;
++}
++
++static HRESULT set_parameter_values( struct command *command, VARIANT *values )
++{
++    LONG lower, upper, i;
++    SAFEARRAY *array;
++    VARIANT *data;
++    HRESULT hr;
++
++    if (V_VT(values) == (VT_VARIANT | VT_BYREF)) values = V_VARIANTREF(values);
++    if (V_VT(values) == VT_EMPTY || V_VT(values) == VT_NULL || V_VT(values) == VT_ERROR) return S_OK;
++    if (!(V_VT(values) & VT_ARRAY)) return set_parameter_value( command, 0, values );
++
++    array = V_VT(values) & VT_BYREF ? *V_ARRAYREF(values) : V_ARRAY(values);
++    if ((V_VT(values) & VT_TYPEMASK) != VT_VARIANT || SafeArrayGetDim( array ) != 1)
++        return MAKE_ADO_HRESULT( adErrInvalidArgument );
++    if (FAILED(hr = SafeArrayGetLBound( array, 1, &lower ))) return hr;
++    if (FAILED(hr = SafeArrayGetUBound( array, 1, &upper ))) return hr;
++    if (FAILED(hr = SafeArrayAccessData( array, (void **)&data ))) return hr;
++    for (i = 0; i <= upper - lower && SUCCEEDED(hr); i++) hr = set_parameter_value( command, i, &data[i] );
++    SafeArrayUnaccessData( array );
++    return hr;
+ }
+ 
+ static HRESULT WINAPI command_Execute( _Command *iface, VARIANT *affected, VARIANT *parameters,
+                                        LONG options, _Recordset **recordset )
+ {
+-    FIXME( "%p, %p, %p, %ld, %p\n", iface, affected, parameters, options, recordset );
+-    return E_NOTIMPL;
++    struct command *command = impl_from_Command( iface );
++    _Recordset *result;
++    CursorLocationEnum location;
++    VARIANT source, missing;
++    HRESULT hr;
++
++    TRACE( "%p, %p, %s, %ld, %p\n", iface, affected, debugstr_variant(parameters), options, recordset );
++
++    if (recordset) *recordset = NULL;
++    if (!command->connection) return MAKE_ADO_HRESULT( adErrInvalidConnection );
++
++    if (parameters && FAILED(hr = set_parameter_values( command, parameters ))) return hr;
++
++    hr = Recordset_create( (void **)&result );
++    if (FAILED(hr)) return hr;
++    hr = _Connection_get_CursorLocation( command->connection, &location );
++    if (SUCCEEDED(hr)) _Recordset_put_CursorLocation( result, location );
++
++    V_VT(&source) = VT_DISPATCH;
++    V_DISPATCH(&source) = (IDispatch *)iface;
++    V_VT(&missing) = VT_ERROR;
++    V_ERROR(&missing) = DISP_E_PARAMNOTFOUND;
++    hr = _Recordset_Open( result, source, missing, adOpenForwardOnly, adLockReadOnly, options );
++    if (SUCCEEDED(hr) && affected)
++    {
++        VariantClear( affected );
++        V_VT(affected) = VT_I4;
++        V_I4(affected) = recordset_get_affected( result );
++    }
++    if (FAILED(hr) || !recordset) _Recordset_Release( result );
++    else *recordset = result;
++    return hr;
+ }
+ 
+ static HRESULT WINAPI parameter_QueryInterface(_Parameter *iface, REFIID riid, void **obj)
+@@ -603,7 +771,7 @@
+     TRACE("%p, %s\n", parameter, debugstr_variant(&val));
+ 
+     VariantClear(&parameter->value);
+-    return VariantCopy(&parameter->value, &val);
++    return VariantCopyInd(&parameter->value, &val);
+ }
+ 
+ static HRESULT WINAPI parameter_get_Type(_Parameter *iface, DataTypeEnum *data_type)
+@@ -641,29 +809,33 @@
+ static HRESULT WINAPI parameter_put_Precision(_Parameter *iface, unsigned char precision)
+ {
+     struct parameter *parameter = impl_from_Parameter( iface );
+-    FIXME("%p, %d\n", parameter, precision);
+-    return E_NOTIMPL;
++    TRACE("%p, %u\n", parameter, precision);
++    parameter->precision = precision;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI parameter_get_Precision(_Parameter *iface, unsigned char *precision)
+ {
+     struct parameter *parameter = impl_from_Parameter( iface );
+-    FIXME("%p, %p\n", parameter, precision);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", parameter, precision);
++    *precision = parameter->precision;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI parameter_put_NumericScale(_Parameter *iface, unsigned char scale)
+ {
+     struct parameter *parameter = impl_from_Parameter( iface );
+-    FIXME("%p, %d\n", parameter, scale);
+-    return E_NOTIMPL;
++    TRACE("%p, %u\n", parameter, scale);
++    parameter->scale = scale;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI parameter_get_NumericScale(_Parameter *iface, unsigned char *scale)
+ {
+     struct parameter *parameter = impl_from_Parameter( iface );
+-    FIXME("%p, %p\n", parameter, scale);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", parameter, scale);
++    *scale = parameter->scale;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI parameter_put_Size(_Parameter *iface, ADO_LONGPTR size)
+@@ -692,15 +864,17 @@
+ static HRESULT WINAPI parameter_get_Attributes(_Parameter *iface, LONG *attrs)
+ {
+     struct parameter *parameter = impl_from_Parameter( iface );
+-    FIXME("%p, %p\n", parameter, attrs);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", parameter, attrs);
++    *attrs = parameter->attributes;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI parameter_put_Attributes(_Parameter *iface, LONG attrs)
+ {
+     struct parameter *parameter = impl_from_Parameter( iface );
+-    FIXME("%p, %ld\n", parameter, attrs);
+-    return E_NOTIMPL;
++    TRACE("%p, %ld\n", parameter, attrs);
++    parameter->attributes = attrs;
++    return S_OK;
+ }
+ 
+ static const _ParameterVtbl parameter_vtbl =
+@@ -740,7 +914,7 @@
+     TRACE( "%p, %s, %d, %d, %Id, %s, %p\n", iface, debugstr_w(name), type, direction, size,
+                     debugstr_variant(&value), obj );
+ 
+-    if (!(parameter = malloc( sizeof(*parameter) ))) return E_OUTOFMEMORY;
++    if (!(parameter = calloc( 1, sizeof(*parameter) ))) return E_OUTOFMEMORY;
+     parameter->Parameter_iface.lpVtbl = &parameter_vtbl;
+     parameter->ref = 1;
+     parameter->name = SysAllocString(name);
+@@ -748,7 +922,7 @@
+     parameter->direction = direction;
+     parameter->size = size;
+     VariantInit(&parameter->value);
+-    VariantCopy(&parameter->value, &value);
++    if (V_VT(&value) != VT_ERROR) VariantCopyInd(&parameter->value, &value);
+ 
+     *obj = &parameter->Parameter_iface;
+     TRACE( "returning iface %p\n", *obj );
+@@ -804,20 +978,32 @@
+ 
+ static HRESULT WINAPI command_get_Name(_Command *iface, BSTR *name)
+ {
+-    FIXME( "%p, %p\n", iface, name );
+-    return E_NOTIMPL;
++    struct command *command = impl_from_Command( iface );
++
++    TRACE( "%p, %p\n", iface, name );
++
++    *name = SysAllocString( command->name ? command->name : L"" );
++    return *name ? S_OK : E_OUTOFMEMORY;
+ }
+ 
+ static HRESULT WINAPI command_put_Name( _Command *iface, BSTR name )
+ {
+-    FIXME( "%p, %s\n", iface, debugstr_w(name) );
+-    return E_NOTIMPL;
++    struct command *command = impl_from_Command( iface );
++
++    TRACE( "%p, %s\n", iface, debugstr_w(name) );
++
++    SysFreeString( command->name );
++    command->name = SysAllocString( name );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI command_get_State( _Command *iface, LONG *state )
+ {
+-    FIXME( "%p, %p\n", iface, state );
+-    return E_NOTIMPL;
++    TRACE( "%p, %p\n", iface, state );
++
++    /* commands are executed synchronously */
++    *state = adStateClosed;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI command_Cancel( _Command *iface )
+@@ -852,14 +1038,22 @@
+ 
+ static HRESULT WINAPI command_put_NamedParameters( _Command *iface, VARIANT_BOOL parameters )
+ {
+-    FIXME( "%p, %d\n", iface, parameters );
+-    return E_NOTIMPL;
++    struct command *command = impl_from_Command( iface );
++
++    TRACE( "%p, %d\n", iface, parameters );
++
++    command->named_parameters = parameters;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI command_get_NamedParameters( _Command *iface, VARIANT_BOOL *parameters )
+ {
+-    FIXME( "%p, %p\n", iface, parameters );
+-    return E_NOTIMPL;
++    struct command *command = impl_from_Command( iface );
++
++    TRACE( "%p, %p\n", iface, parameters );
++
++    *parameters = command->named_parameters;
++    return S_OK;
+ }
+ 
+ static const struct _CommandVtbl command_vtbl =
+@@ -956,13 +1150,12 @@
+ {
+     struct command *command;
+ 
+-    if (!(command = malloc( sizeof(*command) ))) return E_OUTOFMEMORY;
++    if (!(command = calloc( 1, sizeof(*command) ))) return E_OUTOFMEMORY;
+     command->Command_iface.lpVtbl = &command_vtbl;
+     command->ADOCommandConstruction_iface.lpVtbl = &construct_vtbl;
+     command->Parameters_iface.lpVtbl = &parameters_vtbl;
+     command->type = adCmdUnknown;
+-    command->text = NULL;
+-    command->connection = NULL;
++    command->timeout = 30;
+     list_init(&command->parameters);
+     command->ref = 1;
+ 
+diff --git a/dlls/msado15/connection.c b/dlls/msado15/connection.c
+--- a/dlls/msado15/connection.c
++++ b/dlls/msado15/connection.c
+@@ -320,7 +320,7 @@
+     VARIANT source, active;
+     IDispatch *dispatch;
+ 
+-    FIXME( "%p, %s, %p, 0x%08lx, %p Semi-stub\n", iface, debugstr_w(command), records_affected, options, record_set );
++    TRACE( "%p, %s, %p, 0x%08lx, %p\n", iface, debugstr_w(command), records_affected, options, record_set );
+ 
+     if (connection->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+ 
+@@ -356,12 +356,14 @@
+     if (records_affected)
+     {
+         ADO_LONGPTR count;
+-        _Recordset_get_RecordCount(recordset, &count);
++        if (FAILED(_Recordset_get_RecordCount(recordset, &count)))
++            count = recordset_get_affected(recordset); /* no rows */
+         V_VT(records_affected) = VT_I4;
+         V_I4(records_affected) = count;
+     }
+ 
+-    *record_set = recordset;
++    if (record_set) *record_set = recordset;
++    else _Recordset_Release(recordset);
+ 
+     return hr;
+ }
+@@ -402,6 +404,7 @@
+         FIXME("Username/password parameters currently not supported\n");
+ 
+     if (connection->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
++    if (!connect_str || !*connect_str) connect_str = connection->datasource;
+     if (!connect_str) return E_FAIL;
+ 
+     if ((hr = CoCreateInstance( &CLSID_MSDAINITIALIZE, NULL, CLSCTX_INPROC_SERVER, &IID_IDataInitialize,
+diff --git a/dlls/msado15/msado15_private.h b/dlls/msado15/msado15_private.h
+--- a/dlls/msado15/msado15_private.h
++++ b/dlls/msado15/msado15_private.h
+@@ -28,6 +28,7 @@
+ 
+ HRESULT create_client_cursor( int, const DBCOLUMNINFO *, IUnknown ** );
+ HRESULT create_server_cursor( IUnknown *, IUnknown ** );
++LONG recordset_get_affected( _Recordset * );
+ 
+ typedef enum tid_t {
+     ADORecordsetConstruction_tid,
+diff --git a/dlls/msado15/recordset.c b/dlls/msado15/recordset.c
+--- a/dlls/msado15/recordset.c
++++ b/dlls/msado15/recordset.c
+@@ -108,6 +108,7 @@
+     LONG               state;
+     struct fields      fields;
+     CursorLocationEnum cursor_location;
++    BOOL               cursor_location_set;
+     CursorTypeEnum     cursor_type;
+     LockTypeEnum       lock_type;
+     IRowset           *row_set;
+@@ -134,6 +135,8 @@
+     VARIANT_BOOL       is_bof;
+     VARIANT_BOOL       is_eof;
+     ADO_LONGPTR        max_records;
++    DBROWCOUNT         affected;
++    VARIANT            source;
+ 
+     struct rb_tree     hacc_cache;
+ 
+@@ -237,6 +240,35 @@
+     V_VT(bookmark) = VT_ARRAY | VT_UI1;
+     V_ARRAY(bookmark) = sa;
+     return S_OK;
++}
++
++/* Turns the BookmarkEnum values, which are also allowed as start of an operation, into bookmarks. */
++static HRESULT get_start_bookmark( VARIANT *start )
++{
++    LONG value;
++
++    if (V_VT(start) == (VT_VARIANT | VT_BYREF)) *start = *V_VARIANTREF(start);
++    if (V_VT(start) == VT_I2) value = V_I2(start);
++    else if (V_VT(start) == VT_I4) value = V_I4(start);
++    else return S_OK;
++
++    switch (value)
++    {
++    case 0: /* adBookmarkCurrent */
++        V_VT(start) = VT_ERROR;
++        V_ERROR(start) = DISP_E_PARAMNOTFOUND;
++        return S_OK;
++    case 1: /* adBookmarkFirst */
++        V_VT(start) = VT_R8;
++        V_R8(start) = -INFINITY;
++        return S_OK;
++    case 2: /* adBookmarkLast */
++        V_VT(start) = VT_R8;
++        V_R8(start) = INFINITY;
++        return S_OK;
++    default:
++        return MAKE_ADO_HRESULT( adErrInvalidArgument );
++    }
+ }
+ 
+ static HRESULT get_bookmark_data( VARIANT *bookmark, const BYTE **data, DBBKMARK *len, int *tmp )
+@@ -1789,6 +1821,7 @@
+         TRACE( "destroying %p\n", recordset );
+         close_recordset( recordset );
+         if (recordset->active_connection) _Connection_Release( recordset->active_connection );
++        VariantClear( &recordset->source );
+         free( recordset->fields.field );
+         free( recordset->cache.rows );
+         free( recordset );
+@@ -1914,10 +1947,12 @@
+     return _Recordset_put_ActiveConnection( iface, v );
+ }
+ 
+-static HRESULT WINAPI recordset_put_ActiveConnection( _Recordset *iface, VARIANT connection )
++static HRESULT WINAPI recordset_put_ActiveConnection( _Recordset *iface, VARIANT value )
+ {
+     struct recordset *recordset = impl_from_Recordset( iface );
+     ADOConnectionConstruction15 *construct;
++    CursorLocationEnum location;
++    VARIANT connection = value; /* the caller frees its own copy, which may be the memory of the argument */
+     IUnknown *session;
+     _Connection *conn;
+     LONG state;
+@@ -1926,6 +1961,14 @@
+     TRACE( "%p, %s\n", iface, debugstr_variant(&connection) );
+ 
+     if (recordset->state == adStateOpen) FIXME( "changing active connection\n" );
++
++    if (V_VT(&connection) == (VT_VARIANT | VT_BYREF)) connection = *V_VARIANTREF(&connection);
++    if (V_VT(&connection) == (VT_DISPATCH | VT_BYREF))
++    {
++        IDispatch *dispatch = *V_DISPATCHREF(&connection);
++        V_VT(&connection) = VT_DISPATCH;
++        V_DISPATCH(&connection) = dispatch;
++    }
+ 
+     switch( V_VT(&connection) )
+     {
+@@ -1973,6 +2016,9 @@
+         return E_NOTIMPL;
+     }
+ 
++    if (!recordset->cursor_location_set && SUCCEEDED(_Connection_get_CursorLocation( conn, &location )))
++        recordset->cursor_location = location;
++
+     if (recordset->active_connection) _Connection_Release( recordset->active_connection );
+     recordset->active_connection = conn;
+     return S_OK;
+@@ -2242,20 +2288,57 @@
+ 
+ static HRESULT WINAPI recordset_putref_Source( _Recordset *iface, IDispatch *source )
+ {
+-    FIXME( "%p, %p\n", iface, source );
+-    return E_NOTIMPL;
++    struct recordset *recordset = impl_from_Recordset( iface );
++
++    TRACE( "%p, %p\n", iface, source );
++
++    if (recordset->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
++    if (!source) return MAKE_ADO_HRESULT( adErrInvalidArgument );
++
++    VariantClear( &recordset->source );
++    V_VT(&recordset->source) = VT_DISPATCH;
++    V_DISPATCH(&recordset->source) = source;
++    IDispatch_AddRef( source );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI recordset_put_Source( _Recordset *iface, BSTR source )
+ {
+-    FIXME( "%p, %s\n", iface, debugstr_w(source) );
+-    return E_NOTIMPL;
++    struct recordset *recordset = impl_from_Recordset( iface );
++    BSTR str = NULL;
++
++    TRACE( "%p, %s\n", iface, debugstr_w(source) );
++
++    if (recordset->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
++    if (source && !(str = SysAllocString( source ))) return E_OUTOFMEMORY;
++
++    VariantClear( &recordset->source );
++    V_VT(&recordset->source) = VT_BSTR;
++    V_BSTR(&recordset->source) = str;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI recordset_get_Source( _Recordset *iface, VARIANT *source )
+ {
+-    FIXME( "%p, %p\n", iface, source );
+-    return E_NOTIMPL;
++    struct recordset *recordset = impl_from_Recordset( iface );
++    _Command *command;
++    HRESULT hr;
++
++    TRACE( "%p, %p\n", iface, source );
++
++    VariantInit( source );
++    if (V_VT(&recordset->source) == VT_DISPATCH || V_VT(&recordset->source) == VT_UNKNOWN)
++    {
++        /* the text of the command, not the object */
++        hr = IUnknown_QueryInterface( V_UNKNOWN(&recordset->source), &IID__Command, (void **)&command );
++        if (FAILED(hr)) return hr;
++        V_VT(source) = VT_BSTR;
++        hr = _Command_get_CommandText( command, &V_BSTR(source) );
++        if (FAILED(hr)) V_VT(source) = VT_EMPTY;
++        _Command_Release( command );
++        return hr;
++    }
++    return VariantCopy( source, &recordset->source );
+ }
+ 
+ static HRESULT get_accessor( struct recordset *recordset, VARIANT *fields, HACCESSOR *hacc )
+@@ -2485,8 +2568,40 @@
+ 
+ static HRESULT WINAPI recordset_Delete( _Recordset *iface, AffectEnum affect_records )
+ {
+-    FIXME( "%p, %u\n", iface, affect_records );
+-    return E_NOTIMPL;
++    struct recordset *recordset = impl_from_Recordset( iface );
++    HRESULT hr;
++
++    TRACE( "%p, %u\n", iface, affect_records );
++
++    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
++    if (affect_records != adAffectCurrent)
++    {
++        FIXME( "unsupported affect_records %u\n", affect_records );
++        return E_NOTIMPL;
++    }
++
++    if (!recordset->current_row && !recordset->is_eof && !recordset->is_bof)
++    {
++        hr = cache_get( recordset, TRUE );
++        if (FAILED(hr)) return hr;
++    }
++    if (!recordset->current_row) return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
++
++    if (!recordset->rowset_change)
++    {
++        hr = IRowset_QueryInterface( recordset->row_set, &IID_IRowsetChange,
++                (void **)&recordset->rowset_change );
++        if (FAILED(hr) || !recordset->rowset_change)
++            recordset->rowset_change = NO_INTERFACE;
++    }
++    if (recordset->rowset_change == NO_INTERFACE)
++        return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
++
++    hr = IRowsetChange_DeleteRows( recordset->rowset_change, DB_NULL_HCHAPTER, 1, &recordset->current_row, NULL );
++    if (FAILED(hr)) return hr;
++    hr = update_current_row( recordset );
++    if (FAILED(hr)) _Recordset_CancelUpdate( iface );
++    return hr;
+ }
+ 
+ static HRESULT WINAPI recordset_GetRows( _Recordset *iface, LONG rows, VARIANT start, VARIANT fields, VARIANT *var )
+@@ -2495,10 +2610,38 @@
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT WINAPI recordset_Move( _Recordset *iface, ADO_LONGPTR num_records, VARIANT start )
+-{
+-    FIXME( "%p, %Id, %s\n", iface, num_records, debugstr_variant(&start) );
+-    return E_NOTIMPL;
++static HRESULT WINAPI recordset_Move( _Recordset *iface, ADO_LONGPTR num_records, VARIANT value )
++{
++    struct recordset *recordset = impl_from_Recordset( iface );
++    VARIANT start = value;
++    HRESULT hr;
++
++    TRACE( "%p, %Id, %s\n", iface, num_records, debugstr_variant(&start) );
++
++    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
++
++    hr = get_start_bookmark( &start );
++    if (FAILED(hr)) return hr;
++    if (V_VT(&start) == VT_R8 && isinf( V_R8(&start) ))
++        hr = V_R8(&start) < 0 ? _Recordset_MoveFirst( iface ) : _Recordset_MoveLast( iface );
++    else if (V_VT(&start) != VT_ERROR && V_VT(&start) != VT_EMPTY)
++        hr = _Recordset_put_Bookmark( iface, start );
++    if (FAILED(hr)) return hr;
++
++    /* moving beyond the first or last record is no error */
++    for (; num_records > 0; num_records--)
++    {
++        if (recordset->is_eof) return S_OK;
++        hr = _Recordset_MoveNext( iface );
++        if (FAILED(hr)) return hr;
++    }
++    for (; num_records < 0; num_records++)
++    {
++        if (recordset->is_bof) return S_OK;
++        hr = _Recordset_MovePrevious( iface );
++        if (FAILED(hr)) return hr;
++    }
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI recordset_MoveNext( _Recordset *iface )
+@@ -2615,14 +2758,142 @@
+     propset->cProperties++;
+ }
+ 
+-static HRESULT get_rowset(struct recordset *recordset, IUnknown *session, BSTR source, IUnknown **rowset)
++LONG recordset_get_affected( _Recordset *iface )
++{
++    return impl_from_Recordset( iface )->affected;
++}
++
++/* The VARIANT type for a parameter with this type. */
++static VARTYPE get_parameter_vartype( DataTypeEnum type )
++{
++    switch (type)
++    {
++    case adTinyInt:          return VT_I1;
++    case adUnsignedTinyInt:  return VT_UI1;
++    case adSmallInt:         return VT_I2;
++    case adUnsignedSmallInt: return VT_UI2;
++    case adInteger:
++    case adError:            return VT_I4;
++    case adUnsignedInt:      return VT_UI4;
++    case adBigInt:           return VT_I8;
++    case adUnsignedBigInt:   return VT_UI8;
++    case adSingle:           return VT_R4;
++    case adDouble:           return VT_R8;
++    case adCurrency:         return VT_CY;
++    case adBoolean:          return VT_BOOL;
++    case adDate:
++    case adDBDate:
++    case adDBTimeStamp:      return VT_DATE;
++    case adNumeric:
++    case adDecimal:
++    case adVarNumeric:       return VT_DECIMAL;
++    case adBSTR:
++    case adChar:
++    case adVarChar:
++    case adLongVarChar:
++    case adWChar:
++    case adVarWChar:
++    case adLongVarWChar:
++    case adGUID:             return VT_BSTR;
++    default:                 return VT_EMPTY; /* pass the value on as it is */
++    }
++}
++
++/* Executes a command with the values of the ADO parameters. */
++static HRESULT execute_command( ICommandText *command_text, _Command *command, DBROWCOUNT *affected, IUnknown **rowset )
++{
++    DBBINDING *bindings = NULL;
++    IAccessor *accessor = NULL;
++    Parameters *parameters;
++    VARIANT *values = NULL;
++    HACCESSOR hacc = 0;
++    DBPARAMS params;
++    LONG count = 0, i;
++    HRESULT hr;
++
++    if (command)
++    {
++        hr = _Command_get_Parameters( command, &parameters );
++        if (FAILED(hr)) return hr;
++        hr = Parameters_get_Count( parameters, &count );
++        if (SUCCEEDED(hr) && count)
++        {
++            bindings = calloc( count, sizeof(*bindings) );
++            values = calloc( count, sizeof(*values) );
++            if (!bindings || !values)
++            {
++                hr = E_OUTOFMEMORY;
++                count = 0;
++            }
++        }
++        for (i = 0; i < count && SUCCEEDED(hr); i++)
++        {
++            ParameterDirectionEnum direction;
++            _Parameter *parameter;
++            DataTypeEnum type;
++            VARTYPE vartype;
++            VARIANT index;
++
++            V_VT(&index) = VT_I4;
++            V_I4(&index) = i;
++            hr = Parameters_get_Item( parameters, index, &parameter );
++            if (FAILED(hr)) break;
++            _Parameter_get_Type( parameter, &type );
++            _Parameter_get_Direction( parameter, &direction );
++            hr = _Parameter_get_Value( parameter, &values[i] );
++            _Parameter_Release( parameter );
++            if (FAILED(hr)) break;
++
++            vartype = get_parameter_vartype( type );
++            if (V_VT(&values[i]) == VT_EMPTY || V_VT(&values[i]) == VT_ERROR) V_VT(&values[i]) = VT_NULL;
++            if (V_VT(&values[i]) != VT_NULL && vartype != VT_EMPTY && V_VT(&values[i]) != vartype)
++                hr = VariantChangeType( &values[i], &values[i], 0, vartype );
++            TRACE( "parameter %ld: type %d, %s\n", i + 1, type, debugstr_variant(&values[i]) );
++
++            bindings[i].iOrdinal = i + 1;
++            bindings[i].obValue = i * sizeof(*values);
++            bindings[i].dwPart = DBPART_VALUE;
++            bindings[i].dwMemOwner = DBMEMOWNER_CLIENTOWNED;
++            bindings[i].eParamIO = direction == adParamOutput || direction == adParamReturnValue ?
++                    DBPARAMIO_OUTPUT : direction == adParamInputOutput ?
++                    DBPARAMIO_INPUT | DBPARAMIO_OUTPUT : DBPARAMIO_INPUT;
++            bindings[i].cbMaxLen = sizeof(*values);
++            bindings[i].wType = DBTYPE_VARIANT;
++        }
++        Parameters_Release( parameters );
++
++        if (SUCCEEDED(hr) && count)
++        {
++            hr = ICommandText_QueryInterface( command_text, &IID_IAccessor, (void **)&accessor );
++            if (SUCCEEDED(hr))
++                hr = IAccessor_CreateAccessor( accessor, DBACCESSOR_PARAMETERDATA, count, bindings, 0, &hacc, NULL );
++        }
++        if (FAILED(hr)) goto done;
++    }
++
++    params.pData = values;
++    params.cParamSets = 1;
++    params.hAccessor = hacc;
++    hr = ICommandText_Execute( command_text, NULL, &IID_IUnknown, count ? &params : NULL, affected, rowset );
++
++done:
++    if (hacc) IAccessor_ReleaseAccessor( accessor, hacc, NULL );
++    if (accessor) IAccessor_Release( accessor );
++    for (i = 0; i < count; i++) VariantClear( &values[i] );
++    free( bindings );
++    free( values );
++    return hr;
++}
++
++static HRESULT get_rowset(struct recordset *recordset, IUnknown *session, BSTR source, _Command *command,
++        IUnknown **rowset)
+ {
+     DBPROP props[17], provider_props[3];
+     IDBCreateCommand *create_command;
++    ICommandProperties *command_props;
+     ICommandText *command_text;
+     IOpenRowset *openrowset;
+     DBPROPSET propsets[2];
+-    DBROWCOUNT affected;
+     ICommand *cmd;
+     DBID table;
+     HRESULT hr;
+@@ -2689,7 +2960,8 @@
+         add_bool_prop(propsets + 1, DBPROPOPTIONS_REQUIRED, KAGPROP_BLOBSONFOCURSOR, TRUE);
+     add_bool_prop(propsets + 1, DBPROPOPTIONS_REQUIRED, KAGPROP_FORCENOREEXECUTE, TRUE);
+ 
+-    hr = IOpenRowset_OpenRowset(openrowset, NULL, &table, NULL, &IID_IUnknown, 2, propsets, rowset);
++    if (command) hr = DB_E_NOTABLE;
++    else hr = IOpenRowset_OpenRowset(openrowset, NULL, &table, NULL, &IID_IUnknown, 2, propsets, rowset);
+     if (hr == DB_E_ERRORSOCCURRED)
+     {
+         for (i = 0; i < propsets[1].cProperties; i++)
+@@ -2742,17 +3014,55 @@
+         return hr;
+     }
+ 
+-    hr = ICommandText_Execute(command_text, NULL, &IID_IUnknown, NULL, &affected, rowset);
++    hr = ICommandText_QueryInterface(command_text, &IID_ICommandProperties, (void**)&command_props);
++    if (SUCCEEDED(hr))
++    {
++        hr = ICommandProperties_SetProperties(command_props, 2, propsets);
++        if (FAILED(hr)) WARN("setting the rowset properties failed, hr %#lx\n", hr);
++        ICommandProperties_Release(command_props);
++    }
++
++    hr = execute_command(command_text, command, &recordset->affected, rowset);
+     ICommandText_Release(command_text);
+     return hr;
+ }
+ 
+-static HRESULT WINAPI recordset_Open( _Recordset *iface, VARIANT source, VARIANT active_connection,
++static HRESULT get_command_text( _Command *command, BSTR *ret )
++{
++    CommandTypeEnum type;
++    WCHAR *text;
++    BSTR str;
++    HRESULT hr;
++
++    *ret = NULL;
++    hr = _Command_get_CommandText( command, &str );
++    if (FAILED(hr) || !str) return hr;
++    hr = _Command_get_CommandType( command, &type );
++    if (SUCCEEDED(hr) && (type == adCmdTable || type == adCmdStoredProc))
++    {
++        if ((text = malloc( (wcslen( str ) + 20) * sizeof(*text) )))
++        {
++            swprintf( text, wcslen( str ) + 20, type == adCmdTable ? L"select * from %s" : L"{call %s}", str );
++            *ret = SysAllocString( text );
++            free( text );
++        }
++        SysFreeString( str );
++        return *ret ? S_OK : E_OUTOFMEMORY;
++    }
++    *ret = str;
++    return hr;
++}
++
++static HRESULT WINAPI recordset_Open( _Recordset *iface, VARIANT value, VARIANT active_connection,
+                                       CursorTypeEnum cursor_type, LockTypeEnum lock_type, LONG options )
+ {
+     struct recordset *recordset = impl_from_Recordset( iface );
+     ADOConnectionConstruction15 *construct;
+     IUnknown *session, *rowset, *rowsetex;
++    VARIANT source = value; /* the caller frees its own copy, which may be the memory of the argument */
++    _Command *command = NULL;
++    BSTR text = NULL;
++    VARIANT copy;
+     HRESULT hr;
+ 
+     TRACE( "%p, %s, %s, %d, %d, %ld\n", recordset, debugstr_variant(&source), debugstr_variant(&active_connection),
+@@ -2767,7 +3077,43 @@
+             return hr;
+     }
+ 
++    if (V_VT(&source) == (VT_VARIANT | VT_BYREF)) source = *V_VARIANTREF(&source);
++    if (V_VT(&source) == VT_EMPTY || (V_VT(&source) == VT_ERROR && V_ERROR(&source) == DISP_E_PARAMNOTFOUND))
++        source = recordset->source;
++    else if (recordset->fields.count == -1)
++    {
++        VariantInit( &copy );
++        hr = VariantCopyInd( &copy, &source );
++        if (FAILED(hr)) return hr;
++        VariantClear( &recordset->source );
++        recordset->source = source = copy;
++    }
++
++    if ((V_VT(&source) == VT_DISPATCH || V_VT(&source) == VT_UNKNOWN) && V_UNKNOWN(&source) &&
++        !recordset->active_connection)
++    {
++        _Connection *connection = NULL;
++
++        hr = IUnknown_QueryInterface( V_UNKNOWN(&source), &IID__Command, (void **)&command );
++        if (FAILED(hr)) return MAKE_ADO_HRESULT( adErrInvalidArgument );
++        hr = _Command_get_ActiveConnection( command, &connection );
++        _Command_Release( command );
++        if (FAILED(hr)) return hr;
++        if (connection)
++        {
++            hr = _Recordset_putref_ActiveConnection( iface, (IDispatch *)connection );
++            _Connection_Release( connection );
++            if (FAILED(hr)) return hr;
++        }
++    }
++
+     if (cursor_type == adOpenUnspecified) cursor_type = adOpenForwardOnly;
++    if (recordset->cursor_location == adUseClient && recordset->active_connection)
++    {
++        /* the only cursor type that the client cursor engine has */
++        cursor_type = adOpenStatic;
++        if (lock_type == adLockPessimistic) lock_type = adLockOptimistic;
++    }
+     _Recordset_put_CursorType( iface, cursor_type );
+     if (lock_type != adLockUnspecified)
+         _Recordset_put_LockType( iface, lock_type );
+@@ -2824,38 +3170,55 @@
+     if (!recordset->active_connection)
+         return MAKE_ADO_HRESULT( adErrInvalidConnection );
+ 
+-    if (V_VT(&source) != VT_BSTR)
+-    {
+-        FIXME("Unsupported source type!\n");
+-        return E_FAIL;
++    if (V_VT(&source) == VT_DISPATCH || V_VT(&source) == VT_UNKNOWN)
++    {
++        hr = E_NOINTERFACE;
++        if (V_UNKNOWN(&source))
++            hr = IUnknown_QueryInterface( V_UNKNOWN(&source), &IID__Command, (void **)&command );
++        if (FAILED(hr)) return MAKE_ADO_HRESULT( adErrInvalidArgument );
++        hr = get_command_text( command, &text );
++        if (FAILED(hr))
++        {
++            _Command_Release( command );
++            return hr;
++        }
++    }
++    else if (V_VT(&source) == VT_BSTR) text = SysAllocString( V_BSTR(&source) );
++    if (!text)
++    {
++        if (command) _Command_Release( command );
++        WARN("no source\n");
++        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+     }
+ 
+     hr = _Connection_QueryInterface(recordset->active_connection, &IID_ADOConnectionConstruction15, (void**)&construct);
+-    if (FAILED(hr))
+-        return E_FAIL;
+-
+-    hr = ADOConnectionConstruction15_get_Session(construct, &session);
+-    ADOConnectionConstruction15_Release(construct);
+-    if (FAILED(hr))
+-        return E_FAIL;
+-
+-    hr = get_rowset(recordset, session, V_BSTR(&source), &rowset);
+-    IUnknown_Release(session);
++    if (SUCCEEDED(hr))
++    {
++        hr = ADOConnectionConstruction15_get_Session(construct, &session);
++        ADOConnectionConstruction15_Release(construct);
++    }
++    if (FAILED(hr)) hr = E_FAIL;
++    else
++    {
++        rowset = NULL;
++        recordset->affected = -1;
++        hr = get_rowset(recordset, session, text, command, &rowset);
++        IUnknown_Release(session);
++    }
++    SysFreeString( text );
++    if (command) _Command_Release( command );
+     if (FAILED(hr) || !rowset)
+         return hr;
+ 
+-    if (recordset->cursor_location == adUseServer)
+-    {
++    if (recordset->cursor_location == adUseServer || recordset->cursor_location == adUseClient)
++    {
++        if (recordset->cursor_location == adUseClient)
++            WARN("using the cursor of the provider for adUseClient\n");
+         hr = create_server_cursor(rowset, &rowsetex);
+         IUnknown_Release(rowset);
+         if (FAILED(hr))
+             return hr;
+     }
+-    else if (recordset->cursor_location == adUseClient)
+-    {
+-        FIXME("unsupported adUseClient cursor location\n");
+-        rowsetex = rowset;
+-    }
+     else
+     {
+         rowsetex = rowset;
+@@ -2863,6 +3226,10 @@
+ 
+     hr = ADORecordsetConstruction_put_Rowset(&recordset->ADORecordsetConstruction_iface, rowsetex);
+     IUnknown_Release(rowsetex);
++
++    /* put_Rowset can not know that this lock type was requested */
++    if (SUCCEEDED(hr) && lock_type == adLockPessimistic && recordset->lock_type == adLockBatchOptimistic)
++        recordset->lock_type = adLockPessimistic;
+     return hr;
+ }
+ 
+@@ -3104,6 +3471,7 @@
+         return MAKE_ADO_HRESULT( adErrInvalidArgument );
+ 
+     recordset->cursor_location = cursor_loc;
++    recordset->cursor_location_set = TRUE;
+ 
+     return S_OK;
+ }
+@@ -3443,7 +3811,7 @@
+ }
+ 
+ static HRESULT WINAPI recordset_Find( _Recordset *iface, BSTR criteria, LONG skip_records,
+-                                      SearchDirectionEnum search_direction, VARIANT start )
++                                      SearchDirectionEnum search_direction, VARIANT value )
+ {
+     struct recordset *recordset = impl_from_Recordset( iface );
+     BOOL free_bookmark = FALSE;
+@@ -3456,6 +3824,7 @@
+     DBCOMPAREOP op;
+     HACCESSOR hacc;
+     BSTR col, val;
++    VARIANT start = value;
+     int int_buf, off;
+     HRESULT hr;
+     VARIANT v;
+@@ -3486,6 +3855,8 @@
+     }
+     if (!recordset->current_row) return S_FALSE;
+     hr = update_current_row( recordset );
++    if (FAILED(hr)) return hr;
++    hr = get_start_bookmark( &start );
+     if (FAILED(hr)) return hr;
+ 
+     if ((V_VT(&start) == VT_ERROR && V_ERROR(&start) == DISP_E_PARAMNOTFOUND) ||
+diff --git a/dlls/msdasql/msdasql_main.c b/dlls/msdasql/msdasql_main.c
+--- a/dlls/msdasql/msdasql_main.c
++++ b/dlls/msdasql/msdasql_main.c
+@@ -564,9 +564,12 @@
+     {
+         if (provider->properties[i].id == DBPROP_INIT_DATASOURCE)
+         {
+-            len = swprintf(p, ARRAY_SIZE(connection) - (p - connection),
+-                           L"DSN=%s;", V_BSTR(&provider->properties[i].value));
+-            p+= len;
++            if (V_VT(&provider->properties[i].value) == VT_BSTR && SysStringLen(V_BSTR(&provider->properties[i].value)) )
++            {
++                len = swprintf(p, ARRAY_SIZE(connection) - (p - connection),
++                               L"DSN=%s;", V_BSTR(&provider->properties[i].value));
++                p+= len;
++            }
+         }
+         else if (provider->properties[i].id == DBPROP_INIT_PROVIDERSTRING)
+         {
+diff --git a/dlls/msdasql/session.c b/dlls/msdasql/session.c
+--- a/dlls/msdasql/session.c
++++ b/dlls/msdasql/session.c
+@@ -30,6 +30,10 @@
+ #include "msdasql.h"
+ #include "oledberr.h"
+ #include "sqlucode.h"
++
++#include "initguid.h"
++#include "msdadc.h"
++#include "msdaguid.h"
+ 
+ #include "msdasql_private.h"
+ 
+@@ -128,6 +132,35 @@
+     { DBPROP_BLOCKINGSTORAGEOBJECTS,          DBPROPFLAGS_DATASOURCEINFO | DBPROPFLAGS_READ | DBPROPFLAGS_WRITE, VT_BOOL, VARIANT_FALSE },
+ };
+ 
++static HRESULT report_sql_error(SQLSMALLINT type, SQLHANDLE handle)
++{
++    WCHAR state[6], message[512];
++    ICreateErrorInfo *create;
++    IErrorInfo *info;
++    SQLSMALLINT len;
++    SQLINTEGER code;
++
++    dump_sql_diag_records(type, handle);
++    if (!SQL_SUCCEEDED(SQLGetDiagRecW(type, handle, 1, state, &code, message, ARRAY_SIZE(message), &len)))
++        return E_FAIL;
++
++    if (SUCCEEDED(CreateErrorInfo(&create)))
++    {
++        ICreateErrorInfo_SetDescription(create, message);
++        ICreateErrorInfo_SetSource(create, (WCHAR *)L"Microsoft OLE DB Provider for ODBC Drivers");
++        if (SUCCEEDED(ICreateErrorInfo_QueryInterface(create, &IID_IErrorInfo, (void **)&info)))
++        {
++            SetErrorInfo(0, info);
++            IErrorInfo_Release(info);
++        }
++        ICreateErrorInfo_Release(create);
++    }
++
++    if (!wcsncmp(state, L"23", 2)) return DB_E_INTEGRITYVIOLATION;
++    if (!wcsncmp(state, L"42", 2)) return DB_E_ERRORSINCOMMAND;
++    return E_FAIL;
++}
++
+ #define SQLTYPE_TO_STR(x) case x: return #x
+ 
+ static const char *debugstr_sqltype(SQLSMALLINT type)
+@@ -206,6 +239,8 @@
+             return DBTYPE_STR;
+         case SQL_GUID:
+             return DBTYPE_GUID;
++        case SQL_BIT:
++            return DBTYPE_BOOL;
+         case SQL_TINYINT:
+             return DBTYPE_I1;
+         case SQL_SMALLINT:
+@@ -567,6 +602,7 @@
+     IConvertType IConvertType_iface;
+     ICommandPrepare ICommandPrepare_iface;
+     ICommandWithParameters ICommandWithParameters_iface;
++    IAccessor IAccessor_iface;
+     LONG refs;
+     WCHAR *query;
+     IUnknown *session;
+@@ -607,6 +643,11 @@
+     return CONTAINING_RECORD( iface, struct command, ICommandWithParameters_iface );
+ }
+ 
++static inline struct command *command_impl_from_IAccessor( IAccessor *iface )
++{
++    return CONTAINING_RECORD( iface, struct command, IAccessor_iface );
++}
++
+ static HRESULT WINAPI command_QueryInterface(ICommandText *iface, REFIID riid, void **ppv)
+ {
+     struct command *command = impl_from_ICommandText( iface );
+@@ -639,6 +680,10 @@
+     else if(IsEqualGUID(&IID_ICommandWithParameters, riid))
+     {
+         *ppv = &command->ICommandWithParameters_iface;
++    }
++    else if(IsEqualGUID(&IID_IAccessor, riid))
++    {
++        *ppv = &command->IAccessor_iface;
+     }
+ 
+     if(*ppv)
+@@ -693,11 +738,11 @@
+     {
+         TRACE( "destroying %p\n", command );
+         free(command->properties);
++        if (command->hstmt)
++            SQLFreeHandle(SQL_HANDLE_STMT, command->hstmt);
++
+         if (command->session)
+             IUnknown_Release(command->session);
+-
+-        if (command->hstmt)
+-            SQLFreeHandle(SQL_HANDLE_STMT, command->hstmt);
+ 
+         free(command->query);
+         free(command);
+@@ -712,21 +757,381 @@
+     return E_NOTIMPL;
+ }
+ 
++/* Data of one column, stored as the type that IColumnsInfo reports. */
++struct value
++{
++    DBSTATUS status;
++    BOOL dirty;
++    DBLENGTH len;
++    union
++    {
++        BYTE fixed[24];
++        LONGLONG i8;
++        void *ptr; /* variable length types, allocated with CoTaskMemAlloc */
++    } u;
++};
++
++struct accessor
++{
++    LONG refs;
++    DBACCESSORFLAGS flags;
++    DBCOUNTITEM count;
++    DBBINDING bindings[1];
++};
++
++static HRESULT accessor_create(DBACCESSORFLAGS flags, DBCOUNTITEM count, const DBBINDING *bindings,
++        HACCESSOR *handle)
++{
++    struct accessor *accessor;
++
++    if (!(accessor = malloc(offsetof(struct accessor, bindings[count])))) return E_OUTOFMEMORY;
++    accessor->refs = 1;
++    accessor->flags = flags;
++    accessor->count = count;
++    memcpy(accessor->bindings, bindings, count * sizeof(*bindings));
++    *handle = (HACCESSOR)accessor;
++    return S_OK;
++}
++
++static HRESULT accessor_addref(HACCESSOR handle, DBREFCOUNT *count)
++{
++    struct accessor *accessor = (struct accessor *)handle;
++    LONG refs;
++
++    if (!accessor) return DB_E_BADACCESSORHANDLE;
++    refs = InterlockedIncrement(&accessor->refs);
++    if (count) *count = refs;
++    return S_OK;
++}
++
++static HRESULT accessor_release(HACCESSOR handle, DBREFCOUNT *count)
++{
++    struct accessor *accessor = (struct accessor *)handle;
++    LONG refs;
++
++    if (!accessor) return DB_E_BADACCESSORHANDLE;
++    if (!(refs = InterlockedDecrement(&accessor->refs))) free(accessor);
++    if (count) *count = refs;
++    return S_OK;
++}
++
++static HRESULT accessor_get_bindings(HACCESSOR handle, DBACCESSORFLAGS *flags, DBCOUNTITEM *count,
++        DBBINDING **bindings)
++{
++    struct accessor *accessor = (struct accessor *)handle;
++
++    if (!flags || !count || !bindings) return E_INVALIDARG;
++    *count = 0;
++    *bindings = NULL;
++    if (!accessor) return DB_E_BADACCESSORHANDLE;
++
++    if (accessor->count)
++    {
++        if (!(*bindings = CoTaskMemAlloc(accessor->count * sizeof(**bindings)))) return E_OUTOFMEMORY;
++        memcpy(*bindings, accessor->bindings, accessor->count * sizeof(**bindings));
++    }
++    *count = accessor->count;
++    *flags = accessor->flags;
++    return S_OK;
++}
++
++static BOOL is_variable_dbtype(DBTYPE type)
++{
++    return type == DBTYPE_STR || type == DBTYPE_WSTR || type == DBTYPE_BYTES;
++}
++
++static SQLSMALLINT dbtype_to_ctype(DBTYPE type)
++{
++    switch (type)
++    {
++        case DBTYPE_I1:          return SQL_C_STINYINT;
++        case DBTYPE_UI1:         return SQL_C_UTINYINT;
++        case DBTYPE_I2:          return SQL_C_SSHORT;
++        case DBTYPE_UI2:         return SQL_C_USHORT;
++        case DBTYPE_I4:          return SQL_C_SLONG;
++        case DBTYPE_UI4:         return SQL_C_ULONG;
++        case DBTYPE_I8:          return SQL_C_SBIGINT;
++        case DBTYPE_UI8:         return SQL_C_UBIGINT;
++        case DBTYPE_R4:          return SQL_C_FLOAT;
++        case DBTYPE_R8:          return SQL_C_DOUBLE;
++        case DBTYPE_BOOL:        return SQL_C_BIT;
++        case DBTYPE_GUID:        return SQL_C_GUID;
++        case DBTYPE_NUMERIC:     return SQL_C_NUMERIC;
++        case DBTYPE_DBDATE:      return SQL_C_TYPE_DATE;
++        case DBTYPE_DBTIME:      return SQL_C_TYPE_TIME;
++        case DBTYPE_DBTIMESTAMP: return SQL_C_TYPE_TIMESTAMP;
++        case DBTYPE_BYTES:       return SQL_C_BINARY;
++        case DBTYPE_WSTR:        return SQL_C_WCHAR;
++        case DBTYPE_STR:         return SQL_C_CHAR;
++        default:
++            FIXME("Unsupported type %s\n", debugstr_dbtype(type));
++            return SQL_C_CHAR;
++    }
++}
++
++static SQLSMALLINT dbtype_to_sqltype(DBTYPE type)
++{
++    switch (type)
++    {
++        case DBTYPE_I1:
++        case DBTYPE_UI1:         return SQL_TINYINT;
++        case DBTYPE_I2:          return SQL_SMALLINT;
++        case DBTYPE_UI2:
++        case DBTYPE_I4:          return SQL_INTEGER;
++        case DBTYPE_UI4:
++        case DBTYPE_I8:
++        case DBTYPE_UI8:         return SQL_BIGINT;
++        case DBTYPE_R4:          return SQL_REAL;
++        case DBTYPE_R8:          return SQL_DOUBLE;
++        case DBTYPE_BOOL:        return SQL_BIT;
++        case DBTYPE_GUID:        return SQL_GUID;
++        case DBTYPE_DBDATE:      return SQL_TYPE_DATE;
++        case DBTYPE_DBTIME:      return SQL_TYPE_TIME;
++        case DBTYPE_DBTIMESTAMP: return SQL_TYPE_TIMESTAMP;
++        case DBTYPE_BYTES:       return SQL_VARBINARY;
++        case DBTYPE_STR:         return SQL_VARCHAR;
++        default:                 return SQL_WVARCHAR;
++    }
++}
++
++static void value_clear(DBTYPE type, struct value *value)
++{
++    if (is_variable_dbtype(type) && value->status == DBSTATUS_S_OK) CoTaskMemFree(value->u.ptr);
++    memset(value, 0, sizeof(*value));
++    value->status = DBSTATUS_E_UNAVAILABLE;
++}
++
++static HRESULT value_copy(DBTYPE type, struct value *dst, const struct value *src)
++{
++    *dst = *src;
++    if (is_variable_dbtype(type) && src->status == DBSTATUS_S_OK)
++    {
++        if (!(dst->u.ptr = CoTaskMemAlloc(src->len + sizeof(WCHAR))))
++        {
++            dst->status = DBSTATUS_E_UNAVAILABLE;
++            return E_OUTOFMEMORY;
++        }
++        memcpy(dst->u.ptr, src->u.ptr, src->len);
++        memset((BYTE *)dst->u.ptr + src->len, 0, sizeof(WCHAR));
++    }
++    return S_OK;
++}
++
++static void *value_data(DBTYPE type, struct value *value)
++{
++    return is_variable_dbtype(type) ? value->u.ptr : value->u.fixed;
++}
++
++/* Reads the current row of a statement. */
++static HRESULT value_fetch(SQLHSTMT hstmt, SQLUSMALLINT column, DBTYPE type, struct value *value)
++{
++    SQLSMALLINT ctype = dbtype_to_ctype(type);
++    DBLENGTH size, term, room;
++    BYTE *buffer, *tmp;
++    SQLRETURN ret;
++    SQLLEN ind = 0;
++
++    memset(value, 0, sizeof(*value));
++
++    if (!is_variable_dbtype(type))
++    {
++        ret = SQLGetData(hstmt, column, ctype, value->u.fixed, sizeof(value->u.fixed), &ind);
++        if (!SQL_SUCCEEDED(ret)) goto failed;
++        if (ind == SQL_NULL_DATA) value->status = DBSTATUS_S_ISNULL;
++        else
++        {
++            value->status = DBSTATUS_S_OK;
++            value->len = ind;
++            if (type == DBTYPE_BOOL)
++                *(VARIANT_BOOL *)value->u.fixed = value->u.fixed[0] ? VARIANT_TRUE : VARIANT_FALSE;
++        }
++        return S_OK;
++    }
++
++    term = type == DBTYPE_WSTR ? sizeof(WCHAR) : type == DBTYPE_STR ? 1 : 0;
++    size = 128;
++    if (!(buffer = CoTaskMemAlloc(size + sizeof(WCHAR)))) return E_OUTOFMEMORY;
++    for (;;)
++    {
++        room = size - value->len;
++        ret = SQLGetData(hstmt, column, ctype, buffer + value->len, room, &ind);
++        if (ret == SQL_NO_DATA) break;
++        if (!SQL_SUCCEEDED(ret))
++        {
++            CoTaskMemFree(buffer);
++            goto failed;
++        }
++        if (ind == SQL_NULL_DATA)
++        {
++            CoTaskMemFree(buffer);
++            value->status = DBSTATUS_S_ISNULL;
++            return S_OK;
++        }
++        if (ind != SQL_NO_TOTAL && ind + term <= room)
++        {
++            value->len += ind;
++            break;
++        }
++
++        /* the buffer was too small, get the rest */
++        value->len += room - term;
++        if (ind == SQL_NO_TOTAL) size *= 2;
++        else size = value->len + (ind - (room - term)) + term;
++        if (!(tmp = CoTaskMemRealloc(buffer, size + sizeof(WCHAR))))
++        {
++            CoTaskMemFree(buffer);
++            return E_OUTOFMEMORY;
++        }
++        buffer = tmp;
++    }
++    memset(buffer + value->len, 0, sizeof(WCHAR));
++    value->u.ptr = buffer;
++    value->status = DBSTATUS_S_OK;
++    return S_OK;
++
++failed:
++    value->len = 0;
++    value->status = DBSTATUS_E_CANTCONVERTVALUE;
++    dump_sql_diag_records(SQL_HANDLE_STMT, hstmt);
++    return S_OK;
++}
++
++/* Converts a value that comes from the caller. */
++static HRESULT value_convert(IDataConvert *convert, DBTYPE src_type, DBLENGTH src_len, void *src,
++        DBSTATUS src_status, DBTYPE type, struct value *value, DBSTATUS *status)
++{
++    DBTYPE dst_type = is_variable_dbtype(type) ? type | DBTYPE_BYREF : type;
++    DBDATACONVERT flags = DBDATACONVERT_DEFAULT;
++    HRESULT hr;
++
++    memset(value, 0, sizeof(*value));
++    if ((src_type == DBTYPE_WSTR || src_type == DBTYPE_STR) && src_len == ~(DBLENGTH)0)
++    {
++        src_len = 0;
++        flags = DBDATACONVERT_LENGTHFROMNTS;
++    }
++
++    hr = IDataConvert_DataConvert(convert, src_type, dst_type, src_len, &value->len, src, &value->u,
++            sizeof(value->u), src_status, status, 0, 0, flags);
++    if (FAILED(hr))
++    {
++        WARN("conversion from %s to %s failed, hr %#lx\n", debugstr_dbtype(src_type), debugstr_dbtype(type), hr);
++        if (*status == DBSTATUS_S_OK) *status = DBSTATUS_E_CANTCONVERTVALUE;
++        memset(value, 0, sizeof(*value));
++        value->status = DBSTATUS_E_UNAVAILABLE;
++        return hr;
++    }
++    if (*status == DBSTATUS_S_ISNULL)
++    {
++        memset(value, 0, sizeof(*value));
++        value->status = DBSTATUS_S_ISNULL;
++    }
++    else value->status = DBSTATUS_S_OK;
++    value->dirty = TRUE;
++    return S_OK;
++}
++
++struct param
++{
++    DBTYPE type;
++    SQLSMALLINT sql_type;
++    SQLULEN size;
++    SQLSMALLINT digits;
++    SQLLEN ind;
++    BYTE bit;
++    struct value value;
++};
++
++/* The parameter has to stay valid until the statement has been executed. */
++static HRESULT bind_param(SQLHSTMT hstmt, SQLUSMALLINT ordinal, struct param *param)
++{
++    void *data = value_data(param->type, &param->value);
++    SQLULEN size = param->size;
++    SQLRETURN ret;
++
++    if (param->value.status == DBSTATUS_S_OK)
++    {
++        param->ind = param->value.len;
++        if (param->type == DBTYPE_BOOL)
++        {
++            param->bit = !!*(VARIANT_BOOL *)param->value.u.fixed;
++            param->ind = sizeof(param->bit);
++            data = &param->bit;
++        }
++    }
++    else param->ind = SQL_NULL_DATA;
++
++    if (is_variable_dbtype(param->type))
++    {
++        size = param->value.len;
++        if (param->type == DBTYPE_WSTR) size /= sizeof(WCHAR);
++        if (!size) size = 1;
++    }
++
++    ret = SQLBindParameter(hstmt, ordinal, SQL_PARAM_INPUT, dbtype_to_ctype(param->type), param->sql_type,
++            size, param->digits, data, param->value.len, &param->ind);
++    return SQL_SUCCEEDED(ret) ? S_OK : report_sql_error(SQL_HANDLE_STMT, hstmt);
++}
++
++struct row
++{
++    LONG refs;
++    DBCOUNTITEM id;           /* position in rowset->rows, starting with 1; also handle and bookmark */
++    DBPENDINGSTATUS status;
++    BOOL deleted;
++    struct value *original;   /* values before the changes that have not been written yet */
++    struct value values[1];
++};
++
++struct column
++{
++    DBTYPE type;
++    SQLSMALLINT sql_type;
++    SQLULEN size;
++    SQLSMALLINT digits;
++
++    /* only set by init_source_tables() */
++    WCHAR *schema;
++    WCHAR *table;
++    WCHAR *name;
++    BOOL key;
++};
++
+ struct msdasql_rowset
+ {
+-    IRowset IRowset_iface;
++    IRowsetExactScroll IRowsetExactScroll_iface;
+     IRowsetInfo IRowsetInfo_iface;
+     IColumnsInfo IColumnsInfo_iface;
+     IAccessor IAccessor_iface;
+     IColumnsRowset IColumnsRowset_iface;
++    IRowsetUpdate IRowsetUpdate_iface;
+     IUnknown *caller;
+     LONG refs;
+     SQLHSTMT hstmt;
++    SQLHDBC hdbc;
++    IDataConvert *convert;
++
++    BOOL can_locate;
++    BOOL can_change;
++    BOOL can_update;
++
++    BOOL source_tables;
++    WCHAR quote[2];
++
++    DBORDINAL column_count;
++    struct column *columns;
++
++    struct row **rows;        /* all rows by id */
++    DBCOUNTITEM row_count, rows_size;
++    struct row **visible;     /* rows that have not been deleted, sorted by id */
++    DBCOUNTITEM visible_count, visible_size;
++    DBCOUNTITEM position;     /* next row for GetNextRows */
++    BOOL complete;            /* no more rows to fetch */
+ };
+ 
+-static inline struct msdasql_rowset *impl_from_IRowset( IRowset *iface )
+-{
+-    return CONTAINING_RECORD( iface, struct msdasql_rowset, IRowset_iface );
++static inline struct msdasql_rowset *impl_from_IRowsetExactScroll( IRowsetExactScroll *iface )
++{
++    return CONTAINING_RECORD( iface, struct msdasql_rowset, IRowsetExactScroll_iface );
+ }
+ 
+ static inline struct msdasql_rowset *impl_from_IRowsetInfo( IRowsetInfo *iface )
+@@ -749,9 +1154,604 @@
+     return CONTAINING_RECORD( iface, struct msdasql_rowset, IColumnsRowset_iface );
+ }
+ 
+-static HRESULT WINAPI msdasql_rowset_QueryInterface(IRowset *iface, REFIID riid,  void **ppv)
+-{
+-    struct msdasql_rowset *rowset = impl_from_IRowset( iface );
++static inline struct msdasql_rowset *impl_from_IRowsetUpdate( IRowsetUpdate *iface )
++{
++    return CONTAINING_RECORD( iface, struct msdasql_rowset, IRowsetUpdate_iface );
++}
++
++static struct row *get_row(struct msdasql_rowset *rowset, HROW handle)
++{
++    if (!handle || handle > rowset->row_count) return NULL;
++    return rowset->rows[handle - 1];
++}
++
++/* Index of the first visible row with this id or a higher one. */
++static DBCOUNTITEM find_visible(struct msdasql_rowset *rowset, DBCOUNTITEM id)
++{
++    DBCOUNTITEM low = 0, high = rowset->visible_count;
++
++    while (low < high)
++    {
++        DBCOUNTITEM mid = (low + high) / 2;
++        if (rowset->visible[mid]->id < id) low = mid + 1;
++        else high = mid;
++    }
++    return low;
++}
++
++static BOOL grow_row_array(struct row ***rows, DBCOUNTITEM count, DBCOUNTITEM *size)
++{
++    DBCOUNTITEM new_size;
++    struct row **tmp;
++
++    if (count < *size) return TRUE;
++    new_size = max(16, *size * 2);
++    if (!(tmp = realloc(*rows, new_size * sizeof(*tmp)))) return FALSE;
++    *rows = tmp;
++    *size = new_size;
++    return TRUE;
++}
++
++static HRESULT show_row(struct msdasql_rowset *rowset, struct row *row)
++{
++    DBCOUNTITEM index = find_visible(rowset, row->id);
++
++    if (!grow_row_array(&rowset->visible, rowset->visible_count, &rowset->visible_size)) return E_OUTOFMEMORY;
++    memmove(rowset->visible + index + 1, rowset->visible + index,
++            (rowset->visible_count - index) * sizeof(*rowset->visible));
++    rowset->visible[index] = row;
++    rowset->visible_count++;
++    if (rowset->position > index) rowset->position++;
++    row->deleted = FALSE;
++    return S_OK;
++}
++
++static void hide_row(struct msdasql_rowset *rowset, struct row *row)
++{
++    DBCOUNTITEM index = find_visible(rowset, row->id);
++
++    if (row->deleted) return;
++    rowset->visible_count--;
++    memmove(rowset->visible + index, rowset->visible + index + 1,
++            (rowset->visible_count - index) * sizeof(*rowset->visible));
++    if (rowset->position > index) rowset->position--;
++    row->deleted = TRUE;
++}
++
++static void free_original(struct msdasql_rowset *rowset, struct row *row)
++{
++    DBORDINAL i;
++
++    if (!row->original) return;
++    for (i = 0; i < rowset->column_count; i++)
++        value_clear(rowset->columns[i].type, &row->original[i]);
++    free(row->original);
++    row->original = NULL;
++}
++
++static void free_row(struct msdasql_rowset *rowset, struct row *row)
++{
++    DBORDINAL i;
++
++    free_original(rowset, row);
++    for (i = 0; i < rowset->column_count; i++)
++        value_clear(rowset->columns[i].type, &row->values[i]);
++    free(row);
++}
++
++static HRESULT add_row(struct msdasql_rowset *rowset, struct row **ret)
++{
++    struct row *row;
++    DBORDINAL i;
++    HRESULT hr;
++
++    if (!grow_row_array(&rowset->rows, rowset->row_count, &rowset->rows_size)) return E_OUTOFMEMORY;
++    if (!(row = calloc(1, offsetof(struct row, values[rowset->column_count])))) return E_OUTOFMEMORY;
++    for (i = 0; i < rowset->column_count; i++) row->values[i].status = DBSTATUS_E_UNAVAILABLE;
++    row->id = rowset->row_count + 1;
++    row->status = DBPENDINGSTATUS_UNCHANGED;
++    if (FAILED(hr = show_row(rowset, row)))
++    {
++        free(row);
++        return hr;
++    }
++    rowset->rows[rowset->row_count++] = row;
++    *ret = row;
++    return S_OK;
++}
++
++#define ALL_ROWS (~(DBCOUNTITEM)0)
++
++/* Makes sure that this many visible rows are in memory if the result has as many. */
++static HRESULT fetch_rows(struct msdasql_rowset *rowset, DBCOUNTITEM count)
++{
++    SQLRETURN ret;
++    struct row *row;
++    DBORDINAL i;
++    HRESULT hr;
++
++    while (!rowset->complete && rowset->visible_count < count)
++    {
++        ret = SQLFetch(rowset->hstmt);
++        if (ret == SQL_NO_DATA)
++        {
++            rowset->complete = TRUE;
++            break;
++        }
++        if (!SQL_SUCCEEDED(ret)) return report_sql_error(SQL_HANDLE_STMT, rowset->hstmt);
++
++        if (FAILED(hr = add_row(rowset, &row))) return hr;
++        for (i = 0; i < rowset->column_count; i++)
++        {
++            hr = value_fetch(rowset->hstmt, i + 1, rowset->columns[i].type, &row->values[i]);
++            if (FAILED(hr)) return hr;
++        }
++    }
++    return S_OK;
++}
++
++/* Returns the rows from this index on; a negative count goes backwards. */
++static HRESULT get_rows(struct msdasql_rowset *rowset, LONGLONG first, DBROWCOUNT count, DBCOUNTITEM *obtained,
++        HROW **rows)
++{
++    DBCOUNTITEM i, found, wanted = count < 0 ? -count : count;
++    HRESULT hr;
++
++    *obtained = 0;
++    if (first < 0) return DB_S_ENDOFROWSET;
++    if (FAILED(hr = fetch_rows(rowset, count > 0 ? first + count : first + 1))) return hr;
++    if (first >= rowset->visible_count) return DB_S_ENDOFROWSET;
++
++    found = count > 0 ? rowset->visible_count - first : first + 1;
++    found = min(found, wanted);
++    if (!found) return S_OK;
++
++    if (!*rows && !(*rows = CoTaskMemAlloc(found * sizeof(**rows)))) return E_OUTOFMEMORY;
++    for (i = 0; i < found; i++)
++    {
++        struct row *row = rowset->visible[count > 0 ? first + i : first - i];
++        row->refs++;
++        (*rows)[i] = row->id;
++    }
++    *obtained = found;
++    return found == wanted ? S_OK : DB_S_ENDOFROWSET;
++}
++
++static WCHAR *get_column_string(SQLHSTMT hstmt, SQLUSMALLINT column, SQLUSMALLINT field)
++{
++    WCHAR buffer[256];
++    SQLSMALLINT len = 0;
++
++    buffer[0] = 0;
++    if (!SQL_SUCCEEDED(SQLColAttributeW(hstmt, column, field, buffer, sizeof(buffer), &len, NULL)) || !buffer[0])
++        return NULL;
++    return wcsdup(buffer);
++}
++
++static BOOL same_table(const struct column *a, const struct column *b)
++{
++    if (!a->table || !b->table || wcsicmp(a->table, b->table)) return FALSE;
++    if (!a->schema || !b->schema) return a->schema == b->schema;
++    return !wcsicmp(a->schema, b->schema);
++}
++
++/* Finds out where the columns come from, for the statements that write changes. */
++static void init_source_tables(struct msdasql_rowset *rowset)
++{
++    DBORDINAL i, j;
++    WCHAR name[256];
++    SQLHSTMT hstmt;
++    SQLSMALLINT len;
++    SQLLEN ind;
++    int query;
++
++    if (rowset->source_tables) return;
++    rowset->source_tables = TRUE;
++
++    if (!SQL_SUCCEEDED(SQLGetInfoW(rowset->hdbc, SQL_IDENTIFIER_QUOTE_CHAR, name, sizeof(name), &len)) ||
++            name[0] == ' ')
++        name[0] = 0;
++    rowset->quote[0] = name[0];
++
++    for (i = 0; i < rowset->column_count; i++)
++    {
++        struct column *column = &rowset->columns[i];
++
++        if (!(column->table = get_column_string(rowset->hstmt, i + 1, SQL_DESC_BASE_TABLE_NAME)))
++            column->table = get_column_string(rowset->hstmt, i + 1, SQL_DESC_TABLE_NAME);
++        if (!(column->name = get_column_string(rowset->hstmt, i + 1, SQL_DESC_BASE_COLUMN_NAME)))
++            column->name = get_column_string(rowset->hstmt, i + 1, SQL_DESC_NAME);
++        column->schema = get_column_string(rowset->hstmt, i + 1, SQL_DESC_SCHEMA_NAME);
++        TRACE("column %Iu: %s.%s.%s\n", i + 1, debugstr_w(column->schema), debugstr_w(column->table),
++                debugstr_w(column->name));
++    }
++
++    for (i = 0; i < rowset->column_count; i++)
++    {
++        struct column *column = &rowset->columns[i];
++        BOOL found = FALSE;
++
++        if (!column->table) continue;
++        for (j = 0; j < i; j++) if (same_table(column, &rowset->columns[j])) break;
++        if (j < i) continue;
++
++        for (query = 0; query < 2 && !found; query++)
++        {
++            SQLRETURN ret;
++
++            if (!SQL_SUCCEEDED(SQLAllocHandle(SQL_HANDLE_STMT, rowset->hdbc, &hstmt))) return;
++            if (!query)
++                ret = SQLPrimaryKeysW(hstmt, NULL, 0, column->schema, SQL_NTS, column->table, SQL_NTS);
++            else
++                ret = SQLSpecialColumnsW(hstmt, SQL_BEST_ROWID, NULL, 0, column->schema, SQL_NTS,
++                        column->table, SQL_NTS, SQL_SCOPE_CURROW, SQL_NULLABLE);
++            while (SQL_SUCCEEDED(ret) && SQL_SUCCEEDED(ret = SQLFetch(hstmt)))
++            {
++                if (!SQL_SUCCEEDED(SQLGetData(hstmt, query ? 2 : 4, SQL_C_WCHAR, name, sizeof(name), &ind)) ||
++                        ind == SQL_NULL_DATA)
++                    continue;
++                TRACE("table %s: key column %s\n", debugstr_w(column->table), debugstr_w(name));
++                for (j = i; j < rowset->column_count; j++)
++                {
++                    struct column *other = &rowset->columns[j];
++                    if (!same_table(column, other) || !other->name || wcsicmp(other->name, name)) continue;
++                    other->key = TRUE;
++                    found = TRUE;
++                    break;
++                }
++                if (j == rowset->column_count)
++                {
++                    /* a part of the key alone does not identify a row */
++                    for (j = i; j < rowset->column_count; j++)
++                        if (same_table(column, &rowset->columns[j])) rowset->columns[j].key = FALSE;
++                    found = FALSE;
++                    break;
++                }
++            }
++            SQLFreeHandle(SQL_HANDLE_STMT, hstmt);
++        }
++    }
++}
++
++struct sql_text
++{
++    WCHAR *text;
++    size_t len, size;
++    HRESULT hr;
++};
++
++static void append_text(struct sql_text *sql, const WCHAR *text, size_t len)
++{
++    if (FAILED(sql->hr)) return;
++    if (sql->len + len >= sql->size)
++    {
++        size_t size = max(256, (sql->len + len + 1) * 2);
++        WCHAR *tmp = realloc(sql->text, size * sizeof(*tmp));
++
++        if (!tmp)
++        {
++            sql->hr = E_OUTOFMEMORY;
++            return;
++        }
++        sql->text = tmp;
++        sql->size = size;
++    }
++    memcpy(sql->text + sql->len, text, len * sizeof(*text));
++    sql->len += len;
++    sql->text[sql->len] = 0;
++}
++
++static void append_str(struct sql_text *sql, const WCHAR *text)
++{
++    append_text(sql, text, wcslen(text));
++}
++
++static void append_name(struct sql_text *sql, const WCHAR *quote, const WCHAR *name)
++{
++    append_str(sql, quote);
++    for (; *name; name++)
++    {
++        if (*name == quote[0]) append_str(sql, quote);
++        append_text(sql, name, 1);
++    }
++    append_str(sql, quote);
++}
++
++static void append_table(struct sql_text *sql, const WCHAR *quote, const struct column *column)
++{
++    if (column->schema)
++    {
++        append_name(sql, quote, column->schema);
++        append_str(sql, L".");
++    }
++    append_name(sql, quote, column->table);
++}
++
++static void set_param(struct param *param, const struct column *column, const struct value *value)
++{
++    memset(param, 0, sizeof(*param));
++    param->type = column->type;
++    param->sql_type = column->sql_type;
++    param->size = column->size;
++    param->digits = column->digits;
++    param->value = *value; /* still owned by the row */
++}
++
++static HRESULT run_statement(struct msdasql_rowset *rowset, struct sql_text *sql, struct param *params,
++        SQLUSMALLINT count, SQLLEN *affected)
++{
++    SQLHSTMT hstmt;
++    SQLUSMALLINT i;
++    HRESULT hr = S_OK;
++    SQLRETURN ret;
++
++    if (FAILED(sql->hr)) return sql->hr;
++    TRACE("%s, %u parameters\n", debugstr_w(sql->text), count);
++
++    if (!SQL_SUCCEEDED(SQLAllocHandle(SQL_HANDLE_STMT, rowset->hdbc, &hstmt)))
++        return report_sql_error(SQL_HANDLE_DBC, rowset->hdbc);
++    for (i = 0; i < count && SUCCEEDED(hr); i++) hr = bind_param(hstmt, i + 1, &params[i]);
++    if (SUCCEEDED(hr))
++    {
++        *affected = -1;
++        ret = SQLExecDirectW(hstmt, sql->text, SQL_NTS);
++        if (ret == SQL_NO_DATA) *affected = 0;
++        else if (!SQL_SUCCEEDED(ret)) hr = report_sql_error(SQL_HANDLE_STMT, hstmt);
++        else SQLRowCount(hstmt, affected);
++    }
++    SQLFreeHandle(SQL_HANDLE_STMT, hstmt);
++    return hr;
++}
++
++/* Adds the condition that selects the row in the table of this column. */
++static SQLUSMALLINT append_condition(struct msdasql_rowset *rowset, struct row *row, const struct column *table,
++        struct sql_text *sql, struct param *params)
++{
++    const struct value *values = row->original ? row->original : row->values;
++    SQLUSMALLINT count = 0;
++    BOOL has_key = FALSE, first = TRUE;
++    DBORDINAL i;
++
++    for (i = 0; i < rowset->column_count; i++)
++        if (rowset->columns[i].key && same_table(table, &rowset->columns[i])) has_key = TRUE;
++
++    for (i = 0; i < rowset->column_count; i++)
++    {
++        struct column *column = &rowset->columns[i];
++
++        if (!same_table(table, column) || !column->name) continue;
++        if (has_key ? !column->key : is_variable_length(column->sql_type)) continue;
++        if (values[i].status != DBSTATUS_S_OK && values[i].status != DBSTATUS_S_ISNULL) continue;
++
++        append_str(sql, first ? L" WHERE " : L" AND ");
++        first = FALSE;
++        append_name(sql, rowset->quote, column->name);
++        if (values[i].status == DBSTATUS_S_ISNULL) append_str(sql, L" IS NULL");
++        else
++        {
++            append_str(sql, L" = ?");
++            set_param(&params[count++], column, &values[i]);
++        }
++    }
++    if (first) sql->hr = DB_E_ERRORSOCCURRED; /* never change a whole table */
++    return count;
++}
++
++/* Writes the pending change of a row to the tables that the columns come from. */
++static HRESULT write_row(struct msdasql_rowset *rowset, struct row *row)
++{
++    SQLUSMALLINT count;
++    struct param *params;
++    DBORDINAL i, j;
++    HRESULT hr = S_OK;
++    SQLLEN affected;
++    BOOL written = FALSE;
++
++    if (row->status == DBPENDINGSTATUS_UNCHANGED || row->status == DBPENDINGSTATUS_INVALIDROW) return S_OK;
++
++    /* some drivers only support one active statement */
++    if (FAILED(hr = fetch_rows(rowset, ALL_ROWS))) return hr;
++    init_source_tables(rowset);
++    if (!(params = calloc(rowset->column_count * 2, sizeof(*params)))) return E_OUTOFMEMORY;
++
++    for (i = 0; i < rowset->column_count && SUCCEEDED(hr); i++)
++    {
++        const struct column *table = &rowset->columns[i];
++        struct sql_text sql = {0};
++        BOOL dirty = FALSE;
++
++        if (!table->table) continue;
++        for (j = 0; j < i; j++) if (same_table(table, &rowset->columns[j])) break;
++        if (j < i) continue;
++        for (j = i; j < rowset->column_count; j++)
++            if (row->values[j].dirty && rowset->columns[j].name && same_table(table, &rowset->columns[j]))
++                dirty = TRUE;
++
++        count = 0;
++        if (row->status == DBPENDINGSTATUS_DELETED)
++        {
++            if (written) break;
++            append_str(&sql, L"DELETE FROM ");
++            append_table(&sql, rowset->quote, table);
++            count = append_condition(rowset, row, table, &sql, params);
++        }
++        else if (row->status == DBPENDINGSTATUS_NEW)
++        {
++            if (!dirty) continue;
++            append_str(&sql, L"INSERT INTO ");
++            append_table(&sql, rowset->quote, table);
++            for (j = i; j < rowset->column_count; j++)
++            {
++                if (!row->values[j].dirty || !rowset->columns[j].name || !same_table(table, &rowset->columns[j]))
++                    continue;
++                append_str(&sql, count ? L", " : L" (");
++                append_name(&sql, rowset->quote, rowset->columns[j].name);
++                set_param(&params[count++], &rowset->columns[j], &row->values[j]);
++            }
++            append_str(&sql, L") VALUES (?");
++            for (j = 1; j < count; j++) append_str(&sql, L", ?");
++            append_str(&sql, L")");
++        }
++        else
++        {
++            if (!dirty) continue;
++            append_str(&sql, L"UPDATE ");
++            append_table(&sql, rowset->quote, table);
++            for (j = i; j < rowset->column_count; j++)
++            {
++                if (!row->values[j].dirty || !rowset->columns[j].name || !same_table(table, &rowset->columns[j]))
++                    continue;
++                append_str(&sql, count ? L", " : L" SET ");
++                append_name(&sql, rowset->quote, rowset->columns[j].name);
++                append_str(&sql, L" = ?");
++                set_param(&params[count++], &rowset->columns[j], &row->values[j]);
++            }
++            count += append_condition(rowset, row, table, &sql, params + count);
++        }
++
++        hr = run_statement(rowset, &sql, params, count, &affected);
++        free(sql.text);
++        if (SUCCEEDED(hr))
++        {
++            written = TRUE;
++            if (!affected && row->status != DBPENDINGSTATUS_NEW)
++            {
++                WARN("the row does not exist any more\n");
++                hr = DB_E_CONCURRENCYVIOLATION;
++            }
++        }
++    }
++    free(params);
++    if (FAILED(hr)) return hr;
++    if (!written)
++    {
++        WARN("no table to write to\n");
++        return DB_E_ERRORSOCCURRED;
++    }
++
++    for (i = 0; i < rowset->column_count; i++)
++    {
++        row->values[i].dirty = FALSE;
++        if (row->values[i].status == DBSTATUS_E_UNAVAILABLE) row->values[i].status = DBSTATUS_S_ISNULL;
++    }
++    free_original(rowset, row);
++    row->status = row->deleted ? DBPENDINGSTATUS_INVALIDROW : DBPENDINGSTATUS_UNCHANGED;
++    return S_OK;
++}
++
++static HRESULT undo_row(struct msdasql_rowset *rowset, struct row *row)
++{
++    DBORDINAL i;
++    HRESULT hr;
++
++    switch (row->status)
++    {
++    case DBPENDINGSTATUS_NEW:
++        hide_row(rowset, row);
++        row->status = DBPENDINGSTATUS_INVALIDROW;
++        return S_OK;
++
++    case DBPENDINGSTATUS_DELETED:
++        if (FAILED(hr = show_row(rowset, row))) return hr;
++        break;
++
++    case DBPENDINGSTATUS_CHANGED:
++        break;
++
++    default:
++        return S_OK;
++    }
++
++    if (row->original)
++    {
++        for (i = 0; i < rowset->column_count; i++)
++        {
++            value_clear(rowset->columns[i].type, &row->values[i]);
++            row->values[i] = row->original[i];
++        }
++        free(row->original);
++        row->original = NULL;
++    }
++    row->status = DBPENDINGSTATUS_UNCHANGED;
++    return S_OK;
++}
++
++static HRESULT get_data_converter(struct msdasql_rowset *rowset)
++{
++    if (rowset->convert) return S_OK;
++    return CoCreateInstance(&CLSID_OLEDB_CONVERSIONLIBRARY, NULL, CLSCTX_INPROC_SERVER, &IID_IDataConvert,
++            (void **)&rowset->convert);
++}
++
++static HRESULT set_row_data(struct msdasql_rowset *rowset, struct row *row, struct accessor *accessor, void *data)
++{
++    DBCOUNTITEM i;
++    DBORDINAL j;
++    BOOL succeeded = FALSE, failed = FALSE;
++    HRESULT hr;
++
++    if (!accessor) return DB_E_BADACCESSORHANDLE;
++    if (!accessor->count) return DB_E_BADACCESSORTYPE;
++    if (FAILED(hr = get_data_converter(rowset))) return hr;
++
++    if (row->status != DBPENDINGSTATUS_NEW && !row->original)
++    {
++        if (!(row->original = calloc(rowset->column_count, sizeof(*row->original)))) return E_OUTOFMEMORY;
++        for (j = 0; j < rowset->column_count; j++)
++        {
++            if (FAILED(hr = value_copy(rowset->columns[j].type, &row->original[j], &row->values[j])))
++            {
++                for (j++; j < rowset->column_count; j++) row->original[j].status = DBSTATUS_E_UNAVAILABLE;
++                free_original(rowset, row);
++                return hr;
++            }
++        }
++    }
++
++    for (i = 0; i < accessor->count; i++)
++    {
++        const DBBINDING *binding = &accessor->bindings[i];
++        BYTE *src = (BYTE *)data + binding->obValue;
++        DBSTATUS status = DBSTATUS_S_OK, result = DBSTATUS_S_OK;
++        DBTYPE type = binding->wType;
++        DBLENGTH len = ~(DBLENGTH)0;
++        struct value value;
++
++        if (binding->dwPart & DBPART_STATUS) status = *(DBSTATUS *)((BYTE *)data + binding->obStatus);
++        if (status == DBSTATUS_S_DEFAULT) continue; /* keep the current value */
++        if (binding->dwPart & DBPART_LENGTH) len = *(DBLENGTH *)((BYTE *)data + binding->obLength);
++        else if (type == DBTYPE_BYTES) len = binding->cbMaxLen;
++
++        if (!binding->iOrdinal || !(binding->dwPart & DBPART_VALUE)) result = DBSTATUS_E_BADACCESSOR;
++        else
++        {
++            struct column *column = &rowset->columns[binding->iOrdinal - 1];
++
++            if (type & DBTYPE_BYREF)
++            {
++                src = *(BYTE **)src;
++                type &= ~DBTYPE_BYREF;
++            }
++            if (SUCCEEDED(value_convert(rowset->convert, type, len, src, status, column->type, &value, &result)))
++            {
++                value_clear(column->type, &row->values[binding->iOrdinal - 1]);
++                row->values[binding->iOrdinal - 1] = value;
++            }
++        }
++
++        if (binding->dwPart & DBPART_STATUS) *(DBSTATUS *)((BYTE *)data + binding->obStatus) = result;
++        if (result == DBSTATUS_S_OK || result == DBSTATUS_S_ISNULL) succeeded = TRUE;
++        else failed = TRUE;
++    }
++
++    if (succeeded && row->status == DBPENDINGSTATUS_UNCHANGED) row->status = DBPENDINGSTATUS_CHANGED;
++    if (!succeeded) return failed ? DB_E_ERRORSOCCURRED : S_OK;
++    return failed ? DB_S_ERRORSOCCURRED : S_OK;
++}
++
++static HRESULT WINAPI msdasql_rowset_QueryInterface(IRowsetExactScroll *iface, REFIID riid,  void **ppv)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
+ 
+     TRACE( "%p, %s, %p\n", rowset, debugstr_guid(riid), ppv );
+ 
+@@ -759,7 +1759,7 @@
+     if(IsEqualGUID(&IID_IUnknown, riid) ||
+        IsEqualGUID(&IID_IRowset, riid))
+     {
+-        *ppv = &rowset->IRowset_iface;
++        *ppv = &rowset->IRowsetExactScroll_iface;
+     }
+     else if (IsEqualGUID(&IID_IRowsetInfo, riid))
+     {
+@@ -779,18 +1779,32 @@
+     }
+     else if (IsEqualGUID(&IID_IRowsetChange, riid))
+     {
+-        TRACE("IID_IRowsetChange not supported\n");
+-        return E_NOINTERFACE;
++        if (!rowset->can_change)
++        {
++            TRACE("IID_IRowsetChange not requested\n");
++            return E_NOINTERFACE;
++        }
++        *ppv = &rowset->IRowsetUpdate_iface;
+     }
+     else if (IsEqualGUID(&IID_IRowsetUpdate, riid))
+     {
+-        TRACE("IID_IRowsetUpdate not supported\n");
+-        return E_NOINTERFACE;
+-    }
+-    else if (IsEqualGUID(&IID_IRowsetLocate, riid))
+-    {
+-        TRACE("IID_IRowsetLocate not supported\n");
+-        return E_NOINTERFACE;
++        if (!rowset->can_update)
++        {
++            TRACE("IID_IRowsetUpdate not requested\n");
++            return E_NOINTERFACE;
++        }
++        *ppv = &rowset->IRowsetUpdate_iface;
++    }
++    else if (IsEqualGUID(&IID_IRowsetLocate, riid) ||
++             IsEqualGUID(&IID_IRowsetScroll, riid) ||
++             IsEqualGUID(&IID_IRowsetExactScroll, riid))
++    {
++        if (!rowset->can_locate)
++        {
++            TRACE("%s not requested\n", debugstr_guid(riid));
++            return E_NOINTERFACE;
++        }
++        *ppv = &rowset->IRowsetExactScroll_iface;
+     }
+ 
+     if(*ppv)
+@@ -803,25 +1817,41 @@
+     return E_NOINTERFACE;
+ }
+ 
+-static ULONG WINAPI msdasql_rowset_AddRef(IRowset *iface)
+-{
+-    struct msdasql_rowset *rowset = impl_from_IRowset( iface );
++static ULONG WINAPI msdasql_rowset_AddRef(IRowsetExactScroll *iface)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
+     LONG refs = InterlockedIncrement( &rowset->refs );
+     TRACE( "%p new refcount %ld\n", rowset, refs );
+     return refs;
+ }
+ 
+-static ULONG WINAPI msdasql_rowset_Release(IRowset *iface)
+-{
+-    struct msdasql_rowset *rowset = impl_from_IRowset( iface );
++static ULONG WINAPI msdasql_rowset_Release(IRowsetExactScroll *iface)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
+     LONG refs = InterlockedDecrement( &rowset->refs );
+     TRACE( "%p new refcount %ld\n", rowset, refs );
+     if (!refs)
+     {
++        DBCOUNTITEM i;
++
+         TRACE( "destroying %p\n", rowset );
+ 
+         SQLFreeHandle(SQL_HANDLE_STMT, rowset->hstmt);
+ 
++        for (i = 0; i < rowset->row_count; i++)
++            free_row(rowset, rowset->rows[i]);
++        free(rowset->rows);
++        free(rowset->visible);
++        for (i = 0; i < rowset->column_count; i++)
++        {
++            free(rowset->columns[i].schema);
++            free(rowset->columns[i].table);
++            free(rowset->columns[i].name);
++        }
++        free(rowset->columns);
++
++        if (rowset->convert)
++            IDataConvert_Release(rowset->convert);
+         if (rowset->caller)
+             IUnknown_Release(rowset->caller);
+ 
+@@ -830,46 +1860,316 @@
+     return refs;
+ }
+ 
+-static HRESULT WINAPI msdasql_rowset_AddRefRows(IRowset *iface, DBCOUNTITEM count,
++static HRESULT WINAPI msdasql_rowset_AddRefRows(IRowsetExactScroll *iface, DBCOUNTITEM count,
+         const HROW rows[], DBREFCOUNT ref_counts[], DBROWSTATUS status[])
+ {
+-    struct msdasql_rowset *rowset = impl_from_IRowset( iface );
+-    FIXME("%p, %Id, %p, %p, %p\n", rowset, count, rows, ref_counts, status);
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
++    DBCOUNTITEM i, succeeded = 0;
++
++    TRACE("%p, %Id, %p, %p, %p\n", rowset, count, rows, ref_counts, status);
++
++    if (count && !rows) return E_INVALIDARG;
++    for (i = 0; i < count; i++)
++    {
++        struct row *row = get_row(rowset, rows[i]);
++
++        if (row)
++        {
++            row->refs++;
++            succeeded++;
++        }
++        if (ref_counts) ref_counts[i] = row ? row->refs : 0;
++        if (status) status[i] = row ? DBROWSTATUS_S_OK : DBROWSTATUS_E_INVALID;
++    }
++    if (succeeded == count) return S_OK;
++    return succeeded ? DB_S_ERRORSOCCURRED : DB_E_ERRORSOCCURRED;
++}
++
++static HRESULT WINAPI msdasql_rowset_GetData(IRowsetExactScroll *iface, HROW handle, HACCESSOR hacc, void *data)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
++    struct accessor *accessor = (struct accessor *)hacc;
++    struct row *row = get_row(rowset, handle);
++    BOOL succeeded = FALSE, failed = FALSE;
++    DBCOUNTITEM i;
++    HRESULT hr;
++
++    TRACE("%p, %Id, %Id, %p\n", rowset, handle, hacc, data);
++
++    if (!accessor) return DB_E_BADACCESSORHANDLE;
++    if (!accessor->count) return DB_E_BADACCESSORTYPE;
++    if (!row) return DB_E_BADROWHANDLE;
++    if (row->deleted) return DB_E_DELETEDROW;
++    if (FAILED(hr = get_data_converter(rowset))) return hr;
++
++    for (i = 0; i < accessor->count; i++)
++    {
++        const DBBINDING *binding = &accessor->bindings[i];
++        DBSTATUS status = DBSTATUS_S_OK;
++        struct value bookmark, *value;
++        void *dst = (BYTE *)data + binding->obValue;
++        DBLENGTH len = 0;
++        DBTYPE type;
++
++        if (binding->iOrdinal)
++        {
++            type = rowset->columns[binding->iOrdinal - 1].type;
++            value = &row->values[binding->iOrdinal - 1];
++        }
++        else
++        {
++            type = DBTYPE_I4;
++            value = &bookmark;
++            value->status = DBSTATUS_S_OK;
++            value->len = sizeof(int);
++            *(int *)value->u.fixed = row->id;
++        }
++
++        if (value->status == DBSTATUS_E_UNAVAILABLE && binding->wType == DBTYPE_VARIANT)
++        {
++            if (binding->dwPart & DBPART_VALUE) VariantInit(dst);
++        }
++        else if (value->status != DBSTATUS_S_OK && value->status != DBSTATUS_S_ISNULL)
++        {
++            status = value->status;
++        }
++        else
++        {
++            VARIANT tmp; /* large enough for all fixed length types that are used without a value */
++            BOOL has_value = binding->dwPart & DBPART_VALUE;
++
++            hr = IDataConvert_DataConvert(rowset->convert, type, binding->wType, value->len, &len,
++                    value_data(type, value), has_value ? dst : is_variable_dbtype(binding->wType) ? NULL : &tmp,
++                    has_value ? binding->cbMaxLen : 0, value->status, &status, binding->bPrecision,
++                    binding->bScale, DBDATACONVERT_DEFAULT);
++            if (FAILED(hr))
++            {
++                WARN("conversion of column %Iu from %s to %s failed, hr %#lx\n", binding->iOrdinal,
++                        debugstr_dbtype(type), debugstr_dbtype(binding->wType), hr);
++                if (status == DBSTATUS_S_OK || status == DBSTATUS_S_ISNULL) status = DBSTATUS_E_CANTCONVERTVALUE;
++            }
++        }
++
++        if (binding->dwPart & DBPART_LENGTH) *(DBLENGTH *)((BYTE *)data + binding->obLength) = len;
++        if (binding->dwPart & DBPART_STATUS) *(DBSTATUS *)((BYTE *)data + binding->obStatus) = status;
++        if (status == DBSTATUS_S_OK || status == DBSTATUS_S_ISNULL || status == DBSTATUS_S_TRUNCATED)
++            succeeded = TRUE;
++        else failed = TRUE;
++    }
++
++    if (!succeeded) return DB_E_ERRORSOCCURRED;
++    return failed ? DB_S_ERRORSOCCURRED : S_OK;
++}
++
++static HRESULT WINAPI msdasql_rowset_GetNextRows(IRowsetExactScroll *iface, HCHAPTER reserved, DBROWOFFSET offset,
++        DBROWCOUNT count, DBCOUNTITEM *obtained, HROW **rows)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
++    LONGLONG first;
++    HRESULT hr;
++
++    TRACE("%p, %Id, %Id, %Id, %p, %p\n", rowset, reserved, offset, count, obtained, rows);
++
++    if (!obtained || !rows) return E_INVALIDARG;
++    *obtained = 0;
++    if (!count) return S_OK;
++
++    first = (LONGLONG)rowset->position + offset;
++    if (count < 0) first--;
++    hr = get_rows(rowset, first, count, obtained, rows);
++    if (*obtained) rowset->position = count > 0 ? first + *obtained : first + 1 - *obtained;
++    return hr;
++}
++
++static HRESULT WINAPI msdasql_rowset_ReleaseRows(IRowsetExactScroll *iface, DBCOUNTITEM count,
++        const HROW rows[], DBROWOPTIONS options[], DBREFCOUNT ref_counts[], DBROWSTATUS status[])
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
++    DBCOUNTITEM i, succeeded = 0;
++
++    TRACE("%p, %Id, %p, %p, %p, %p\n", rowset, count, rows, options, ref_counts, status);
++
++    /* The rows stay in memory, bookmarks need them. */
++    if (count && !rows) return E_INVALIDARG;
++    for (i = 0; i < count; i++)
++    {
++        struct row *row = get_row(rowset, rows[i]);
++
++        if (row)
++        {
++            if (row->refs) row->refs--;
++            succeeded++;
++        }
++        if (ref_counts) ref_counts[i] = row ? row->refs : 0;
++        if (status) status[i] = row ? DBROWSTATUS_S_OK : DBROWSTATUS_E_INVALID;
++    }
++    if (succeeded == count) return S_OK;
++    return succeeded ? DB_S_ERRORSOCCURRED : DB_E_ERRORSOCCURRED;
++}
++
++static HRESULT WINAPI msdasql_rowset_RestartPosition(IRowsetExactScroll *iface, HCHAPTER reserved)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
++
++    TRACE("%p, %Id\n", rowset, reserved);
++
++    rowset->position = 0;
++    return S_OK;
++}
++
++static BOOL get_bookmark_id(DBBKMARK size, const BYTE *bookmark, DBCOUNTITEM *id)
++{
++    if (size != sizeof(int) || !bookmark) return FALSE;
++    *id = *(const int *)bookmark;
++    return TRUE;
++}
++
++static HRESULT WINAPI msdasql_rowset_Compare(IRowsetExactScroll *iface, HCHAPTER reserved, DBBKMARK size1,
++        const BYTE *bookmark1, DBBKMARK size2, const BYTE *bookmark2, DBCOMPARE *compare)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
++    DBCOUNTITEM id1, id2;
++
++    TRACE("%p, %Id, %Iu, %p, %Iu, %p, %p\n", rowset, reserved, size1, bookmark1, size2, bookmark2, compare);
++
++    if (!bookmark1 || !bookmark2 || !compare) return E_INVALIDARG;
++    if (get_bookmark_id(size1, bookmark1, &id1) && get_bookmark_id(size2, bookmark2, &id2))
++        *compare = id1 < id2 ? DBCOMPARE_LT : id1 > id2 ? DBCOMPARE_GT : DBCOMPARE_EQ;
++    else if (size1 == size2 && !memcmp(bookmark1, bookmark2, size1))
++        *compare = DBCOMPARE_EQ;
++    else
++        *compare = DBCOMPARE_NE;
++    return S_OK;
++}
++
++static HRESULT WINAPI msdasql_rowset_GetRowsAt(IRowsetExactScroll *iface, HWATCHREGION reserved1,
++        HCHAPTER reserved2, DBBKMARK size, const BYTE *bookmark, DBROWOFFSET offset, DBROWCOUNT count,
++        DBCOUNTITEM *obtained, HROW **rows)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
++    LONGLONG first;
++    HRESULT hr;
++
++    TRACE("%p, %Id, %Id, %Iu, %p, %Id, %Id, %p, %p\n", rowset, reserved1, reserved2, size, bookmark, offset,
++            count, obtained, rows);
++
++    if (!size || !bookmark || !obtained || !rows) return E_INVALIDARG;
++    *obtained = 0;
++
++    if (size == 1 && bookmark[0] == DBBMK_FIRST) first = 0;
++    else if (size == 1 && bookmark[0] == DBBMK_LAST)
++    {
++        if (FAILED(hr = fetch_rows(rowset, ALL_ROWS))) return hr;
++        first = (LONGLONG)rowset->visible_count - 1;
++        if (first < 0) return DB_S_ENDOFROWSET;
++    }
++    else
++    {
++        DBCOUNTITEM id;
++        struct row *row;
++
++        if (!get_bookmark_id(size, bookmark, &id) || !(row = get_row(rowset, id))) return DB_E_BADBOOKMARK;
++        first = find_visible(rowset, id);
++        if (row->deleted)
++        {
++            /* the row that followed the deleted one is at its place now */
++            if (!offset) return DB_E_BADBOOKMARK;
++            if (offset > 0) offset--;
++        }
++    }
++    if (!count) return S_OK;
++    return get_rows(rowset, first + offset, count, obtained, rows);
++}
++
++static HRESULT WINAPI msdasql_rowset_GetRowsByBookmark(IRowsetExactScroll *iface, HCHAPTER reserved,
++        DBCOUNTITEM count, const DBBKMARK sizes[], const BYTE *bookmarks[], HROW rows[], DBROWSTATUS status[])
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
++    DBCOUNTITEM i, id, succeeded = 0;
++
++    TRACE("%p, %Id, %Iu, %p, %p, %p, %p\n", rowset, reserved, count, sizes, bookmarks, rows, status);
++
++    if (!rows || (count && (!sizes || !bookmarks))) return E_INVALIDARG;
++    for (i = 0; i < count; i++)
++    {
++        struct row *row = NULL;
++
++        if (get_bookmark_id(sizes[i], bookmarks[i], &id)) row = get_row(rowset, id);
++        if (row && row->deleted) row = NULL;
++        rows[i] = row ? row->id : DB_NULL_HROW;
++        if (status) status[i] = row ? DBROWSTATUS_S_OK : DBROWSTATUS_E_INVALID;
++        if (row)
++        {
++            row->refs++;
++            succeeded++;
++        }
++    }
++    if (succeeded == count) return S_OK;
++    return succeeded ? DB_S_ERRORSOCCURRED : DB_E_ERRORSOCCURRED;
++}
++
++static HRESULT WINAPI msdasql_rowset_Hash(IRowsetExactScroll *iface, HCHAPTER reserved, DBBKMARK count,
++        const DBBKMARK sizes[], const BYTE *bookmarks[], DBHASHVALUE hashes[], DBROWSTATUS status[])
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
++    FIXME("%p, %Id, %Iu, %p, %p, %p, %p\n", rowset, reserved, count, sizes, bookmarks, hashes, status);
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT WINAPI msdasql_rowset_GetData(IRowset *iface, HROW row, HACCESSOR accessor, void *data)
+-{
+-    struct msdasql_rowset *rowset = impl_from_IRowset( iface );
+-    FIXME("%p, %Id, %Id, %p\n", rowset, row, accessor, data);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI msdasql_rowset_GetNextRows(IRowset *iface, HCHAPTER reserved, DBROWOFFSET offset,
+-        DBROWCOUNT count, DBCOUNTITEM *obtained, HROW **rows)
+-{
+-    struct msdasql_rowset *rowset = impl_from_IRowset( iface );
+-    FIXME("%p, %Id, %Id, %Id, %p, %p\n", rowset, reserved, offset, count, obtained, rows);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI msdasql_rowset_ReleaseRows(IRowset *iface, DBCOUNTITEM count,
+-        const HROW rows[], DBROWOPTIONS options[], DBREFCOUNT ref_counts[], DBROWSTATUS status[])
+-{
+-    struct msdasql_rowset *rowset = impl_from_IRowset( iface );
+-
+-    FIXME("%p, %Id, %p, %p, %p, %p\n", rowset, count, rows, options, ref_counts, status);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI msdasql_rowset_RestartPosition(IRowset *iface, HCHAPTER reserved)
+-{
+-    struct msdasql_rowset *rowset = impl_from_IRowset( iface );
+-    FIXME("%p, %Id\n", rowset, reserved);
+-    return E_NOTIMPL;
+-}
+-
+-static const struct IRowsetVtbl msdasql_rowset_vtbl =
++static HRESULT WINAPI msdasql_rowset_GetExactPosition(IRowsetExactScroll *iface, HCHAPTER reserved,
++        DBBKMARK size, const BYTE *bookmark, DBCOUNTITEM *position, DBCOUNTITEM *rows)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
++    DBCOUNTITEM id;
++    struct row *row;
++    HRESULT hr;
++
++    TRACE("%p, %Id, %Iu, %p, %p, %p\n", rowset, reserved, size, bookmark, position, rows);
++
++    if (size && !bookmark) return E_INVALIDARG;
++    if (FAILED(hr = fetch_rows(rowset, ALL_ROWS))) return hr;
++
++    if (position && size)
++    {
++        if (size == 1 && bookmark[0] == DBBMK_FIRST) *position = !!rowset->visible_count;
++        else if (size == 1 && bookmark[0] == DBBMK_LAST) *position = rowset->visible_count;
++        else if (get_bookmark_id(size, bookmark, &id) && (row = get_row(rowset, id)) && !row->deleted)
++            *position = find_visible(rowset, id) + 1;
++        else return DB_E_BADBOOKMARK;
++    }
++    if (rows) *rows = rowset->visible_count;
++    return S_OK;
++}
++
++static HRESULT WINAPI msdasql_rowset_GetApproximatePosition(IRowsetExactScroll *iface, HCHAPTER reserved,
++        DBBKMARK size, const BYTE *bookmark, DBCOUNTITEM *position, DBCOUNTITEM *rows)
++{
++    return msdasql_rowset_GetExactPosition(iface, reserved, size, bookmark, position, rows);
++}
++
++static HRESULT WINAPI msdasql_rowset_GetRowsAtRatio(IRowsetExactScroll *iface, HWATCHREGION reserved1,
++        HCHAPTER reserved2, DBCOUNTITEM numerator, DBCOUNTITEM denominator, DBROWCOUNT count,
++        DBCOUNTITEM *obtained, HROW **rows)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetExactScroll( iface );
++    LONGLONG first;
++    HRESULT hr;
++
++    TRACE("%p, %Id, %Id, %Iu, %Iu, %Id, %p, %p\n", rowset, reserved1, reserved2, numerator, denominator, count,
++            obtained, rows);
++
++    if (!obtained || !rows) return E_INVALIDARG;
++    *obtained = 0;
++    if (!denominator || numerator > denominator) return DB_E_BADRATIO;
++    if (!count) return S_OK;
++    if (FAILED(hr = fetch_rows(rowset, ALL_ROWS))) return hr;
++
++    first = (LONGLONG)rowset->visible_count * numerator / denominator;
++    if (count < 0) first--;
++    return get_rows(rowset, first, count, obtained, rows);
++}
++
++static const struct IRowsetExactScrollVtbl msdasql_rowset_vtbl =
+ {
+     msdasql_rowset_QueryInterface,
+     msdasql_rowset_AddRef,
+@@ -878,25 +2178,290 @@
+     msdasql_rowset_GetData,
+     msdasql_rowset_GetNextRows,
+     msdasql_rowset_ReleaseRows,
+-    msdasql_rowset_RestartPosition
++    msdasql_rowset_RestartPosition,
++    msdasql_rowset_Compare,
++    msdasql_rowset_GetRowsAt,
++    msdasql_rowset_GetRowsByBookmark,
++    msdasql_rowset_Hash,
++    msdasql_rowset_GetApproximatePosition,
++    msdasql_rowset_GetRowsAtRatio,
++    msdasql_rowset_GetExactPosition
+ };
+ 
++static HRESULT WINAPI rowset_update_QueryInterface(IRowsetUpdate *iface, REFIID riid, void **ppv)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetUpdate( iface );
++    return IRowsetExactScroll_QueryInterface(&rowset->IRowsetExactScroll_iface, riid, ppv);
++}
++
++static ULONG WINAPI rowset_update_AddRef(IRowsetUpdate *iface)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetUpdate( iface );
++    return IRowsetExactScroll_AddRef(&rowset->IRowsetExactScroll_iface);
++}
++
++static ULONG WINAPI rowset_update_Release(IRowsetUpdate *iface)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetUpdate( iface );
++    return IRowsetExactScroll_Release(&rowset->IRowsetExactScroll_iface);
++}
++
++static HRESULT WINAPI rowset_update_DeleteRows(IRowsetUpdate *iface, HCHAPTER reserved, DBCOUNTITEM count,
++        const HROW rows[], DBROWSTATUS status[])
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetUpdate( iface );
++    DBCOUNTITEM i, succeeded = 0;
++    HRESULT hr, ret = S_OK;
++
++    TRACE("%p, %Id, %Iu, %p, %p\n", rowset, reserved, count, rows, status);
++
++    if (count && !rows) return E_INVALIDARG;
++    for (i = 0; i < count; i++)
++    {
++        struct row *row = get_row(rowset, rows[i]);
++
++        hr = S_OK;
++        if (!row || row->deleted) hr = DB_E_DELETEDROW;
++        else if (row->status == DBPENDINGSTATUS_NEW) hr = undo_row(rowset, row);
++        else
++        {
++            hide_row(rowset, row);
++            row->status = DBPENDINGSTATUS_DELETED;
++            if (!rowset->can_update && FAILED(hr = write_row(rowset, row))) undo_row(rowset, row);
++        }
++        if (SUCCEEDED(hr)) succeeded++;
++        else ret = hr;
++        if (status) status[i] = SUCCEEDED(hr) ? DBROWSTATUS_S_OK : row ? DBROWSTATUS_E_FAIL : DBROWSTATUS_E_INVALID;
++    }
++    if (succeeded == count) return S_OK;
++    return succeeded ? DB_S_ERRORSOCCURRED : ret;
++}
++
++static HRESULT WINAPI rowset_update_SetData(IRowsetUpdate *iface, HROW handle, HACCESSOR hacc, void *data)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetUpdate( iface );
++    struct row *row = get_row(rowset, handle);
++    HRESULT hr, hr2;
++
++    TRACE("%p, %Id, %Id, %p\n", rowset, handle, hacc, data);
++
++    if (!row) return DB_E_BADROWHANDLE;
++    if (row->deleted) return DB_E_DELETEDROW;
++
++    hr = set_row_data(rowset, row, (struct accessor *)hacc, data);
++    if (SUCCEEDED(hr) && !rowset->can_update && FAILED(hr2 = write_row(rowset, row)))
++    {
++        undo_row(rowset, row);
++        return hr2;
++    }
++    return hr;
++}
++
++static HRESULT WINAPI rowset_update_InsertRow(IRowsetUpdate *iface, HCHAPTER reserved, HACCESSOR hacc,
++        void *data, HROW *handle)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetUpdate( iface );
++    struct accessor *accessor = (struct accessor *)hacc;
++    struct row *row;
++    HRESULT hr, hr2;
++
++    TRACE("%p, %Id, %Id, %p, %p\n", rowset, reserved, hacc, data, handle);
++
++    if (handle) *handle = DB_NULL_HROW;
++    if (FAILED(hr = fetch_rows(rowset, ALL_ROWS))) return hr;
++    if (FAILED(hr = add_row(rowset, &row))) return hr;
++    row->status = DBPENDINGSTATUS_NEW;
++
++    if (accessor && accessor->count && data) hr = set_row_data(rowset, row, accessor, data);
++    if (SUCCEEDED(hr) && !rowset->can_update && FAILED(hr2 = write_row(rowset, row))) hr = hr2;
++    if (FAILED(hr))
++    {
++        undo_row(rowset, row);
++        return hr;
++    }
++    if (handle)
++    {
++        row->refs++;
++        *handle = row->id;
++    }
++    return hr;
++}
++
++static HRESULT WINAPI rowset_update_GetOriginalData(IRowsetUpdate *iface, HROW handle, HACCESSOR hacc, void *data)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetUpdate( iface );
++    FIXME("%p, %Id, %Id, %p\n", rowset, handle, hacc, data);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI rowset_update_GetPendingRows(IRowsetUpdate *iface, HCHAPTER reserved, DBPENDINGSTATUS mask,
++        DBCOUNTITEM *count, HROW **rows, DBPENDINGSTATUS **status)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetUpdate( iface );
++    DBCOUNTITEM i, found = 0;
++
++    TRACE("%p, %Id, %#lx, %p, %p, %p\n", rowset, reserved, mask, count, rows, status);
++
++    if (count) *count = 0;
++    if (rows) *rows = NULL;
++    if (status) *status = NULL;
++    for (i = 0; i < rowset->row_count; i++) if (rowset->rows[i]->status & mask) found++;
++    if (!found) return S_FALSE;
++
++    if (rows && !(*rows = CoTaskMemAlloc(found * sizeof(**rows)))) return E_OUTOFMEMORY;
++    if (status && !(*status = CoTaskMemAlloc(found * sizeof(**status))))
++    {
++        if (rows)
++        {
++            CoTaskMemFree(*rows);
++            *rows = NULL;
++        }
++        return E_OUTOFMEMORY;
++    }
++    for (i = 0, found = 0; i < rowset->row_count; i++)
++    {
++        struct row *row = rowset->rows[i];
++
++        if (!(row->status & mask)) continue;
++        if (rows)
++        {
++            row->refs++;
++            (*rows)[found] = row->id;
++        }
++        if (status) (*status)[found] = row->status;
++        found++;
++    }
++    if (count) *count = found;
++    return S_OK;
++}
++
++static HRESULT WINAPI rowset_update_GetRowStatus(IRowsetUpdate *iface, HCHAPTER reserved, DBCOUNTITEM count,
++        const HROW rows[], DBPENDINGSTATUS status[])
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetUpdate( iface );
++    DBCOUNTITEM i, succeeded = 0;
++
++    TRACE("%p, %Id, %Iu, %p, %p\n", rowset, reserved, count, rows, status);
++
++    if (count && (!rows || !status)) return E_INVALIDARG;
++    for (i = 0; i < count; i++)
++    {
++        struct row *row = get_row(rowset, rows[i]);
++
++        status[i] = row ? row->status : DBPENDINGSTATUS_INVALIDROW;
++        if (row) succeeded++;
++    }
++    if (succeeded == count) return S_OK;
++    return succeeded ? DB_S_ERRORSOCCURRED : DB_E_ERRORSOCCURRED;
++}
++
++/* Writes or drops the pending changes of these rows, or of all rows. */
++static HRESULT finish_rows(struct msdasql_rowset *rowset, HRESULT (*func)(struct msdasql_rowset *, struct row *),
++        DBCOUNTITEM count, const HROW *rows, DBCOUNTITEM *ret_count, HROW **ret_rows, DBROWSTATUS **ret_status)
++{
++    DBCOUNTITEM i, done = 0, succeeded = 0, total = count ? count : rowset->row_count;
++    DBROWSTATUS *status = NULL;
++    HRESULT hr, ret = S_OK;
++    HROW *handles = NULL;
++
++    if (count && !rows) return E_INVALIDARG;
++    if (ret_count) *ret_count = 0;
++    if (ret_rows) *ret_rows = NULL;
++    if (ret_status) *ret_status = NULL;
++
++    if (total && ret_count && ret_rows && !(handles = CoTaskMemAlloc(total * sizeof(*handles)))) return E_OUTOFMEMORY;
++    if (total && ret_status && !(status = CoTaskMemAlloc(total * sizeof(*status))))
++    {
++        CoTaskMemFree(handles);
++        return E_OUTOFMEMORY;
++    }
++
++    for (i = 0; i < total; i++)
++    {
++        struct row *row = count ? get_row(rowset, rows[i]) : rowset->rows[i];
++
++        if (!count && (row->status == DBPENDINGSTATUS_UNCHANGED || row->status == DBPENDINGSTATUS_INVALIDROW))
++            continue;
++        hr = row ? func(rowset, row) : DB_E_BADROWHANDLE;
++        if (SUCCEEDED(hr)) succeeded++;
++        else ret = hr;
++        if (handles)
++        {
++            handles[done] = row ? row->id : rows[i];
++            if (row) row->refs++;
++        }
++        if (status)
++            status[done] = SUCCEEDED(hr) ? DBROWSTATUS_S_OK :
++                    hr == DB_E_CONCURRENCYVIOLATION ? DBROWSTATUS_E_CONCURRENCYVIOLATION :
++                    hr == DB_E_INTEGRITYVIOLATION ? DBROWSTATUS_E_INTEGRITYVIOLATION :
++                    row ? DBROWSTATUS_E_FAIL : DBROWSTATUS_E_INVALID;
++        done++;
++    }
++
++    if (succeeded != done && !succeeded)
++    {
++        /* tell the caller why it failed */
++        CoTaskMemFree(handles);
++        CoTaskMemFree(status);
++        return ret;
++    }
++    if (ret_count) *ret_count = done;
++    if (handles) *ret_rows = handles;
++    if (status) *ret_status = status;
++    return succeeded == done ? S_OK : DB_S_ERRORSOCCURRED;
++}
++
++static HRESULT WINAPI rowset_update_Undo(IRowsetUpdate *iface, HCHAPTER reserved, DBCOUNTITEM count,
++        const HROW rows[], DBCOUNTITEM *ret_count, HROW **ret_rows, DBROWSTATUS **status)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetUpdate( iface );
++
++    TRACE("%p, %Id, %Iu, %p, %p, %p, %p\n", rowset, reserved, count, rows, ret_count, ret_rows, status);
++
++    return finish_rows(rowset, undo_row, count, rows, ret_count, ret_rows, status);
++}
++
++static HRESULT WINAPI rowset_update_Update(IRowsetUpdate *iface, HCHAPTER reserved, DBCOUNTITEM count,
++        const HROW rows[], DBCOUNTITEM *ret_count, HROW **ret_rows, DBROWSTATUS **status)
++{
++    struct msdasql_rowset *rowset = impl_from_IRowsetUpdate( iface );
++
++    TRACE("%p, %Id, %Iu, %p, %p, %p, %p\n", rowset, reserved, count, rows, ret_count, ret_rows, status);
++
++    return finish_rows(rowset, write_row, count, rows, ret_count, ret_rows, status);
++}
++
++static const struct IRowsetUpdateVtbl rowset_update_vtbl =
++{
++    rowset_update_QueryInterface,
++    rowset_update_AddRef,
++    rowset_update_Release,
++    rowset_update_DeleteRows,
++    rowset_update_SetData,
++    rowset_update_InsertRow,
++    rowset_update_GetOriginalData,
++    rowset_update_GetPendingRows,
++    rowset_update_GetRowStatus,
++    rowset_update_Undo,
++    rowset_update_Update
++};
++
+ static HRESULT WINAPI rowset_info_QueryInterface(IRowsetInfo *iface, REFIID riid, void **ppv)
+ {
+     struct msdasql_rowset *rowset = impl_from_IRowsetInfo( iface );
+-    return IRowset_QueryInterface(&rowset->IRowset_iface, riid, ppv);
++    return IRowsetExactScroll_QueryInterface(&rowset->IRowsetExactScroll_iface, riid, ppv);
+ }
+ 
+ static ULONG WINAPI rowset_info_AddRef(IRowsetInfo *iface)
+ {
+     struct msdasql_rowset *rowset = impl_from_IRowsetInfo( iface );
+-    return IRowset_AddRef(&rowset->IRowset_iface);
++    return IRowsetExactScroll_AddRef(&rowset->IRowsetExactScroll_iface);
+ }
+ 
+ static ULONG WINAPI rowset_info_Release(IRowsetInfo *iface)
+ {
+     struct msdasql_rowset *rowset = impl_from_IRowsetInfo( iface );
+-    return IRowset_Release(&rowset->IRowset_iface);
++    return IRowsetExactScroll_Release(&rowset->IRowsetExactScroll_iface);
+ }
+ 
+ static HRESULT WINAPI rowset_info_GetProperties(IRowsetInfo *iface, const ULONG count,
+@@ -915,6 +2480,21 @@
+     hr = ICommandProperties_GetProperties(props, count, propertyidsets, out_count, propertysets);
+     ICommandProperties_Release(props);
+ 
++    if (SUCCEEDED(hr) && rowset->can_change)
++    {
++        ULONG i, j;
++
++        for (i = 0; i < *out_count; i++)
++        {
++            DBPROPSET *set = &(*propertysets)[i];
++
++            if (!IsEqualGUID(&set->guidPropertySet, &DBPROPSET_ROWSET)) continue;
++            for (j = 0; j < set->cProperties; j++)
++                if (set->rgProperties[j].dwPropertyID == DBPROP_UPDATABILITY)
++                    V_I4(&set->rgProperties[j].vValue) =
++                            DBPROPVAL_UP_CHANGE | DBPROPVAL_UP_DELETE | DBPROPVAL_UP_INSERT;
++        }
++    }
+     return hr;
+ }
+ 
+@@ -955,19 +2535,19 @@
+ static HRESULT WINAPI rowset_colsinfo_QueryInterface(IColumnsInfo *iface, REFIID riid, void **out)
+ {
+     struct msdasql_rowset *rowset = rowset_impl_from_IColumnsInfo( iface );
+-    return IRowset_QueryInterface(&rowset->IRowset_iface, riid, out);
++    return IRowsetExactScroll_QueryInterface(&rowset->IRowsetExactScroll_iface, riid, out);
+ }
+ 
+ static ULONG WINAPI rowset_colsinfo_AddRef(IColumnsInfo *iface)
+ {
+     struct msdasql_rowset *rowset = rowset_impl_from_IColumnsInfo( iface );
+-    return IRowset_AddRef(&rowset->IRowset_iface);
++    return IRowsetExactScroll_AddRef(&rowset->IRowsetExactScroll_iface);
+ }
+ 
+ static ULONG  WINAPI rowset_colsinfo_Release(IColumnsInfo *iface)
+ {
+     struct msdasql_rowset *rowset = rowset_impl_from_IColumnsInfo( iface );
+-    return IRowset_Release(&rowset->IRowset_iface);
++    return IRowsetExactScroll_Release(&rowset->IRowsetExactScroll_iface);
+ }
+ 
+ static HRESULT WINAPI rowset_colsinfo_GetColumnInfo(IColumnsInfo *iface, DBORDINAL *columns,
+@@ -976,10 +2556,10 @@
+ #define MAX_COLUMN_LEN 128
+ 
+     struct msdasql_rowset *rowset = rowset_impl_from_IColumnsInfo( iface );
+-    DBCOLUMNINFO *dbcolumn;
++    DBCOLUMNINFO *info, *dbcolumn;
+     RETCODE ret;
+     SQLSMALLINT colcnt;
+-    int i;
++    int i, bookmark = rowset->can_locate ? 1 : 0;
+     OLECHAR *ptr;
+ 
+     TRACE("%p, %p, %p, %p\n", rowset, columns, colinfo, stringsbuffer);
+@@ -990,18 +2570,32 @@
+     SQLNumResultCols(rowset->hstmt, &colcnt);
+     TRACE("SQLNumResultCols %d\n", colcnt);
+ 
+-    *columns = colcnt;
++    *columns = colcnt + bookmark;
+ 
+     ptr = *stringsbuffer = CoTaskMemAlloc(colcnt * MAX_COLUMN_LEN * sizeof(WCHAR));
+     if (!ptr)
+         return E_OUTOFMEMORY;
+ 
+-    dbcolumn = CoTaskMemAlloc(colcnt * sizeof(DBCOLUMNINFO));
+-    if (!dbcolumn)
++    info = CoTaskMemAlloc((colcnt + bookmark) * sizeof(DBCOLUMNINFO));
++    if (!info)
+     {
+         CoTaskMemFree(ptr);
+         return E_OUTOFMEMORY;
+     }
++
++    if (bookmark)
++    {
++        memset(info, 0, sizeof(*info));
++        info->dwFlags = DBCOLUMNFLAGS_ISBOOKMARK | DBCOLUMNFLAGS_ISFIXEDLENGTH;
++        info->ulColumnSize = sizeof(int);
++        info->wType = DBTYPE_I4;
++        info->bPrecision = 10;
++        info->bScale = 255;
++        info->columnid.eKind = DBKIND_GUID_PROPID;
++        info->columnid.uGuid.guid = DBCOL_SPECIALCOL;
++        info->columnid.uName.ulPropid = 2; /* PROPID_DBBMK_BOOKMARK */
++    }
++    dbcolumn = info + bookmark;
+ 
+     for (i = 0; i < colcnt; i++)
+     {
+@@ -1031,8 +2625,8 @@
+             if (!SQL_SUCCEEDED(ret))
+             {
+                 dump_sql_diag_records(SQL_HANDLE_STMT, rowset->hstmt);
+-                CoTaskMemFree(ptr);
+-                CoTaskMemFree(dbcolumn);
++                CoTaskMemFree(*stringsbuffer);
++                CoTaskMemFree(info);
+                 ERR("Failed to get column %d attribute\n", i+1);
+                 return E_FAIL;
+             }
+@@ -1045,8 +2639,8 @@
+             ret = SQLColAttributesW(rowset->hstmt, i+1, SQL_DESC_LENGTH, NULL, 0, NULL, &length);
+             if (!SQL_SUCCEEDED(ret))
+             {
+-                CoTaskMemFree(ptr);
+-                CoTaskMemFree(dbcolumn);
++                CoTaskMemFree(*stringsbuffer);
++                CoTaskMemFree(info);
+                 ERR("Failed to get column %d length (%d)\n", i+1, ret);
+                 return E_FAIL;
+             }
+@@ -1064,8 +2658,8 @@
+             ret = SQLColAttributesW(rowset->hstmt, i+1, SQL_DESC_SCALE, NULL, 0, NULL, &length);
+             if (!SQL_SUCCEEDED(ret))
+             {
+-                CoTaskMemFree(ptr);
+-                CoTaskMemFree(dbcolumn);
++                CoTaskMemFree(*stringsbuffer);
++                CoTaskMemFree(info);
+                 ERR("Failed to get column %d scale (%d)\n", i+1, ret);
+                 return E_FAIL;
+             }
+@@ -1076,8 +2670,8 @@
+             ret = SQLColAttributesW(rowset->hstmt, i+1, SQL_DESC_PRECISION, NULL, 0, NULL, &length);
+             if (!SQL_SUCCEEDED(ret))
+             {
+-                CoTaskMemFree(ptr);
+-                CoTaskMemFree(dbcolumn);
++                CoTaskMemFree(*stringsbuffer);
++                CoTaskMemFree(info);
+                 ERR("Failed to get column %d precision (%d)\n", i+1, ret);
+                 return E_FAIL;
+             }
+@@ -1092,14 +2686,14 @@
+         }
+         else
+         {
+-            CoTaskMemFree(ptr);
+-            CoTaskMemFree(dbcolumn);
++            CoTaskMemFree(*stringsbuffer);
++            CoTaskMemFree(info);
+             ERR("Failed to get column %d description (%d)\n", i+1, ret);
+             return E_FAIL;
+         }
+     }
+ 
+-    *colinfo = dbcolumn;
++    *colinfo = info;
+ #undef MAX_COLUMN_LEN
+     return S_OK;
+ }
+@@ -1124,26 +2718,27 @@
+ static HRESULT WINAPI rowset_accessor_QueryInterface(IAccessor *iface, REFIID riid, void **out)
+ {
+     struct msdasql_rowset *rowset = impl_from_IAccessor( iface );
+-    return IRowset_QueryInterface(&rowset->IRowset_iface, riid, out);
++    return IRowsetExactScroll_QueryInterface(&rowset->IRowsetExactScroll_iface, riid, out);
+ }
+ 
+ static ULONG WINAPI rowset_accessor_AddRef(IAccessor *iface)
+ {
+     struct msdasql_rowset *rowset = impl_from_IAccessor( iface );
+-    return IRowset_AddRef(&rowset->IRowset_iface);
++    return IRowsetExactScroll_AddRef(&rowset->IRowsetExactScroll_iface);
+ }
+ 
+ static ULONG  WINAPI rowset_accessor_Release(IAccessor *iface)
+ {
+     struct msdasql_rowset *rowset = impl_from_IAccessor( iface );
+-    return IRowset_Release(&rowset->IRowset_iface);
++    return IRowsetExactScroll_Release(&rowset->IRowsetExactScroll_iface);
+ }
+ 
+ static HRESULT WINAPI rowset_accessor_AddRefAccessor(IAccessor *iface, HACCESSOR accessor, DBREFCOUNT *count)
+ {
+     struct msdasql_rowset *rowset = impl_from_IAccessor( iface );
+-    FIXME("%p, %Id, %p\n", rowset, accessor, count);
+-    return E_NOTIMPL;
++
++    TRACE("%p, %Id, %p\n", rowset, accessor, count);
++    return accessor_addref(accessor, count);
+ }
+ 
+ static HRESULT WINAPI rowset_accessor_CreateAccessor(IAccessor *iface, DBACCESSORFLAGS flags,
+@@ -1151,23 +2746,66 @@
+         DBBINDSTATUS status[])
+ {
+     struct msdasql_rowset *rowset = impl_from_IAccessor( iface );
+-    FIXME("%p, 0x%08lx, %Id, %p, %Id, %p, %p\n", rowset, flags, count, bindings, row_size, accessor, status);
+-    return E_NOTIMPL;
++    BOOL failed = FALSE;
++    DBCOUNTITEM i;
++    HRESULT hr;
++
++    TRACE("%p, 0x%08lx, %Id, %p, %Id, %p, %p\n", rowset, flags, count, bindings, row_size, accessor, status);
++
++    if (!accessor || (count && !bindings)) return E_INVALIDARG;
++    *accessor = 0;
++    if (!(flags & DBACCESSOR_ROWDATA) || (flags & DBACCESSOR_PASSBYREF))
++    {
++        FIXME("unsupported flags %#lx\n", flags);
++        return DB_E_BADACCESSORFLAGS;
++    }
++    if (FAILED(hr = get_data_converter(rowset))) return hr;
++
++    for (i = 0; i < count; i++)
++    {
++        DBBINDSTATUS result = DBBINDSTATUS_OK;
++        DBTYPE type = DBTYPE_I4;
++
++        if (bindings[i].iOrdinal > rowset->column_count || (!bindings[i].iOrdinal && !rowset->can_locate))
++            result = DBBINDSTATUS_BADORDINAL;
++        else if (bindings[i].dwMemOwner != DBMEMOWNER_CLIENTOWNED)
++        {
++            FIXME("unsupported memory owner %#lx\n", bindings[i].dwMemOwner);
++            result = DBBINDSTATUS_BADBINDINFO;
++        }
++        else
++        {
++            if (bindings[i].iOrdinal) type = rowset->columns[bindings[i].iOrdinal - 1].type;
++            if (IDataConvert_CanConvert(rowset->convert, type, bindings[i].wType) != S_OK)
++                result = DBBINDSTATUS_UNSUPPORTEDCONVERSION;
++        }
++        if (status) status[i] = result;
++        if (result != DBBINDSTATUS_OK)
++        {
++            WARN("binding %Iu (column %Iu, type %s): status %lu\n", i, bindings[i].iOrdinal,
++                    debugstr_dbtype(bindings[i].wType), result);
++            failed = TRUE;
++        }
++    }
++    if (failed) return DB_E_ERRORSOCCURRED;
++    return accessor_create(flags, count, bindings, accessor);
+ }
+ 
+ static HRESULT WINAPI rowset_accessor_GetBindings(IAccessor *iface, HACCESSOR accessor,
+         DBACCESSORFLAGS *flags, DBCOUNTITEM *count, DBBINDING **bindings)
+ {
+     struct msdasql_rowset *rowset = impl_from_IAccessor( iface );
+-    FIXME("%p, %Id, %p, %p, %p\n", rowset, accessor, flags, count, bindings);
+-    return E_NOTIMPL;
++
++    TRACE("%p, %Id, %p, %p, %p\n", rowset, accessor, flags, count, bindings);
++    return accessor_get_bindings(accessor, flags, count, bindings);
+ }
+ 
+ static HRESULT WINAPI rowset_accessor_ReleaseAccessor(IAccessor *iface, HACCESSOR accessor, DBREFCOUNT *count)
+ {
+     struct msdasql_rowset *rowset = impl_from_IAccessor( iface );
+-    FIXME("%p, %Id, %p\n", rowset, accessor, count);
+-    return E_NOTIMPL;
++
++    TRACE("%p, %Id, %p\n", rowset, accessor, count);
++    return accessor_release(accessor, count);
+ }
+ 
+ struct IAccessorVtbl accessor_vtbl =
+@@ -1184,19 +2822,19 @@
+ static HRESULT WINAPI column_rs_QueryInterface(IColumnsRowset *iface, REFIID riid, void **out)
+ {
+     struct msdasql_rowset *rowset = impl_from_IColumnsRowset( iface );
+-    return IRowset_QueryInterface(&rowset->IRowset_iface, riid, out);
++    return IRowsetExactScroll_QueryInterface(&rowset->IRowsetExactScroll_iface, riid, out);
+ }
+ 
+ static ULONG WINAPI column_rs_AddRef(IColumnsRowset *iface)
+ {
+     struct msdasql_rowset *rowset = impl_from_IColumnsRowset( iface );
+-    return IRowset_AddRef(&rowset->IRowset_iface);
++    return IRowsetExactScroll_AddRef(&rowset->IRowsetExactScroll_iface);
+ }
+ 
+ static ULONG WINAPI column_rs_Release(IColumnsRowset *iface)
+ {
+     struct msdasql_rowset *rowset = impl_from_IColumnsRowset( iface );
+-    return IRowset_Release(&rowset->IRowset_iface);
++    return IRowsetExactScroll_Release(&rowset->IRowsetExactScroll_iface);
+ }
+ 
+ static HRESULT WINAPI column_rs_GetAvailableColumns(IColumnsRowset *iface, DBORDINAL *count, DBID **columns)
+@@ -1240,64 +2878,251 @@
+     column_rs_GetColumnsRowset
+ };
+ 
++static BOOL get_command_flag(struct command *command, DBPROPID id)
++{
++    int i;
++
++    for (i = 0; i < command->prop_count; i++)
++    {
++        if (command->properties[i].property_id == id && (command->properties[i].flags & DBPROPFLAGS_ROWSET))
++            return !!command->properties[i].value;
++    }
++    return FALSE;
++}
++
++static HRESULT create_rowset(struct command *command, SQLHSTMT hstmt, SQLSMALLINT column_count, REFIID riid,
++        IUnknown **ret)
++{
++    struct msdasql_rowset *rowset;
++    HRESULT hr;
++    int i;
++
++    if (!(rowset = calloc(1, sizeof(*rowset)))) return E_OUTOFMEMORY;
++    if (!(rowset->columns = calloc(column_count, sizeof(*rowset->columns))))
++    {
++        free(rowset);
++        return E_OUTOFMEMORY;
++    }
++
++    for (i = 0; i < column_count; i++)
++    {
++        struct column *column = &rowset->columns[i];
++        SQLSMALLINT len, nullable;
++        SQLLEN is_unsigned;
++        WCHAR name[2];
++
++        if (!SQL_SUCCEEDED(SQLDescribeColW(hstmt, i + 1, name, ARRAY_SIZE(name), &len, &column->sql_type,
++                &column->size, &column->digits, &nullable)) ||
++            !SQL_SUCCEEDED(SQLColAttributesW(hstmt, i + 1, SQL_DESC_UNSIGNED, NULL, 0, NULL, &is_unsigned)))
++        {
++            hr = report_sql_error(SQL_HANDLE_STMT, hstmt);
++            free(rowset->columns);
++            free(rowset);
++            return hr;
++        }
++        column->type = sqltype_to_bindtype(column->sql_type, is_unsigned == SQL_FALSE);
++    }
++    rowset->column_count = column_count;
++
++    rowset->IRowsetExactScroll_iface.lpVtbl = &msdasql_rowset_vtbl;
++    rowset->IRowsetInfo_iface.lpVtbl = &rowset_info_vtbl;
++    rowset->IColumnsInfo_iface.lpVtbl = &rowset_columninfo_vtbll;
++    rowset->IAccessor_iface.lpVtbl = &accessor_vtbl;
++    rowset->IColumnsRowset_iface.lpVtbl = &columnrs_rs_vtbl;
++    rowset->IRowsetUpdate_iface.lpVtbl = &rowset_update_vtbl;
++    rowset->refs = 1;
++    ICommandText_QueryInterface(&command->ICommandText_iface, &IID_IUnknown, (void**)&rowset->caller);
++    rowset->hdbc = command->hdbc;
++    rowset->can_locate = get_command_flag(command, DBPROP_IRowsetLocate) ||
++                         get_command_flag(command, DBPROP_BOOKMARKS);
++    rowset->can_update = get_command_flag(command, DBPROP_IRowsetUpdate);
++    rowset->can_change = rowset->can_update || get_command_flag(command, DBPROP_IRowsetChange);
++
++    hr = IRowsetExactScroll_QueryInterface(&rowset->IRowsetExactScroll_iface, riid, (void**)ret);
++    if (SUCCEEDED(hr)) rowset->hstmt = hstmt; /* now owned by the rowset */
++    IRowsetExactScroll_Release(&rowset->IRowsetExactScroll_iface);
++    return hr;
++}
++
++/* Copies one parameter; the type of the parameter follows from the type of the value. */
++static HRESULT init_param(IDataConvert *convert, const DBBINDING *binding, BYTE *data, struct param *param)
++{
++    DBSTATUS status = DBSTATUS_S_OK, result = DBSTATUS_S_OK;
++    DBLENGTH len = ~(DBLENGTH)0;
++    BYTE *src = data + binding->obValue;
++    DBTYPE type = binding->wType;
++    VARIANT tmp;
++    HRESULT hr;
++
++    memset(param, 0, sizeof(*param));
++    param->type = DBTYPE_WSTR;
++    param->value.status = DBSTATUS_S_ISNULL;
++    VariantInit(&tmp);
++
++    if (binding->eParamIO && !(binding->eParamIO & DBPARAMIO_INPUT))
++        FIXME("output parameters are not supported\n");
++    if (binding->dwPart & DBPART_STATUS) status = *(DBSTATUS *)(data + binding->obStatus);
++    if (binding->dwPart & DBPART_LENGTH) len = *(DBLENGTH *)(data + binding->obLength);
++    else if (type == DBTYPE_BYTES) len = binding->cbMaxLen;
++
++    if (type & DBTYPE_BYREF)
++    {
++        src = *(BYTE **)src;
++        type &= ~DBTYPE_BYREF;
++    }
++    if (type == DBTYPE_VARIANT)
++    {
++        if (FAILED(hr = VariantCopyInd(&tmp, (VARIANT *)src))) return hr;
++        if (V_VT(&tmp) == VT_DISPATCH && FAILED(hr = VariantChangeType(&tmp, &tmp, 0, VT_BSTR))) return hr;
++        type = V_VT(&tmp);
++        src = type == VT_DECIMAL ? (BYTE *)&V_DECIMAL(&tmp) : &V_UI1(&tmp);
++        if (type == VT_EMPTY || type == VT_NULL || type == VT_ERROR) status = DBSTATUS_S_ISNULL;
++    }
++
++    switch (type)
++    {
++        case DBTYPE_I1: case DBTYPE_UI1: case DBTYPE_I2: case DBTYPE_UI2: case DBTYPE_I4: case DBTYPE_UI4:
++        case DBTYPE_I8: case DBTYPE_UI8: case DBTYPE_R4: case DBTYPE_R8: case DBTYPE_BOOL: case DBTYPE_GUID:
++        case DBTYPE_DBDATE: case DBTYPE_DBTIME: case DBTYPE_DBTIMESTAMP: case DBTYPE_STR: case DBTYPE_BYTES:
++            param->type = type;
++            break;
++        case VT_INT:  type = param->type = DBTYPE_I4; break;
++        case VT_UINT: type = param->type = DBTYPE_UI4; break;
++        case DBTYPE_CY: param->type = DBTYPE_R8; break;
++        case DBTYPE_DATE:
++            param->type = DBTYPE_DBTIMESTAMP;
++            param->size = 19;
++            break;
++        case DBTYPE_UI1 | DBTYPE_ARRAY:
++            param->type = DBTYPE_BYTES;
++            break;
++    }
++    param->sql_type = dbtype_to_sqltype(param->type);
++
++    if (status == DBSTATUS_S_ISNULL) hr = S_OK;
++    else if (type == (DBTYPE_UI1 | DBTYPE_ARRAY))
++    {
++        SAFEARRAY *array = *(SAFEARRAY **)src;
++
++        param->value.len = array ? array->rgsabound[0].cElements : 0;
++        if ((param->value.u.ptr = CoTaskMemAlloc(param->value.len + 1)))
++        {
++            if (param->value.len) memcpy(param->value.u.ptr, array->pvData, param->value.len);
++            param->value.status = DBSTATUS_S_OK;
++            hr = S_OK;
++        }
++        else hr = E_OUTOFMEMORY;
++    }
++    else hr = value_convert(convert, type, len, src, status, param->type, &param->value, &result);
++
++    VariantClear(&tmp);
++    return hr;
++}
++
++static void free_params(struct param *params, DBCOUNTITEM count)
++{
++    DBCOUNTITEM i;
++
++    for (i = 0; i < count; i++) value_clear(params[i].type, &params[i].value);
++    free(params);
++}
++
++static HRESULT bind_command_params(SQLHSTMT hstmt, DBPARAMS *params, struct param **ret, DBCOUNTITEM *ret_count)
++{
++    struct accessor *accessor = (struct accessor *)params->hAccessor;
++    IDataConvert *convert;
++    struct param *array;
++    DBCOUNTITEM i;
++    HRESULT hr;
++
++    *ret = NULL;
++    *ret_count = 0;
++    if (!accessor) return DB_E_BADACCESSORHANDLE;
++    if (!accessor->count) return S_OK;
++    if (params->cParamSets > 1) FIXME("only using the first of %Iu parameter sets\n", params->cParamSets);
++
++    hr = CoCreateInstance(&CLSID_OLEDB_CONVERSIONLIBRARY, NULL, CLSCTX_INPROC_SERVER, &IID_IDataConvert,
++            (void **)&convert);
++    if (FAILED(hr)) return hr;
++    if (!(array = calloc(accessor->count, sizeof(*array)))) hr = E_OUTOFMEMORY;
++
++    for (i = 0; i < accessor->count && SUCCEEDED(hr); i++)
++    {
++        hr = init_param(convert, &accessor->bindings[i], params->pData, &array[i]);
++        if (SUCCEEDED(hr)) hr = bind_param(hstmt, accessor->bindings[i].iOrdinal, &array[i]);
++    }
++    IDataConvert_Release(convert);
++    if (FAILED(hr))
++    {
++        if (array) free_params(array, i);
++        return hr;
++    }
++    *ret = array;
++    *ret_count = accessor->count;
++    return S_OK;
++}
++
+ static HRESULT WINAPI command_Execute(ICommandText *iface, IUnknown *outer, REFIID riid,
+         DBPARAMS *params, DBROWCOUNT *affected, IUnknown **rowset)
+ {
+     struct command *command = impl_from_ICommandText( iface );
+-    struct msdasql_rowset *msrowset;
++    DBCOUNTITEM param_count = 0;
++    struct param *param = NULL;
++    SQLSMALLINT columns = 0;
+     HRESULT hr = S_OK;
+     RETCODE ret;
+     SQLHSTMT hstmt = command->hstmt;
+     SQLLEN results = -1;
+-    BOOL free_hstmt = TRUE;
+ 
+     TRACE("%p, %p, %s, %p %p %p\n", command, outer, debugstr_guid(riid), params, affected, rowset);
+-
+-    if (!hstmt)
+-        SQLAllocHandle(SQL_HANDLE_STMT, command->hdbc, &hstmt);
+-
+-    ret = SQLExecDirectW(hstmt, command->query, SQL_NTS);
+-    if (ret != SQL_SUCCESS)
+-    {
+-        dump_sql_diag_records(SQL_HANDLE_STMT, hstmt);
+-        return E_FAIL;
+-    }
+ 
+     if (rowset)
+         *rowset = NULL;
+-    if (!wcsnicmp( command->query, L"select ", 7 ))
+-    {
+-        msrowset = malloc(sizeof(*msrowset));
+-        if (!msrowset)
+-            return E_OUTOFMEMORY;
+-
+-        command->hstmt = NULL;
+-
+-        msrowset->IRowset_iface.lpVtbl = &msdasql_rowset_vtbl;
+-        msrowset->IRowsetInfo_iface.lpVtbl = &rowset_info_vtbl;
+-        msrowset->IColumnsInfo_iface.lpVtbl = &rowset_columninfo_vtbll;
+-        msrowset->IAccessor_iface.lpVtbl = &accessor_vtbl;
+-        msrowset->IColumnsRowset_iface.lpVtbl = &columnrs_rs_vtbl;
+-        msrowset->refs = 1;
+-        ICommandText_QueryInterface(iface, &IID_IUnknown, (void**)&msrowset->caller);
+-        msrowset->hstmt = hstmt;
+-        free_hstmt = FALSE;
+-
+-        hr = IRowset_QueryInterface(&msrowset->IRowset_iface, riid, (void**)rowset);
+-        IRowset_Release(&msrowset->IRowset_iface);
+-    }
+-
+     if (affected)
++        *affected = -1;
++    if (!command->query)
++        return DB_E_NOCOMMAND;
++
++    if (!hstmt && !SQL_SUCCEEDED(SQLAllocHandle(SQL_HANDLE_STMT, command->hdbc, &hstmt)))
++        return report_sql_error(SQL_HANDLE_DBC, command->hdbc);
++
++    if (params && params->hAccessor)
++        hr = bind_command_params(hstmt, params, &param, &param_count);
++    if (SUCCEEDED(hr))
++    {
++        ret = SQLExecDirectW(hstmt, command->query, SQL_NTS);
++        if (!SQL_SUCCEEDED(ret) && ret != SQL_NO_DATA)
++            hr = report_sql_error(SQL_HANDLE_STMT, hstmt);
++    }
++    if (param)
++    {
++        SQLFreeStmt(hstmt, SQL_RESET_PARAMS);
++        free_params(param, param_count);
++    }
++
++    if (SUCCEEDED(hr) && affected)
+     {
+         ret = SQLRowCount(hstmt, &results);
+-        if (ret != SQL_SUCCESS)
++        if (!SQL_SUCCEEDED(ret))
+             ERR("SQLRowCount failed (%d)\n", ret);
+ 
+         *affected = results;
+     }
+ 
+-    if (free_hstmt)
++    if (SUCCEEDED(hr) && rowset && SQL_SUCCEEDED(SQLNumResultCols(hstmt, &columns)) && columns)
++    {
++        hr = create_rowset(command, hstmt, columns, riid, rowset);
++        if (SUCCEEDED(hr))
++        {
++            command->hstmt = NULL;
++            return hr;
++        }
++    }
++
++    if (hstmt == command->hstmt)
+         SQLFreeStmt(hstmt, SQL_CLOSE);
++    else
++        SQLFreeHandle(SQL_HANDLE_STMT, hstmt);
+ 
+     return hr;
+ }
+@@ -1495,28 +3320,34 @@
+             TRACE("Property id %d (count %ld, set %s)\n", i, propertyidsets[i].cPropertyIDs,
+                     debugstr_guid(&propertyidsets[i].guidPropertySet));
+ 
++            propset[i].guidPropertySet = propertyidsets[i].guidPropertySet;
+             propset[i].cProperties = propertyidsets[i].cPropertyIDs;
+             propset[i].rgProperties = CoTaskMemAlloc(propset[i].cProperties * sizeof(DBPROP));
+ 
+             for (j=0; j < propset[i].cProperties; j++)
+             {
+-                propset[i].rgProperties[j].dwPropertyID = propertyidsets[i].rgPropertyIDs[j];
++                DBPROP *prop = &propset[i].rgProperties[j];
++
++                memset(prop, 0, sizeof(*prop));
++                prop->dwPropertyID = propertyidsets[i].rgPropertyIDs[j];
++                prop->dwStatus = DBPROPSTATUS_NOTSUPPORTED;
+ 
+                 for(k = 0; k < command->prop_count; k++)
+                 {
+-                    if (command->properties[k].property_id == propertyidsets[i].rgPropertyIDs[j])
++                    if (command->properties[k].property_id == prop->dwPropertyID)
+                     {
+-                        V_VT(&propset[i].rgProperties[i].vValue) = command->properties[j].vartype;
+-                        if (command->properties[j].vartype == VT_BOOL)
++                        V_VT(&prop->vValue) = command->properties[k].vartype;
++                        if (command->properties[k].vartype == VT_BOOL)
+                         {
+-                            V_BOOL(&propset[i].rgProperties[i].vValue) = command->properties[j].value;
++                            V_BOOL(&prop->vValue) = command->properties[k].value;
+                         }
+-                        else if (command->properties[j].vartype == VT_I4)
++                        else if (command->properties[k].vartype == VT_I4)
+                         {
+-                            V_I4(&propset[i].rgProperties[i].vValue) = command->properties[j].value;
++                            V_I4(&prop->vValue) = command->properties[k].value;
+                         }
+                         else
+-                            ERR("Unknown variant type %d\n", command->properties[j].vartype);
++                            ERR("Unknown variant type %d\n", command->properties[k].vartype);
++                        prop->dwStatus = DBPROPSTATUS_OK;
+                         break;
+                     }
+                 }
+@@ -1542,6 +3373,10 @@
+     for(i=0; i < count; i++)
+     {
+         TRACE("set %s, count %ld\n", debugstr_guid(&propertyset[i].guidPropertySet), propertyset[i].cProperties);
++
++        /* these properties have the same numbers as unrelated ones in DBPROPSET_ROWSET */
++        if (IsEqualGUID(&propertyset[i].guidPropertySet, &DBPROPSET_PROVIDERROWSET)) continue;
++
+         for(j=0; j < propertyset[i].cProperties; j++)
+         {
+             for(k=0; k < command->prop_count; k++)
+@@ -1754,8 +3589,9 @@
+         const DB_UPARAMS ordinals[], const DBPARAMBINDINFO bindinfo[])
+ {
+     struct command *command = impl_from_ICommandWithParameters( iface );
+-    FIXME("%p, %Iu, %p, %p\n", command, uparams, ordinals, bindinfo);
+-    return E_NOTIMPL;
++    TRACE("%p, %Iu, %p, %p\n", command, uparams, ordinals, bindinfo);
++    /* the types of the values are used */
++    return S_OK;
+ }
+ 
+ struct ICommandWithParametersVtbl command_with_params_vtbl =
+@@ -1768,6 +3604,74 @@
+     cmd_with_params_SetParameterInfo
+ };
+ 
++static HRESULT WINAPI command_accessor_QueryInterface(IAccessor *iface, REFIID riid, void **out)
++{
++    struct command *command = command_impl_from_IAccessor( iface );
++    return ICommandText_QueryInterface(&command->ICommandText_iface, riid, out);
++}
++
++static ULONG WINAPI command_accessor_AddRef(IAccessor *iface)
++{
++    struct command *command = command_impl_from_IAccessor( iface );
++    return ICommandText_AddRef(&command->ICommandText_iface);
++}
++
++static ULONG WINAPI command_accessor_Release(IAccessor *iface)
++{
++    struct command *command = command_impl_from_IAccessor( iface );
++    return ICommandText_Release(&command->ICommandText_iface);
++}
++
++static HRESULT WINAPI command_accessor_AddRefAccessor(IAccessor *iface, HACCESSOR accessor, DBREFCOUNT *count)
++{
++    TRACE("%p, %Id, %p\n", iface, accessor, count);
++    return accessor_addref(accessor, count);
++}
++
++static HRESULT WINAPI command_accessor_CreateAccessor(IAccessor *iface, DBACCESSORFLAGS flags,
++        DBCOUNTITEM count, const DBBINDING bindings[], DBLENGTH row_size, HACCESSOR *accessor,
++        DBBINDSTATUS status[])
++{
++    DBCOUNTITEM i;
++
++    TRACE("%p, 0x%08lx, %Id, %p, %Id, %p, %p\n", iface, flags, count, bindings, row_size, accessor, status);
++
++    if (!accessor || (count && !bindings)) return E_INVALIDARG;
++    *accessor = 0;
++    for (i = 0; i < count; i++)
++    {
++        BOOL valid = bindings[i].iOrdinal && (bindings[i].dwPart & DBPART_VALUE);
++
++        if (status) status[i] = valid ? DBBINDSTATUS_OK : DBBINDSTATUS_BADORDINAL;
++        if (!valid) return DB_E_ERRORSOCCURRED;
++    }
++    return accessor_create(flags, count, bindings, accessor);
++}
++
++static HRESULT WINAPI command_accessor_GetBindings(IAccessor *iface, HACCESSOR accessor,
++        DBACCESSORFLAGS *flags, DBCOUNTITEM *count, DBBINDING **bindings)
++{
++    TRACE("%p, %Id, %p, %p, %p\n", iface, accessor, flags, count, bindings);
++    return accessor_get_bindings(accessor, flags, count, bindings);
++}
++
++static HRESULT WINAPI command_accessor_ReleaseAccessor(IAccessor *iface, HACCESSOR accessor, DBREFCOUNT *count)
++{
++    TRACE("%p, %Id, %p\n", iface, accessor, count);
++    return accessor_release(accessor, count);
++}
++
++static const struct IAccessorVtbl command_accessor_vtbl =
++{
++    command_accessor_QueryInterface,
++    command_accessor_AddRef,
++    command_accessor_Release,
++    command_accessor_AddRefAccessor,
++    command_accessor_CreateAccessor,
++    command_accessor_GetBindings,
++    command_accessor_ReleaseAccessor
++};
++
+ static HRESULT WINAPI createcommand_CreateCommand(IDBCreateCommand *iface, IUnknown *outer, REFIID riid,
+                                             IUnknown **out)
+ {
+@@ -1790,6 +3694,7 @@
+     command->IConvertType_iface.lpVtbl = &converttypeVtbl;
+     command->ICommandPrepare_iface.lpVtbl = &commandprepareVtbl;
+     command->ICommandWithParameters_iface.lpVtbl = &command_with_params_vtbl;
++    command->IAccessor_iface.lpVtbl = &command_accessor_vtbl;
+     command->refs = 1;
+     command->query = NULL;
+     command->hdbc = session->hdbc;

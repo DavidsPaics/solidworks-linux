@@ -316,17 +316,27 @@ among the cases in which `WM_INITMENU`/`WM_INITMENUPOPUP` are not sent, which is
 
 Not investigated. Probably a surface or invalidation bug (compare patch 0008).
 
-### SOLIDWORKS CAM
-
-Its add-in asks for COM class `{6015E885-0B0D-11D6-A982-00062999E55F}`, but `cwapiu.dll` registers a
-year-versioned `{6015E885-0B0D-11D6-2012-2018CE99E55F}`. Find which installer step writes the
-unversioned class on Windows.
-
 ### Per-document windows
 
 On Windows, each open document has its own Ctrl+Tab, Alt+Tab and taskbar entry. Not started.
 
 ## Findings and techniques
+
+### SOLIDWORKS CAM and its database
+
+CAM reads `C:\ProgramData\SOLIDWORKS\SOLIDWORKS CAM 2026\TechDB\TechDB.cwdb`, an SQLite file, through
+`mwadowrapperu.dll` → `msado15` → `msdasql` → `odbc32` → its own ODBC driver "CAMWorks SQLite3 ODBC Driver".
+Good to know:
+
+- `WINEDEBUG=+msado15,+msdasql,warn+odbc` shows every statement and the driver's errors.
+- `tests/ado/rows_and_commands.vbs` reads, changes and queries a copy of that database without SOLIDWORKS.
+- CAM catches exceptions and shows messages such as "Problem in notification of part sel change." The exception
+  record is still on the stack of the main thread while the message is open. A `_com_error` there means that an
+  ADO call failed, and the return addresses above it name the caller.
+- CAM asks for the class `{6015E885-0B0D-11D6-A982-00062999E55F}` before every message. Nothing registers it,
+  and it has nothing to do with the cause.
+- Still missing in Wine's ADO, and not used by CAM so far: transactions, `OpenSchema`, `Sort`, `Filter`,
+  `GetRows` and the `Properties` of a Recordset.
 
 ### MSI packages that `msibuild` damages
 
