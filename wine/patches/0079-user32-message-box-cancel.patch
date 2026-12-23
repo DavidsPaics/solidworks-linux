@@ -1,0 +1,38 @@
+user32: Answer message boxes without a Cancel button like Windows.
+
+Esc and the close button of the title bar always returned IDCANCEL. The
+documentation of MessageBox says that Esc returns IDOK if there is only an
+OK button, and has no effect if there is neither an OK nor a Cancel button.
+The close button is disabled in that case.
+
+diff --git a/dlls/user32/msgbox.c b/dlls/user32/msgbox.c
+--- a/dlls/user32/msgbox.c
++++ b/dlls/user32/msgbox.c
+@@ -179,6 +179,10 @@
+ 
+     if (hItem) SetWindowLongW(hItem, GWL_STYLE, GetWindowLongW(hItem, GWL_STYLE) | WS_GROUP);
+ 
++    /* without a Cancel or OK button, the message box can't be closed without an answer */
++    if (!GetDlgItem(hwnd, IDCANCEL) && !GetDlgItem(hwnd, IDOK))
++        NtUserEnableMenuItem(NtUserGetSystemMenu(hwnd, FALSE), SC_CLOSE, MF_BYCOMMAND | MF_GRAYED);
++
+     /* Set the icon */
+     switch(lpmb->dwStyle & MB_ICONMASK) {
+     case MB_ICONEXCLAMATION:
+@@ -342,8 +346,15 @@
+    case WM_COMMAND:
+     switch (LOWORD(wParam))
+     {
++     case IDCANCEL:
++      /* Esc and the close button send this without a Cancel button, too */
++      if (!GetDlgItem(hwnd, IDCANCEL))
++      {
++          if (GetDlgItem(hwnd, IDOK)) EndDialog(hwnd, IDOK);
++          break;
++      }
++      /* fall through */
+      case IDOK:
+-     case IDCANCEL:
+      case IDABORT:
+      case IDRETRY:
+      case IDIGNORE:
