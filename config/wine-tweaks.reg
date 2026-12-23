@@ -37,6 +37,40 @@ Windows Registry Editor Version 5.00
 [HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer]
 "NoRecentDocsHistory"=dword:00000001
 
+; The system colours of Windows 10 and 11. Wine takes other ones from its own theme; the title of an inactive
+; tool window, such as the "Isolate" bar, was light grey on grey. "InfoWindow" (tooltips) differs on purpose:
+; Windows has 255 255 225 there, but its theme draws tooltips white. Wine draws them in this colour.
+[HKEY_CURRENT_USER\Control Panel\Colors]
+"ActiveBorder"="180 180 180"
+"ActiveTitle"="153 180 209"
+"AppWorkSpace"="171 171 171"
+"ButtonDkShadow"="105 105 105"
+"ButtonFace"="240 240 240"
+"ButtonHilight"="255 255 255"
+"ButtonLight"="227 227 227"
+"ButtonShadow"="160 160 160"
+"ButtonText"="0 0 0"
+"GradientActiveTitle"="185 209 234"
+"GradientInactiveTitle"="215 228 242"
+"GrayText"="109 109 109"
+"Hilight"="0 120 215"
+"HilightText"="255 255 255"
+"HotTrackingColor"="0 102 204"
+"InactiveBorder"="244 247 252"
+"InactiveTitle"="191 205 219"
+"InactiveTitleText"="0 0 0"
+"InfoText"="0 0 0"
+"InfoWindow"="255 255 255"
+"Menu"="240 240 240"
+"MenuBar"="240 240 240"
+"MenuHilight"="51 153 255"
+"MenuText"="0 0 0"
+"Scrollbar"="200 200 200"
+"TitleText"="0 0 0"
+"Window"="255 255 255"
+"WindowFrame"="100 100 100"
+"WindowText"="0 0 0"
+
 ; Remove add-in entries that scripts/swregister.py wrote before 2026-12-22. Windows has none of them, and
 ; they showed Simulation, Motion and Toolbox Library two or three times in Tools > Add-Ins.
 [-HKEY_LOCAL_MACHINE\Software\Classes\CLSID\{8E35F50D-F754-48C5-992C-1F4144A9E591}]

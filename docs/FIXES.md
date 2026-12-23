@@ -89,6 +89,7 @@ Wine binaries at runtime instead; its `docs/FIXES.md` has the original analysis)
 | `AppDefaults\msedgewebview2.exe\Version = win7` | WebView2 runs with the Windows version set to 7, part of the WebView2 setup above. As Windows 10, Chromium composites into layered "Intermediate D3D Window" children that Wine never shows (white or black page); as Windows 7 it draws its own window with GDI. `swl_webview2_args` sets it too, so the Installation Manager has it before `04-populate-prefix.sh` runs |
 | .NET `Release = 0x82348` (4.8.1) | SOLIDWORKS asks for 4.8.1; winetricks installs 4.8, which runs everything needed |
 | `Policies\Explorer\NoRecentDocsHistory = 1` | SOLIDWORKS calls `SHAddToRecentDocs` on every open and save, and Wine adds a new numbered shortcut each time (`part.SLDPRT.lnk`, `part.SLDPRT (2).lnk`, …), next to the document when it can't resolve the Recent folder. SOLIDWORKS' own recent-files list is separate and keeps working |
+| `Control Panel\Colors` | The system colours of Windows 10 and 11, read from a real PC. Wine's theme sets 20 of them differently, and SOLIDWORKS uses them for tool window titles, selections and dialogs: the title of the "Isolate" bar was light grey on grey. `InfoWindow` is white instead of Windows' light yellow, because Windows' theme draws tooltips white and Wine uses the system colour |
 
 `scripts/03-setup-prefix.sh` adds `PresentationFramework.Aero2`, the Windows 8+ WPF theme assembly, which
 the .NET 4.8 from winetricks lacks and eDrawings needs. Microsoft's signed copy is taken from the
