@@ -1,0 +1,48 @@
+kernelbase: Read the program's own module list directly.
+
+GetModuleInformation, GetModuleBaseName and GetModuleFileNameEx walk the
+module list from the start for each module. With a real process handle, every
+step was a server request, also when the handle refers to the calling process.
+.NET's Process.Modules calls all three for each module, so listing the more
+than 500 modules of SOLIDWORKS took hundreds of thousands of requests and kept
+the wineserver busy.
+
+The first reads still use the caller's handle, so a handle without
+PROCESS_VM_READ fails as before.
+
+diff --git a/dlls/kernelbase/debug.c b/dlls/kernelbase/debug.c
+--- a/dlls/kernelbase/debug.c
++++ b/dlls/kernelbase/debug.c
+@@ -846,6 +846,14 @@
+ };
+ 
+ 
++/* Reading another process's memory takes a server request for each module. A program that looks up its own
++ * modules through a real handle, one by one, doesn't need them. */
++static HANDLE get_module_reader( HANDLE process )
++{
++    return GetProcessId( process ) == GetCurrentProcessId() ? GetCurrentProcess() : process;
++}
++
++
+ static BOOL init_module_iterator_wow64( struct module_iterator *iter, HANDLE process )
+ {
+     PEB_LDR_DATA32 *ldr_data32_ptr;
+@@ -864,7 +872,7 @@
+         return FALSE;
+     iter->head = (LIST_ENTRY *)&ldr_data32_ptr->InLoadOrderModuleList;
+     iter->current = (LIST_ENTRY *)(DWORD_PTR)first_module;
+-    iter->process = process;
++    iter->process = get_module_reader( process );  /* the reads above have checked the access rights */
+     return TRUE;
+ }
+ 
+@@ -895,7 +903,7 @@
+         return FALSE;
+ 
+     iter->head = &ldr_data->InLoadOrderModuleList;
+-    iter->process = process;
++    iter->process = get_module_reader( process );  /* the reads above have checked the access rights */
+     return TRUE;
+ }
+ 
