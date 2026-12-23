@@ -169,6 +169,12 @@ if ! compgen -G "$C/windows/Fonts/segoeui*.ttf" >/dev/null; then
         wine reg add 'HKCU\Software\Wine\DirectWrite\Replacements' /v "$f" /t REG_MULTI_SZ /d 'Arial\0Tahoma' /f >/dev/null
     done
 fi
+# The same for Microsoft Sans Serif, the font of older dialogs. Wine would take Arial, which is wider and
+# taller, and labels that just fit on Windows are cut off. Tahoma gives dialogs the size they have on Windows.
+if [[ -z "$(find "$C/windows/Fonts" -iname 'micross.ttf' -print -quit)" ]]; then
+    swl_log "no Microsoft Sans Serif font: substituting Tahoma"
+    wine reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes' /v "Microsoft Sans Serif" /t REG_SZ /d Tahoma /f >/dev/null
+fi
 wineserver -k 2>/dev/null || true   # services (FlexNet) keep running, so -w would never return
 swl_settings_id > "$WINEPREFIX/.swl-settings"
 swl_log "prefix populated"
