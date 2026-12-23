@@ -161,6 +161,26 @@ if swl_prefix_busy; then exit 1; fi
                     fixture.terminate()
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_background_services_do_not_count_as_running_programs(self):
+        # .NET's optimizer service stays idle after SOLIDWORKS has closed; ./update.sh must not wait for it.
+        with tempfile.TemporaryDirectory() as prefix:
+            env = os.environ | {"WINEPREFIX": prefix}
+            for name, expected in (
+                (r"C:\windows\Microsoft.NET\Framework64\v4.0.30319\mscorsvw.exe", 1),
+                (r"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\SLDWORKS.exe", 0),
+            ):
+                with self.subTest(name=name), subprocess.Popen(
+                    [name, "30"], executable=shutil.which("sleep"), env=env,
+                ) as fixture:
+                    try:
+                        result = subprocess.run(
+                            ["bash", "-c", "source lib/common.sh; swl_prefix_busy"], cwd=REPO, env=env,
+                            text=True, capture_output=True, timeout=5,
+                        )
+                    finally:
+                        fixture.terminate()
+                    self.assertEqual(result.returncode, expected, result.stderr)
+
     def test_idle_prefix_uses_its_own_previous_layout(self):
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(

@@ -297,8 +297,8 @@ swl_wineserver_running() {
 }
 
 # Programs running in this prefix other than Wine's and SOLIDWORKS' background services (licensing,
-# Flow Simulation dispatcher, Edge updater), which keep the wineserver alive after SOLIDWORKS closes.
-# Prints the name of the first one.
+# Flow Simulation dispatcher, Edge updater, .NET's optimizer mscorsvw), which keep the wineserver alive
+# after SOLIDWORKS closes. Prints the name of the first one.
 swl_prefix_program() {
     local pid prefix exe
     for pid in $(pgrep -u "$(id -u)" -if '\.exe' 2>/dev/null); do
@@ -313,7 +313,7 @@ swl_prefix_program() {
         case "${exe,,}" in
             services.exe|winedevice.exe|svchost.exe|plugplay.exe|rpcss.exe|\
             lsass.exe|conhost.exe|explorer.exe|fnplicensingservice*.exe|\
-            remotesolverdispatcherservice.exe|dispatcher.exe|microsoftedgeupdate.exe) ;;
+            remotesolverdispatcherservice.exe|dispatcher.exe|microsoftedgeupdate.exe|mscorsvw.exe) ;;
             *) printf '%s\n' "$exe"; return 0 ;;
         esac
     done
