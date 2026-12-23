@@ -176,6 +176,14 @@ if [[ -z "$(find "$C/windows/Fonts" -iname 'micross.ttf' -print -quit)" ]]; then
     swl_log "no Microsoft Sans Serif font: substituting Tahoma"
     wine reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes' /v "Microsoft Sans Serif" /t REG_SZ /d Tahoma /f >/dev/null
 fi
+
+# 5. File > Share remembers where it was closed. Before patch 0094 that was the corner of the screen;
+#    without a stored position it opens like on Windows.
+dialogs='HKCU\Software\SolidWorks\SOLIDWORKS 2026\User Interface\Dialogs'
+if wine reg query "$dialogs" /v WFShareDialog 2>/dev/null | grep -qE 'REG_SZ[[:space:]]+0,0,'; then
+    swl_log "File > Share: forgetting the position in the corner"
+    wine reg delete "$dialogs" /v WFShareDialog /f >/dev/null
+fi
 swl_install_gecko
 wineserver -k 2>/dev/null || true   # services (FlexNet) keep running, so -w would never return
 swl_settings_id > "$WINEPREFIX/.swl-settings"
