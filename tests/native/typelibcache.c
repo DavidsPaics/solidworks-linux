@@ -69,6 +69,7 @@ static HRESULT write_library(const WCHAR *path, const GUID *iid, int count)
     ICreateTypeLib2_SetName(lib, (WCHAR *)L"swlTest");
     ICreateTypeLib2_SetGuid(lib, &lib_guid);
     ICreateTypeLib2_SetVersion(lib, 1, 0);
+    ICreateTypeLib2_SetLcid(lib, LOCALE_NEUTRAL);
     for (i = 0; i < count; i++)
     {
         GUID guid = *iid;
@@ -170,7 +171,7 @@ int main(void)
     check(SUCCEEDED(register_library(path)), "register it");
     check(hand_over(&iid_second) == S_OK, "an interface of the new library works");
 
-    UnRegisterTypeLib(&lib_guid, 1, 0, LOCALE_NEUTRAL, kind);
+    check(UnRegisterTypeLib(&lib_guid, 1, 0, LOCALE_NEUTRAL, kind) == S_OK, "unregister it");
     DeleteFileW(path);
     printf("%d failures\n", failures);
     return failures != 0;
