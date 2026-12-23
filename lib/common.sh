@@ -335,6 +335,33 @@ swl_has_dotnet48() {
     [[ "$release" =~ ^[0-9a-fA-F]{1,8}$ ]] && (( 16#$release >= 528040 ))
 }
 
+# PresentationFramework.Aero2, the WPF theme of Windows 8 and later, is not part of the .NET 4.8 that winetricks
+# installs (it comes with Windows). eDrawings and File > Share don't open without it. Take Microsoft's signed
+# copy from the Windows 10 package inside the .NET installer that winetricks has cached.
+swl_install_aero2() {
+    local net="$WINEPREFIX/drive_c/windows/Microsoft.NET" dll=PresentationFramework.Aero2.dll dir tmp
+    local gac="$net/assembly/GAC_MSIL/PresentationFramework.Aero2/v4.0_4.0.0.0__31bf3856ad364e35"
+    local wpf32="$net/Framework/v4.0.30319/WPF" wpf64="$net/Framework64/v4.0.30319/WPF"
+    local ndp="${XDG_CACHE_HOME:-$HOME/.cache}/winetricks/dotnet48/ndp48-x86-x64-allos-enu.exe"
+    local cab='x64-Windows10.0-KB4486153-x64.cab'
+    local entry='msil_presentationframework.aero2_31bf3856ad364e35_4.0.15744.161_none_c2ca91021c095a55/presentationframework.aero2.dll'
+    # All copies must agree, because an interrupted copy can leave a part of the file.
+    ! { [[ -s "$gac/$dll" ]] && cmp -s "$gac/$dll" "$wpf32/$dll" && cmp -s "$gac/$dll" "$wpf64/$dll"; } || return 0
+
+    swl_log "WPF theme assembly PresentationFramework.Aero2"
+    tmp=$(mktemp -d)
+    if [[ -f "$ndp" ]] && 7z e -y -bso0 -bsp0 -o"$tmp" "$ndp" "$cab" >/dev/null &&
+       7z e -y -bso0 -bsp0 -o"$tmp" "$tmp/$cab" "$entry" >/dev/null && [[ -s "$tmp/${dll,,}" ]]; then
+        for dir in "$wpf32" "$wpf64" "$gac"; do
+            mkdir -p "$dir"
+            cp "$tmp/${dll,,}" "$dir/$dll"
+        done
+    else
+        swl_warn "PresentationFramework.Aero2 could not be taken from $ndp. eDrawings and File > Share will not open."
+    fi
+    rm -rf -- "$tmp"
+}
+
 # Use the patched Wine if it has been built, else fail loudly (system Wine lacks the fixes).
 swl_use_wine() {
     if [[ -x "$SWL_WINE_DIR/bin/wine" ]]; then

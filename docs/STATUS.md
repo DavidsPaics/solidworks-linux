@@ -74,6 +74,7 @@ Linux container.
 | A dome on several faces got a rebuild error | Patch 0098 |
 | Appearances couldn't be dragged onto the model | Patch 0100 |
 | .NET windows, such as File → Share, drew a box instead of "-" | Patch 0080 and a font setting; `./update.sh` applies both |
+| File → Share opened nothing on installations from before 10 December 2026 | `./update.sh` adds a missing .NET file |
 | Web pages in the Task Pane were drawn over the other tabs | Patch 0081 |
 | SOLIDWORKS CAM reported "an issue with SQLite Database Engine" | Patches 0083 and 0084 |
 | SOLIDWORKS CAM: the simulation of a toolpath showed neither the tool nor the removed material | Patch 0085 |
