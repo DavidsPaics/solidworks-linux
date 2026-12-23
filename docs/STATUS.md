@@ -1,7 +1,7 @@
 # Status
 
 What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0091` and `0095`–`0098`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+patches `0001`–`0092` and `0095`–`0098`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -42,7 +42,6 @@ Linux container.
 | The menu bar sometimes shows a cropped second copy of the ribbon | Seen on the Arch/AMD computer. Not reproduced on the Fedora/Intel laptop, or on Arch/AMD on 2026-12-23 while switching documents, tabs and menus |
 | A sketch kept its old proportions after its dimensions were changed (a 2:1 rectangle drawn about 3:4), or turned black but did not change until an edge was dragged | Reported by a user. Patch 0088 fixes one cause of wrong proportions, which happened with about one in ten first dimensions. The reported cases were never reproduced exactly, so please report it if you still see this ([#59](https://github.com/DavidsPaics/solidworks-linux/issues/59)) |
 | Sketch dimensions could not be picked after a long screen lock and a suspend | Seen once (2026-12-22); restarting SOLIDWORKS helped. Not reproduced with a short suspend, with the screen turned off and on, by minimizing, or by changing the refresh rate |
-| The icons at the top of the Measure window are cut off | SOLIDWORKS itself places that toolbar 12 pixels above the visible area. What makes up for it on Windows is not known yet |
 | Simulation: the first Save as AVI in a new Animation PropertyManager wrote nothing | Seen twice, not in two later first runs. Press Stop, then Play again |
 | The Installation Manager crashed at about 65 % of the download | Seen once. `scripts/03a` retries, and the download resumes |
 | The whole computer froze during an API test (2026-12-09) | Seen once. The system log shows nothing from Wine or the GPU drivers |
@@ -62,6 +61,7 @@ Linux container.
 | The first document of a session took 11 seconds to open, now 6 | Patches 0071, 0072 and 0077; the launcher removes icons that crashed sessions left behind |
 | The first short click on a button did nothing, and the next right-click in the feature tree opened the menu of the window | Patch 0074 |
 | Several menus opened on top of each other after a second right-click, and some stayed on the screen | Patch 0091 |
+| The icons at the top of the Measure window were cut off | Patch 0092 |
 | The Measure and Add-Ins windows had an old-fashioned title bar instead of the desktop's | Patches 0075 and 0076 |
 | File → Send To: the mail program said that the file does not exist | Patch 0078 |
 | Esc answered "Yes, No" questions with an answer that applications don't expect | Patch 0079 |

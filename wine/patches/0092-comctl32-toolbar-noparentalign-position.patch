@@ -1,0 +1,65 @@
+comctl32: Place a CCS_NOPARENTALIGN toolbar like Windows does.
+
+Such a toolbar keeps its position according to the documentation, but on
+Windows each layout moves it down by the height of its divider (2 pixels),
+unless it has CCS_NODIVIDER or CCS_NOMOVEY. A layout that changes the size is
+followed by a second one. Creation, TB_AUTOSIZE, TB_MOVEBUTTON, a resize and a
+style change start a layout; adding buttons and TB_SETEXTENDEDSTYLE don't.
+Measured with tests/windows/toolbarpos.c, common controls 5.82 and 6.16.
+
+SOLIDWORKS' Measure dialog creates its toolbars at y = -12 and relies on
+that: on Windows they end up at y = -2. In Wine they stayed at -12, so the top
+of the icons was cut off.
+
+CCS_BOTTOM together with CCS_NOPARENTALIGN also moves the toolbar on Windows,
+differently in the two versions. That is not changed here.
+
+--- a/dlls/comctl32/toolbar.c
++++ b/dlls/comctl32/toolbar.c
+@@ -1940,7 +1940,8 @@
+         TOOLBAR_CalcToolbar(infoPtr);
+     else
+         TOOLBAR_LayoutToolbar(infoPtr);
+-    TOOLBAR_AutoSize(infoPtr);
++    /* Windows leaves the size alone until the next TB_AUTOSIZE */
++    if (!(infoPtr->dwStyle & CCS_NOPARENTALIGN)) TOOLBAR_AutoSize(infoPtr);
+ 
+     TOOLBAR_DumpToolbar(infoPtr, __LINE__);
+     InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);
+@@ -3144,8 +3145,15 @@
+         /* "the height is adjusted to the default, but the position and width remain the same" */
+         if (infoPtr->dwStyle & CCS_NOPARENTALIGN)
+         {
+-            uPosFlags |= SWP_NOMOVE;
+             cx = window_rect.right - window_rect.left - border.right;
++            if ((infoPtr->dwStyle & (CCS_BOTTOM | CCS_NODIVIDER)) == CCS_TOP)
++            {
++                /* on Windows the position does change: each layout moves the toolbar down by its divider */
++                MapWindowPoints( 0, parent, (POINT *)&window_rect, 2 );
++                x = window_rect.left - border.left;
++                y = window_rect.top - border.top;
++            }
++            else uPosFlags |= SWP_NOMOVE;
+         }
+ 
+         if (!(infoPtr->dwStyle & CCS_NOMOVEY) && !(infoPtr->dwStyle & CCS_NODIVIDER))
+@@ -4662,7 +4670,7 @@
+     else
+         TOOLBAR_LayoutToolbar(infoPtr);
+ 
+-    TOOLBAR_AutoSize(infoPtr);
++    if (!(infoPtr->dwStyle & CCS_NOPARENTALIGN)) TOOLBAR_AutoSize(infoPtr);
+     InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);
+ 
+     return old_style;
+@@ -5100,8 +5108,8 @@
+     else if ((dwOldStyle ^ style) & CCS_VERT)
+         TOOLBAR_LayoutToolbar(infoPtr);
+ 
+-    /* only resize if one of the CCS_* styles was changed */
+-    if ((dwOldStyle ^ style) & COMMON_STYLES)
++    /* only resize if one of the CCS_* styles was changed, with CCS_NOPARENTALIGN after any change */
++    if ((dwOldStyle ^ style) & (style & CCS_NOPARENTALIGN ? ~0u : COMMON_STYLES))
+     {
+         TOOLBAR_AutoSize(infoPtr);
+         InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);

@@ -42,6 +42,10 @@ swl_swap_wine "$new"
         script(self.upstream / "scripts/04-populate-prefix.sh", '''
 source "$(dirname "$0")/../lib/common.sh"
 echo "settings $*" >> "$TRACE"
+for dir in system32 syswow64; do
+    mkdir -p "$WINEPREFIX/drive_c/windows/$dir/gecko/$SWL_GECKO_VERSION/wine_gecko"
+    echo dll > "$WINEPREFIX/drive_c/windows/$dir/gecko/$SWL_GECKO_VERSION/wine_gecko/xul.dll"
+done
 swl_settings_id > "$WINEPREFIX/.swl-settings"
 ''')
         script(self.upstream / "scripts/00-install-deps.sh", 'echo deps >> "$TRACE"\n')

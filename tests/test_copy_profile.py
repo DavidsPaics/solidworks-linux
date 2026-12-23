@@ -49,6 +49,7 @@ if [[ "$1" == regedit ]]; then
 fi
 """,
             "wineserver": ":",
+            "curl": "exit 6",   # offline: these tests must not download Gecko
             "python": r"""
 printf '%s: %s\n' "$4" "$(cat "$3/NTUSER.DAT")" >> "$EXTRACTIONS"
 mkdir -p "$5"
@@ -65,7 +66,7 @@ printf 'registry fixture\n' > "$5/40-hklm-services.reg"
             "SWL_WIN_USER": "", "WINEPREFIX": str(self.drive.parent),
             "SWL_PYTHON": str(tools / "python"), "SWL_WINE_DIR": str(tools.parent),
             "SWL_GPU": "all", "SWL_REEXTRACT": "0", "EXTRACTIONS": str(self.log),
-            "IMPORTS": str(root / "imports"),
+            "IMPORTS": str(root / "imports"), "XDG_CACHE_HOME": str(root / "cache"),
         }
 
     def add_profile(self, name, with_appdata=True):
