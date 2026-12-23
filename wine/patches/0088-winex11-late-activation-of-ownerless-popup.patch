@@ -1,0 +1,29 @@
+winex11: Keep the foreground when the WM activates a tool window without an owner.
+
+While a value is typed in SOLIDWORKS' Modify box, every key shows a small list, a captionless
+tool window without an owner. SOLIDWORKS sets the focus back to the input field at once. The
+window manager activates the new window, too. If its report came after that, the list became
+the foreground window again. The input field lost the focus and SOLIDWORKS applied the first
+digit. For the first dimension it scaled the whole sketch to that digit.
+
+Such windows were already ignored if they belong to the foreground window. Ignore them as well
+if they have no owner and the same thread as the foreground window.
+
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -1909,10 +1909,13 @@
+ static BOOL should_keep_foreground( HWND window, HWND foreground )
+ {
+     DWORD ex_style = NtUserGetWindowLongW( window, GWL_EXSTYLE );
++    HWND owner = NtUserGetWindowRelative( window, GW_OWNER );
+ 
+     if (ex_style & WS_EX_NOACTIVATE) return TRUE;
++    /* Some auxiliary windows have no owner. The application activates them itself if it wants to. */
++    if (!owner && NtUserGetWindowThread( window, NULL ) == NtUserGetWindowThread( foreground, NULL )) owner = foreground;
+     return (ex_style & (WS_EX_TOOLWINDOW | WS_EX_APPWINDOW)) == WS_EX_TOOLWINDOW &&
+-           NtUserGetWindowRelative( window, GW_OWNER ) == foreground &&
++           owner == foreground &&
+            NtUserIsWindowEnabled( foreground ) &&
+            (NtUserGetWindowLongW( window, GWL_STYLE ) & WS_CAPTION) != WS_CAPTION;
+ }

@@ -1,7 +1,7 @@
 # Status
 
 What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0087` and `0090`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+patches `0001`–`0088` and `0090`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -40,7 +40,7 @@ Linux container.
 |---|---|
 | SOLIDWORKS stayed in memory after it was closed | Seen once (2026-12-23) after a long session with CAM and the 3DEXPERIENCE Marketplace loaded: threads of .NET waited for each other. Three later exits with both add-ins took 9 to 10 seconds |
 | The menu bar sometimes shows a cropped second copy of the ribbon | Seen on the Arch/AMD computer. Not reproduced on the Fedora/Intel laptop, or on Arch/AMD on 2026-12-23 while switching documents, tabs and menus |
-| A sketch kept its old proportions after its dimensions were changed (a 2:1 rectangle drawn about 3:4) | Seen on the Fedora/Intel laptop. Not reproduced on 2026-12-22 with the Modify box, Instant2D, on-screen numeric input or the Dimension PropertyManager, also after a short suspend and with the screen turned off and on |
+| A sketch kept its old proportions after its dimensions were changed (a 2:1 rectangle drawn about 3:4), or turned black but did not change until an edge was dragged | Reported by a user. Patch 0088 fixes one cause of wrong proportions, which happened with about one in ten first dimensions. The reported cases were never reproduced exactly, so please report it if you still see this ([#59](https://github.com/DavidsPaics/solidworks-linux/issues/59)) |
 | Sketch dimensions could not be picked after a long screen lock and a suspend | Seen once (2026-12-22); restarting SOLIDWORKS helped. Not reproduced with a short suspend, with the screen turned off and on, by minimizing, or by changing the refresh rate |
 | The icons at the top of the Measure window are cut off | SOLIDWORKS itself places that toolbar 12 pixels above the visible area. What makes up for it on Windows is not known yet |
 | Simulation: the first Save as AVI in a new Animation PropertyManager wrote nothing | Seen twice, not in two later first runs. Press Stop, then Play again |

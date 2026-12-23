@@ -216,8 +216,18 @@ Sketch Contours on), driving the real UI with `tests/vpointer.py`:
 - After a long screen lock followed by a suspend, dimensions stopped being pickable (see STATUS); a
   double-click then did nothing and the typed Enter repeated the last command, which closed the sketch.
 
-Next: reproduce the stale picture with the reporter's exact steps, ideally right after unlocking the
-screen, and compare a screenshot with the dimension values.
+**Wrong proportions after the first dimension (found on 2026-12-23, patch 0088).** About one in ten first
+dimensions went wrong: a rectangle drawn 495 × 304 pixels became 4.83 × 36 mm after typing 36. The view scale
+matched a height of 3 mm. SOLIDWORKS had scaled the sketch to "3" and then set only the height to 36.
+
+- Every key in the Modify box shows a small list (window title "Filter Quick Hits"). It is activated, and
+  SOLIDWORKS sets the focus back to the input field at once.
+- In the bad cases the list was activated a second time, because the window manager's report arrived late. The
+  field got `WM_KILLFOCUS`, and SOLIDWORKS applied what was typed so far.
+- `tests/native/latefocus.c` does the same without SOLIDWORKS. It lost the focus in 5 of 75 tries before the
+  patch and in 0 of 150 after it. It needs a real window manager, so it is not part of the smoke test.
+
+The front buffer (patch 0085) is not the reason: SOLIDWORKS flushes while the front buffer is selected.
 
 Enter in a PropertyManager: typing a depth in Boss-Extrude opens SOLIDWORKS' unit suggestion list under
 the field (for example "25mm"). The first Enter is taken by SOLIDWORKS' own message filter while that
