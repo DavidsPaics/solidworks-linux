@@ -217,6 +217,7 @@ and `SWRegTlb` tables, because SOLIDWORKS' own `SWRegistration` action fails par
   assemblies with the 32-bit RegAsm.
 - Windows Installer supplies the installed paths for component IDs, including custom destinations.
   Unselected components are skipped even when another copy of their DLL exists in the prefix.
+- Entries with an install condition that is always false (`0 and ...`: three Hoops files) are left out.
 - Type libraries for win64 as well (the MSI registers them for win32 only). The script builds
   `scripts/swregister-helper.c` with the 64-bit MinGW compiler for component lookup and type-library
   registration.

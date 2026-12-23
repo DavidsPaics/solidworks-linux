@@ -202,5 +202,6 @@ class RegistrationTests(unittest.TestCase):
             self.assertEqual(main(), 1)
         self.assertIn("FAIL helper unavailable", stdout.getvalue())
         self.assertIn("registered 1, failed 1", stdout.getvalue())
-        run.assert_called_once()
+        # the services must have been started before the helper's output is read
+        self.assertEqual([call.args[0][1] for call in run.call_args_list], ["cmd", "regsvr32"])
         self.assertEqual(run.call_args.args[0][1:], ["regsvr32", "/s", r"C:\Program Files\probe.dll"])

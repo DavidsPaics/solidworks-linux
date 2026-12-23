@@ -241,6 +241,9 @@ def main():
     with ExitStack() as resources:
         @cache
         def get_tool():
+            # The first Wine program starts the services of the prefix, and they keep its output open.
+            # That must not be a program whose output this script reads: it would wait for the services to end.
+            run_registration([WINE, "cmd", "/c", "exit 0"])
             return build_registration_tool(resources)
 
         for msi in sys.argv[1:]:
