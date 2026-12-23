@@ -64,6 +64,16 @@ SOLIDWORKS caches its graphics validation in `HKCU\Software\SolidWorks\AllowList
 clears it when the reported GPU identity changes, including after a manual GL string override or
 when returning to the native driver with `SWL_GL_IDENTITY=0`.
 
+## "The serial number is incorrect or does not exist"
+
+SOLIDWORKS shows this at the start and closes. Enter the number again; nothing has to be reinstalled:
+
+```bash
+./install.sh --serial
+```
+
+If a licence is already active in this prefix, deactivate it first (**Help > Licenses > Deactivate**).
+
 ## Licensing: "Failed to obtain a computer identifier"
 
 - `C:\ProgramData\FLEXnet` must exist in the prefix (`scripts/04-populate-prefix.sh` creates it).

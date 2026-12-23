@@ -9,6 +9,7 @@ usage() {
 Usage
   ./install.sh SETUP.exe [--accept-eula] [--no-addins] [--no-deps]
   ./install.sh --media DIR [SETUP.exe] [--no-addins] [--no-deps]
+  ./install.sh --serial
 
   --media DIR    Install from existing media. Pass SETUP.exe as well to
                  remember the media folder for retries with that executable.
@@ -16,18 +17,21 @@ Usage
   --no-addins    Leave out Flow Simulation, Plastics, CAM (6.6 GB) and the
                  3DEXPERIENCE Marketplace.
   --no-deps      Skip installing the required system packages with sudo.
+  --serial       Enter the serial number again for an installed SOLIDWORKS,
+                 for example after a typing mistake. Changes nothing else.
 
 Set SW_SERIAL_FILE to a private file with your serial number for a
 noninteractive install from existing media.
 EOF
 }
 
-SETUP="" MEDIA="" EULA=() DEPS=1
+SETUP="" MEDIA="" EULA=() DEPS=1 NEW_SERIAL=0
 while (($#)); do
     case "$1" in
         --accept-eula) EULA=(--accept-eula) ;;
         --no-addins) export SWL_ADDINS=0 ;;
         --no-deps) DEPS=0 ;;
+        --serial) NEW_SERIAL=1 ;;
         --media)
             [[ $# -ge 2 && -n "$2" ]] || swl_die "--media requires a directory"
             MEDIA="$2"; shift ;;
@@ -39,6 +43,32 @@ while (($#)); do
 done
 SW_EXE="$WINEPREFIX/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe"
 install_pending="$WINEPREFIX/.swl-media-install-pending"
+tmp_serial=""
+cleanup() { if [[ -n "$tmp_serial" ]]; then rm -f "$tmp_serial"; fi; }
+trap cleanup EXIT
+check_serial_length() {
+    local length
+    length=$(LC_ALL=C tr -cd 'A-Za-z0-9' < "$SW_SERIAL_FILE" | wc -c)
+    [[ $length -eq 24 ]] ||
+        swl_die "the serial number must contain 24 letters or digits, not $length (in $SW_SERIAL_FILE)"
+}
+if [[ $NEW_SERIAL == 1 ]]; then
+    [[ -z "$SETUP$MEDIA" ]] || swl_die "--serial cannot be combined with an installation"
+    [[ $EUID != 0 ]] || swl_die "run as your normal user, not root"
+    [[ -f "$SW_EXE" && ! -f "$install_pending" ]] ||
+        swl_die "SOLIDWORKS is not installed yet. The installation asks for the serial number."
+    swl_require_closed
+    if [[ -z "${SW_SERIAL_FILE:-}" ]]; then
+        tmp_serial=$(mktemp)                    # readable only by this user
+        swl_ask_serial "$tmp_serial" || swl_die "no serial number was entered"
+        SW_SERIAL_FILE="$tmp_serial"
+    fi
+    [[ -f "$SW_SERIAL_FILE" && -r "$SW_SERIAL_FILE" ]] || swl_die "SW_SERIAL_FILE must point to a readable file"
+    check_serial_length
+    swl_store_serial "$SW_SERIAL_FILE"
+    swl_log "the serial number is saved. SOLIDWORKS checks it at the next start"
+    exit 0
+fi
 if [[ -z "$SETUP" && -z "$MEDIA" ]]; then
     if [[ -f "$SW_EXE" && ! -f "$install_pending" ]]; then
         swl_die "SOLIDWORKS is already installed. To update this project and its Wine, run ./update.sh"
@@ -119,9 +149,6 @@ if [[ $needs_install == 1 ]]; then
 fi
 
 # Collect the serial before the Wine build, and share it with steps 4 and 5.
-tmp_serial=""
-cleanup() { if [[ -n "$tmp_serial" ]]; then rm -f "$tmp_serial"; fi; }
-trap cleanup EXIT
 if [[ $needs_install == 1 ]]; then
     if [[ -n "${SW_SERIAL_FILE:-}" ]]; then
         [[ -f "$SW_SERIAL_FILE" && -r "$SW_SERIAL_FILE" ]] || swl_die "SW_SERIAL_FILE must point to a readable file"
@@ -133,9 +160,7 @@ if [[ $needs_install == 1 ]]; then
         # Step 4 may ask again if the Installation Manager refuses it, and step 5 uses the same file.
         export SW_SERIAL_FILE="$tmp_serial" SWL_SERIAL_ASKED=1
     fi
-    serial_length=$(LC_ALL=C tr -cd 'A-Za-z0-9' < "$SW_SERIAL_FILE" | wc -c)
-    [[ $serial_length -eq 24 ]] ||
-        swl_die "the serial number must contain 24 letters or digits, not $serial_length (in $SW_SERIAL_FILE)"
+    check_serial_length
 fi
 
 # The last steps end every program in the prefix.
@@ -247,7 +272,7 @@ if [[ $needs_install == 0 ]]; then
 else
     [[ ! -f "$install_pending" ]] || swl_log "retrying unfinished installation"
     touch -- "$install_pending"
-    "$REPO/scripts/03b-install-from-media.sh" "$MEDIA"
+    SWL_FROM_INSTALL=1 "$REPO/scripts/03b-install-from-media.sh" "$MEDIA"
     rm -f -- "$install_pending"
 fi
 
@@ -265,6 +290,8 @@ SOLIDWORKS is installed. Start it from the application menu ("SOLIDWORKS") or wi
 On the first start SOLIDWORKS asks you to activate the licence (the Wine prefix counts as a new
 computer; deactivate it with Help > Licenses > Deactivate before deleting the prefix) and to
 choose the units and dimension standard for the default templates.
+If it says that the serial number is incorrect, enter it again with
+    $REPO/install.sh --serial
 The selected installation files can be deleted once you no longer need to reinstall.
 Media directory: ${MEDIA:-not selected in this run}
 EOF

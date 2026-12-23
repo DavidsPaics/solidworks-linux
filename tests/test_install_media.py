@@ -231,6 +231,39 @@ printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
         self.assertIn("serial number must contain 24 letters or digits", error)
         self.assertNotIn("short fixture", error)
 
+    def test_serial_can_be_entered_again_after_the_installation(self):
+        self.env["WINEPREFIX"] = str(self.root / "prefix")
+        run = lambda *args: subprocess.run([self.install, *args], env=self.env, capture_output=True, text=True,
+                                           stdin=subprocess.DEVNULL, timeout=20)
+        self.assertIn("not installed yet", run("--serial").stderr)
+        exe = self.root / "prefix/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe"
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+        self.assertIn("cannot be combined", run("--serial", "--media", str(self.root)).stderr)
+
+        saved = self.root / "saved.reg"
+        self.script(self.root / "wine/bin/winepath", 'echo "$2"')
+        self.script(self.root / "wine/bin/wine", f"""
+case "$1" in
+    regedit) cp "$3" "{saved}" ;;
+    reg) tr -d '\\r' < "{saved}" | sed -n 's/^"SolidWorks"=/    SolidWorks    REG_SZ    /p' | tr -d '"' ;;
+esac
+printf '%s\\n' "$*" >> "{self.root}/commands"
+""")
+        Path(self.env["SW_SERIAL_FILE"]).write_text("ABCD 1234 5678 9012 3456 7890\n")
+        result = run("--serial")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = saved.read_text()
+        self.assertEqual(text.count('"SolidWorks"="ABCD 1234 5678 9012 3456 7890"'), 2)
+        self.assertEqual(text.count('"Serial Number"="ABCD 1234 5678 9012"'), 2)
+        self.assertEqual(text.count('"Serial Number Extra"="3456 7890"'), 2)
+        self.assertIn("[HKEY_LOCAL_MACHINE\\Software\\Wow6432Node\\SolidWorks\\Security]", text)
+        self.assertNotIn("1234", result.stderr + result.stdout + (self.root / "commands").read_text())
+        self.assertFalse(self.trace.exists())    # no download, no installation
+
+        Path(self.env["SW_SERIAL_FILE"]).write_text("1234\n")
+        self.assertIn("must contain 24", run("--serial").stderr)
+
     def test_replaced_core_msi_invalidates_cached_selection(self):
         folder = self.root / "Downloaded media"
         msi = self.media(folder, "swwi/data/solidworks.msi")

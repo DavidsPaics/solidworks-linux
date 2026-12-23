@@ -62,6 +62,12 @@ declare -A MSIS=(
     [marketplace]="marketplace/3dexperience marketplace.msi"
     [visualize]="visualize/SOLIDWORKS Visualize.msi"
 )
+# what the terminal calls them
+declare -A LABELS=(
+    [core]="SOLIDWORKS" [cef]="CEF (web pages)" [loginmgr]="Login Manager" [vba]="VBA" [VBA-1033]="VBA (English)" [edrawings]="eDrawings"
+    [flow]="Flow Simulation" [plastics]="SOLIDWORKS Plastics" [cam]="SOLIDWORKS CAM" [exchange]="3DEXPERIENCE Exchange"
+    [marketplace]="3DEXPERIENCE Marketplace" [visualize]="SOLIDWORKS Visualize"
+)
 ORDER=(cef loginmgr vba core edrawings flow plastics cam exchange marketplace visualize)
 # tested under Wine; the others (exchange visualize) are installed only when named on the command line
 DEFAULT_PRODUCTS=(cef loginmgr vba core edrawings)
@@ -87,7 +93,9 @@ else
     PRODUCTS=()
     for p in "${DEFAULT_PRODUCTS[@]}"; do [[ -n "$(find_msi "$p")" ]] && PRODUCTS+=("$p"); done
 fi
-swl_log "products: ${PRODUCTS[*]}"
+products=""
+for p in "${PRODUCTS[@]}"; do products+="${products:+, }${LABELS[$p]}"; done
+swl_log "products: $products"
 swl_prepare_webview2_runtime 1
 
 want_serial=0
@@ -152,7 +160,7 @@ stage() (  # stage <relative msi path> -> prints the staged MSI's Windows path
 )
 
 run_msi() (  # run_msi <msi windows path> <name> [properties...]
-    local msi="$1" name="$2"; shift 2
+    local msi="$1" name="$2" label="${LABELS[$2]:-$2}"; shift 2
     local log="$SWL_LOGS/msi-$name.log" log_dir raw_log log_path
     # Wine creates the log itself, so keep its parent private while it runs.
     umask 077
@@ -160,11 +168,11 @@ run_msi() (  # run_msi <msi windows path> <name> [properties...]
     trap 'rm -rf -- "$log_dir"' EXIT
     raw_log="$log_dir/$(basename "$log")"
     if ! log_path=$(winepath -w "$raw_log") || [[ -z "$log_path" ]]; then
-        swl_die "$name: could not convert the MSI log path for Wine"
+        swl_die "$label: could not convert the MSI log path for Wine"
     fi
     local rc=0 line
     # msiexec's own output stays in the private folder too: it can quote the command line.
-    swl_busy "installing $name" "$log_dir/output" \
+    swl_busy "installing $label" "$log_dir/output" \
         wine msiexec /i "$msi" /qn /norestart /l*v "$log_path" "$@" || rc=$?
     # MSI logs record properties (including the serial number): keep only the outcome.
     # Wine writes ASCII logs, Windows' msiexec UTF-16 ones.
@@ -179,7 +187,6 @@ run_msi() (  # run_msi <msi windows path> <name> [properties...]
     else
         rm -f -- "$log"
     fi
-    swl_log "$name: msiexec exit $rc (summary: $log.summary)"
     case $rc in
         # POSIX exposes the low byte. Windows 1641 and 3010 also mean success.
         0|105|194) ;;
@@ -188,9 +195,9 @@ run_msi() (  # run_msi <msi windows path> <name> [properties...]
                 printf '%s\n' "${line//"${SW_SERIAL:-(none)}"/(serial number)}" >&2
             done < <(tail -n 5 -- "$log_dir/output" 2>/dev/null)
             if [[ "$name" == SOLIDWORKS || $explicit_products == 1 ]]; then
-                swl_die "$name MSI failed with exit $rc (see $log.summary)"
+                swl_die "$label MSI failed with exit $rc (see $log.summary)"
             fi
-            swl_warn "$name MSI failed with exit $rc (see $log.summary)"
+            swl_warn "$label MSI failed with exit $rc (see $log.summary)"
             ;;
     esac
 )
@@ -211,10 +218,10 @@ if ! swl_has_webview2_runtime; then
 fi
 
 install_features() {  # install_features <msi windows path> <staged msi> <name> [properties...]
-    local msi="$1" staged="$2" name="$3" features; shift 3
+    local msi="$1" staged="$2" name="$3" label="${LABELS[$3]:-$3}" features; shift 3
     if ! features=$(msiinfo export "$staged" Feature | awk -F'\t' 'NR>3 && $1 != "" {print $1}' | paste -sd,) ||
        [[ -z "$features" ]]; then
-        local reason="$name: could not read the MSI feature list from $staged"
+        local reason="$label: could not read the MSI feature list from $staged"
         if [[ "$name" == SOLIDWORKS || $explicit_products == 1 ]]; then
             swl_die "$reason"
         fi
@@ -238,12 +245,12 @@ set_prop() {  # set_prop <msi> <property> <value>: insert or update a Property r
 # then refuses ("A SOLIDWORKS Simulation installation already exists in the selected folder").
 install_addin() {  # install_addin <relative msi path> <name>
     local rel="$1" name="$2" m P dir edit_log
-    [[ -f "$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe" ]] || swl_die "$name needs SOLIDWORKS installed first (product: core)"
+    [[ -f "$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe" ]] || swl_die "${LABELS[$name]} needs SOLIDWORKS installed first (product: core)"
     m=$(stage "$rel"); P="$STAGED_MEDIA/$rel"
     # msibuild (msitools 0.106) garbles the names in a package that holds a text longer than 64 KB, and
     # the install then fails (1627). The Marketplace is one: use the media's own copy, unedited.
     if ! edit_log=$(set_prop "$P" SWFOUND 1 2>&1) && [[ "$edit_log" != *"string table load failed"* ]]; then
-        swl_die "$name: could not edit the MSI: $edit_log"
+        swl_die "${LABELS[$name]}: could not edit the MSI: $edit_log"
     fi
     if [[ "$edit_log$(msiinfo export "$P" Property 2>&1 >/dev/null)" == *"string table load failed"* ]]; then
         m=$(stage "$rel")
@@ -274,7 +281,7 @@ install_core() {
     rel=$(find_msi core)
     m=$(stage "$rel")
     P="$STAGED_MEDIA/$rel"
-    swl_log "patching $(basename "$rel")"
+    swl_log "preparing the SOLIDWORKS package"
     msibuild "$P" -q "UPDATE InstallExecuteSequence SET Condition='0' WHERE Action='InstallSpatialIOP'"
     # the Toolbox updater never exits under Wine (its WPF progress window): run it ourselves below
     msibuild "$P" -q "UPDATE InstallExecuteSequence SET Condition='0' WHERE Action='SldToolboxUpdater'"
@@ -367,8 +374,11 @@ if ((${#msis[@]})); then
          python3 -I "$SWL_REPO/scripts/swregister.py" "${msis[@]}"; then
         swl_warn "COM registration did not finish cleanly. See $SWL_LOGS/swregister.log."
     fi
-    swl_log "$(tail -1 "$SWL_LOGS/swregister.log")"
+    result=$(tail -n 1 -- "$SWL_LOGS/swregister.log" 2>/dev/null) || result=""
+    [[ "$result" =~ ^registered\ [0-9]+,\ failed\ 0,.*failed\ packages\ 0,.*failed\ add-ins\ 0$ || -z "$result" ]] ||
+        swl_warn "some components could not be registered ($result). See $SWL_LOGS/swregister.log."
 fi
 
 unset SW_SERIAL
-swl_log "installed. Next: scripts/04-populate-prefix.sh --no-copy (licensing folder, fonts, Wine settings)"
+[[ "${SWL_FROM_INSTALL:-0}" == 1 ]] ||
+    swl_log "installed. Next: scripts/04-populate-prefix.sh --no-copy (licensing folder, fonts, Wine settings)"
