@@ -164,6 +164,9 @@ if ! compgen -G "$C/windows/Fonts/segoeui*.ttf" >/dev/null; then
     swl_log "no Segoe UI font: substituting Tahoma"
     for f in "Segoe UI" "Segoe UI Semibold" "Segoe UI Light" "Segoe UI Semilight"; do
         wine reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes' /v "$f" /t REG_SZ /d Tahoma /f >/dev/null
+        # .NET windows (WPF) and web pages use DirectWrite, which has a list of its own (patch 0080). Without
+        # an entry WPF draws a box instead of "-". Arial, because Wine's bold Tahoma has a thin "fi".
+        wine reg add 'HKCU\Software\Wine\DirectWrite\Replacements' /v "$f" /t REG_MULTI_SZ /d 'Arial\0Tahoma' /f >/dev/null
     done
 fi
 wineserver -k 2>/dev/null || true   # services (FlexNet) keep running, so -w would never return
