@@ -1,0 +1,20 @@
+Subject: comctl32: Don't make Finish a default button in the wizard template
+
+The template had two default buttons. The last one wins when the dialog is created, so Finish, which is hidden on
+the first page, was the default button until the first DM_SETDEFID.
+
+Programs can catch DM_SETDEFID. The sheet of SOLIDWORKS' Animation Wizard does, so Enter did nothing there. On
+Windows 11, the default button of such a sheet is Next, and Enter goes to the next page.
+
+diff --git a/dlls/comctl32/comctl32.rc b/dlls/comctl32/comctl32.rc
+--- a/dlls/comctl32/comctl32.rc
++++ b/dlls/comctl32/comctl32.rc
+@@ -82,7 +82,7 @@
+ BEGIN
+   PUSHBUTTON    "< &Back", IDC_BACK_BUTTON,56,138,55,14
+   DEFPUSHBUTTON "&Next >", IDC_NEXT_BUTTON,111,138,55,14
+-  DEFPUSHBUTTON "Finish",  IDC_FINISH_BUTTON,111,138,55,14
++  PUSHBUTTON    "Finish",  IDC_FINISH_BUTTON,111,138,55,14
+   PUSHBUTTON    "Cancel",  IDCANCEL,173,138,55,14
+   PUSHBUTTON    "Help",    IDHELP,235,138,55,14,WS_GROUP
+   LTEXT         "",        IDC_SUNKEN_LINE,7,129,278,1,SS_SUNKEN

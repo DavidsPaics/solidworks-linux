@@ -1,0 +1,167 @@
+Subject: win32u: Measure text with the hinting that is used for drawing it
+
+Glyph metrics were always loaded with the normal hinting mode, but text is drawn with the mode for its
+smoothing. FreeType hints fonts without instructions itself, and then the advance widths depend on the mode.
+Wine's Tahoma is such a font: with ClearType, text was measured up to 13% wider than it was drawn. Text
+without smoothing differed in all fonts.
+
+Programs place underlines, centred labels and everything after a text with the measured width, so it ended up
+in the wrong place.
+
+Remember the format that a font is drawn with and load the metrics with it. Bitmaps with up to 8 bits per
+pixel draw without smoothing, but measure like any other DC.
+
+diff --git a/dlls/win32u/dibdrv/graphics.c b/dlls/win32u/dibdrv/graphics.c
+--- a/dlls/win32u/dibdrv/graphics.c
++++ b/dlls/win32u/dibdrv/graphics.c
+@@ -949,10 +949,10 @@
+     DC *dc = get_physdev_dc( dev );
+     HFONT ret;
+ 
+-    if (pdev->dib.bit_count <= 8) *aa_flags = GGO_BITMAP;  /* no anti-aliasing on <= 8bpp */
+-
+     dev = GET_NEXT_PHYSDEV( dev, pSelectFont );
+     ret = dev->funcs->pSelectFont( dev, font, aa_flags );
++    /* no anti-aliasing on <= 8bpp, but text is measured as on other bitmaps */
++    if (pdev->dib.bit_count <= 8) *aa_flags = GGO_BITMAP;
+     if (ret)
+     {
+         struct cached_font *prev = pdev->font;
+diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -2455,6 +2455,23 @@
+     return font->use_logfont_name ? font->lf.lfFaceName : (WCHAR *)font->otm.otmpFamilyName;
+ }
+ 
++static void set_gdi_font_draw_format( struct gdi_font *font, UINT format )
++{
++    struct gdi_font *child;
++    UINT i;
++
++    if (font->draw_format == format) return;
++    font->draw_format = format;
++    /* the hinting depends on the format, so the cached metrics may be different now */
++    for (i = 0; i < font->gm_size; i++)
++    {
++        free( font->gm[i] );
++        font->gm[i] = NULL;
++    }
++    LIST_FOR_EACH_ENTRY( child, &font->child_fonts, struct gdi_font, entry )
++        set_gdi_font_draw_format( child, format );
++}
++
+ static struct gdi_font *create_gdi_font( const struct gdi_font_face *face, const WCHAR *family_name,
+                                          const LOGFONTW *lf )
+ {
+@@ -4518,6 +4535,25 @@
+     return font;
+ }
+ 
++/* get the glyph format for drawing with a font */
++static UINT get_draw_format( struct gdi_font *font, const LOGFONTW *lf, UINT aa_flags )
++{
++    if (!aa_flags)
++    {
++        if (lf->lfQuality == NONANTIALIASED_QUALITY) aa_flags = GGO_BITMAP;
++        else if (lf->lfQuality == ANTIALIASED_QUALITY) aa_flags = GGO_GRAY4_BITMAP;
++        else aa_flags = font->aa_flags;
++    }
++    if (!aa_flags)
++    {
++        if (lf->lfQuality == CLEARTYPE_QUALITY || lf->lfQuality == CLEARTYPE_NATURAL_QUALITY)
++            aa_flags = subpixel_orientation;
++        else
++            aa_flags = font_smoothing;
++    }
++    return font_funcs->get_aa_flags( font, aa_flags, antialias_fakes );
++}
++
+ /*************************************************************
+  * font_SelectFont
+  */
+@@ -4534,16 +4570,6 @@
+         BOOL can_use_bitmap = !!(NtGdiGetDeviceCaps( dc->hSelf, TEXTCAPS ) & TC_RA_ABLE);
+ 
+         NtGdiExtGetObjectW( hfont, sizeof(lf), &lf );
+-        switch (lf.lfQuality)
+-        {
+-        case NONANTIALIASED_QUALITY:
+-            if (!*aa_flags) *aa_flags = GGO_BITMAP;
+-            break;
+-        case ANTIALIASED_QUALITY:
+-            if (!*aa_flags) *aa_flags = GGO_GRAY4_BITMAP;
+-            break;
+-        }
+-
+         if (lf.lfOutPrecision == OUT_TT_ONLY_PRECIS)
+             can_use_bitmap = FALSE;
+ 
+@@ -4587,15 +4613,14 @@
+ 
+         if (font)
+         {
+-            if (!*aa_flags) *aa_flags = font->aa_flags;
+-            if (!*aa_flags)
+-            {
+-                if (lf.lfQuality == CLEARTYPE_QUALITY || lf.lfQuality == CLEARTYPE_NATURAL_QUALITY)
+-                    *aa_flags = subpixel_orientation;
+-                else
+-                    *aa_flags = font_smoothing;
+-            }
+-            *aa_flags = font_funcs->get_aa_flags( font, *aa_flags, antialias_fakes );
++            UINT format = get_draw_format( font, &lf, *aa_flags );
++
++            /* GGO_BITMAP is also used for DCs that can't smooth text, that shouldn't change the metrics */
++            if (*aa_flags != GGO_BITMAP || lf.lfQuality == NONANTIALIASED_QUALITY)
++                set_gdi_font_draw_format( font, format );
++            else if (!font->draw_format)
++                set_gdi_font_draw_format( font, get_draw_format( font, &lf, 0 ));
++            *aa_flags = format;
+         }
+         TRACE( "%p %s %d aa %x\n", hfont, debugstr_w(lf.lfFaceName), lf.lfHeight, *aa_flags );
+         pthread_mutex_unlock( &font_lock );
+diff --git a/dlls/win32u/freetype.c b/dlls/win32u/freetype.c
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -3103,7 +3103,8 @@
+     FT_Glyph_Metrics metrics;
+     FT_Error err;
+     FT_BBox bbox;
+-    FT_Int load_flags = get_load_flags(format);
++    UINT load_format = format;
++    FT_Int load_flags;
+     FT_Matrix transform_matrices[3], *matrices = NULL;
+     BOOL vertical_metrics;
+ 
+@@ -3113,13 +3114,18 @@
+           font->matrix.eM11, font->matrix.eM12,
+           font->matrix.eM21, font->matrix.eM22);
+ 
++    /* text has to be measured with the same hinting as it is drawn */
++    if ((format & ~GGO_UNHINTED) == GGO_METRICS && base_font->draw_format)
++        load_format = base_font->draw_format | (format & GGO_UNHINTED);
++    load_flags = get_load_flags( load_format );
++    load_format &= ~GGO_UNHINTED;
+     format &= ~GGO_UNHINTED;
+ 
+     matrices = get_transform_matrices( font, tategaki, lpmat, transform_matrices );
+ 
+     vertical_metrics = (tategaki && FT_HAS_VERTICAL(ft_face));
+ 
+-    if (matrices || format != GGO_BITMAP) load_flags |= FT_LOAD_NO_BITMAP;
++    if (matrices || load_format != GGO_BITMAP) load_flags |= FT_LOAD_NO_BITMAP;
+     if (vertical_metrics) load_flags |= FT_LOAD_VERTICAL_LAYOUT;
+ 
+     err = pFT_Load_Glyph(ft_face, glyph, load_flags & FT_LOAD_NO_HINTING ? load_flags : load_flags | FT_LOAD_PEDANTIC);
+diff --git a/dlls/win32u/ntgdi_private.h b/dlls/win32u/ntgdi_private.h
+--- a/dlls/win32u/ntgdi_private.h
++++ b/dlls/win32u/ntgdi_private.h
+@@ -286,6 +286,7 @@
+     UINT                   ntmFlags;
+     UINT                   ntmAvgWidth;
+     UINT                   aa_flags;
++    UINT                   draw_format;        /* format used to draw the font, its metrics have to match */
+     ULONG                  ttc_item_offset;    /* 0 if font is not a part of TrueType collection */
+     UINT                   can_use_bitmap : 1;
+     UINT                   fake_italic : 1;
