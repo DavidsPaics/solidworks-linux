@@ -522,6 +522,13 @@ different things: KWin sends `WM_TAKE_FOCUS`, and Wine has to answer it by setti
 whether that happened, compare `xdotool getactivewindow` with `xdotool getwindowfocus`. If they differ, turn
 on `+event` with warnings and look for "Ignoring window ... WM_TAKE_FOCUS" (patch 0096).
 
+With a box like Modify open, two processes decide which window becomes active: the one that owns the
+window (`WM_TAKE_FOCUS`) and Wine's desktop process (`_NET_ACTIVE_WINDOW`). Both must come to the same
+result, or the outcome depends on which is faster. That is why they share `window_to_activate()` (patch 0099).
+
+KWin doesn't list such boxes in its window switcher. Alt+Tab goes from the box to SOLIDWORKS' main window
+first; press it twice to reach the next program. Wine can't change that.
+
 After such a switch the status bar says "(Locked Focus)" if a line was being drawn. That is SOLIDWORKS' own
 state. It also appears when Esc works.
 

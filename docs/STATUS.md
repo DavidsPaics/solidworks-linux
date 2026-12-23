@@ -67,6 +67,7 @@ Linux container.
 | File → Send To: the mail program said that the file does not exist | Patch 0078 |
 | Esc answered "Yes, No" questions with an answer that applications don't expect | Patch 0079 |
 | SOLIDWORKS often ignored Esc and other keys after switching to another window and back | Patches 0095 and 0096 |
+| The Modify box lost the keyboard after switching to another program and back | Patch 0099 |
 | Programs that use the SOLIDWORKS API from outside were very slow | Patch 0097 |
 | A dome on several faces got a rebuild error | Patch 0098 |
 | .NET windows, such as File → Share, drew a box instead of "-" | Patch 0080 and a font setting; `./update.sh` applies both |
