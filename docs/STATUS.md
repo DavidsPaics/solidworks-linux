@@ -1,7 +1,7 @@
 # Status
 
 What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0080`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+patches `0001`–`0081`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -67,6 +67,7 @@ SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work; see [Add-ins](#add-i
 | File → Send To: the mail program said that the file does not exist | Patch 0078 |
 | Esc answered "Yes, No" questions with an answer that applications don't expect | Patch 0079 |
 | .NET windows, such as File → Share, drew a box instead of "-" | Patch 0080 and a font setting; `./update.sh` applies both |
+| Web pages in the Task Pane were drawn over the other tabs | Patch 0081 |
 | Page Setup said "Invalid parameter." and had no paper sizes | Patch 0073 |
 | SOLIDWORKS froze for good when a part file was dropped on an open part | Patch 0070 |
 | Text was measured wider than it was drawn: gaps in values, labels off center, wrong underlines | Patches 0066 and 0067 |
