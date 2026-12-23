@@ -1,7 +1,7 @@
 # Status
 
 What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0064`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+patches `0001`–`0065`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -11,7 +11,7 @@ patches `0001`–`0064`. Open investigations and plans are in [DEVELOPMENT.md](D
 | GPU | Intel Arrow Lake iGPU (Mesa iris) + NVIDIA RTX 5070 Laptop (kept asleep) | AMD Radeon RX 9060 XT (Mesa radeonsi) |
 | Display | 2048×1280 at 120 dpi | multi-monitor, fractional scaling |
 | SOLIDWORKS | 2026 SP5.4 Student, installed with `install.sh`, not yet activated (grace period) | 2026 SP4.1 Student, copied from Windows, activated |
-| Wine | `wine-11.23` + `wine/patches/0001`–`0064` | `wine-11.23` + `0001`–`0015` (not retested with the later patches) |
+| Wine | `wine-11.23` + `wine/patches/0001`–`0065` | `wine-11.23` + `0001`–`0015` (not retested with the later patches) |
 
 The Arch package list of `scripts/00-install-deps.sh` and the Wine build were also checked in an Arch
 Linux container.
@@ -61,6 +61,7 @@ SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work; see [Add-ins](#add-i
 
 | Problem | Fix |
 |---|---|
+| SOLIDWORKS sometimes froze for good while opening a document | Patch 0065 |
 | Moving the mouse over a model kept one processor core busy | Patch 0064 more than halves the processor time |
 | Threads and file descriptors piled up in a long session | Patch 0063 |
 | "Use Performance Pipeline 2020" showed an empty graphics area | Patch 0062, checked on Intel. The view was black on AMD, probably for the same reason, but the fix has not been tried there. `SWL_PERF_PIPELINE=0` turns the renderer off |

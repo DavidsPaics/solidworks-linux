@@ -1,0 +1,287 @@
+Subject: combase: Don't wait for other threads for long when a thread ends without CoUninitialize
+
+combase releases the proxies of such a thread in DllMain, so under the loader lock, and waited without a
+limit for the apartment of each object. If that apartment needed the loader lock before it could answer,
+both waited forever. In Wine that takes very little: a window hook with a module calls GetModuleHandleEx(),
+which needs the loader lock here but not on Windows.
+
+SOLIDWORKS' "Load Model Thread" ends that way after it opened a document, and SOLIDWORKS froze for good.
+
+Post the release to single-threaded apartments of the same process and wait for up to 200 ms in total. If
+the apartment answers later, the release still happens. Other apartments need a new thread for the call,
+which can't start under the loader lock, so a helper thread does those releases afterwards.
+
+diff --git a/dlls/combase/apartment.c b/dlls/combase/apartment.c
+--- a/dlls/combase/apartment.c
++++ b/dlls/combase/apartment.c
+@@ -1116,6 +1116,9 @@
+         return 0;
+     case DM_HOSTOBJECT:
+         return apartment_hostobject(com_get_current_apt(), (const struct host_object_params *)lParam);
++    case DM_RELEASEREFS:
++        execute_detached_release(lParam);
++        return 0;
+     default:
+         return DefWindowProcW(hWnd, msg, wParam, lParam);
+     }
+diff --git a/dlls/combase/combase.c b/dlls/combase/combase.c
+--- a/dlls/combase/combase.c
++++ b/dlls/combase/combase.c
+@@ -3570,10 +3570,17 @@
+ static void com_cleanup_tlsdata(void)
+ {
+     struct tlsdata *tlsdata = NtCurrentTeb()->ReservedForOle;
++    struct thread_detach detach;
+     struct init_spy *cursor, *cursor2;
+ 
+     if (!tlsdata)
+         return;
++
++    /* This runs under the loader lock. Another thread may need that lock before it can answer a call,
++     * so don't wait for long. */
++    list_init(&detach.releases);
++    detach.deadline = GetTickCount() + 200;
++    tlsdata->detach = &detach;
+ 
+     if (tlsdata->apt)
+         apartment_release(tlsdata->apt);
+@@ -3598,6 +3605,8 @@
+ 
+     free(tlsdata);
+     NtCurrentTeb()->ReservedForOle = NULL;
++
++    thread_detach_finish(&detach);
+ }
+ 
+ /***********************************************************************
+diff --git a/dlls/combase/combase_private.h b/dlls/combase/combase_private.h
+--- a/dlls/combase/combase_private.h
++++ b/dlls/combase/combase_private.h
+@@ -59,6 +59,7 @@
+ /* DCOM messages used by the apartment window (not compatible with native) */
+ #define DM_EXECUTERPC   (WM_USER + 0) /* WPARAM = 0, LPARAM = (struct dispatch_params *) */
+ #define DM_HOSTOBJECT   (WM_USER + 1) /* WPARAM = 0, LPARAM = (struct host_object_params *) */
++#define DM_RELEASEREFS  (WM_USER + 2) /* WPARAM = 0, LPARAM = (struct detached_release *) */
+ 
+ #define CHARS_IN_GUID 39
+ 
+@@ -71,6 +72,13 @@
+ };
+ 
+ /* this is what is stored in TEB->ReservedForOle */
++/* A thread that ends without CoUninitialize releases its proxies under the loader lock. */
++struct thread_detach
++{
++    struct list releases;            /* releases that need a helper thread */
++    DWORD       deadline;            /* tick count until which it may wait for other threads */
++};
++
+ struct tlsdata
+ {
+     struct apartment *apt;
+@@ -93,6 +101,7 @@
+     DWORD             spies_lock;
+     DWORD             cancelcount;
+     CO_MTA_USAGE_COOKIE implicit_mta_cookie; /* mta referenced by roapi from sta thread */
++    struct thread_detach *detach;    /* set while the thread ends without CoUninitialize */
+ };
+ 
+ extern HRESULT WINAPI InternalTlsAllocData(struct tlsdata **data);
+@@ -117,6 +126,8 @@
+ void apartment_global_cleanup(void);
+ OXID apartment_getoxid(const struct apartment *apt);
+ HRESULT apartment_disconnectproxies(struct apartment *apt);
++void thread_detach_finish(struct thread_detach *detach);
++void execute_detached_release(LPARAM lparam);
+ 
+ /* RpcSs interface */
+ HRESULT rpcss_get_next_seqid(DWORD *id);
+@@ -255,6 +266,7 @@
+ void stub_manager_disconnect(struct stub_manager *m);
+ ULONG stub_manager_ext_addref(struct stub_manager *m, ULONG refs, BOOL tableweak);
+ ULONG stub_manager_ext_release(struct stub_manager *m, ULONG refs, BOOL tableweak, BOOL last_unlock_releases);
++HRESULT stub_release_public_refs(const IPID *ipid, ULONG refs);
+ struct stub_manager * get_stub_manager(struct apartment *apt, OID oid);
+ void stub_manager_release_marshal_data(struct stub_manager *m, ULONG refs, const IPID *ipid, BOOL tableweak);
+ BOOL stub_manager_is_table_marshaled(struct stub_manager *m, const IPID *ipid);
+diff --git a/dlls/combase/marshal.c b/dlls/combase/marshal.c
+--- a/dlls/combase/marshal.c
++++ b/dlls/combase/marshal.c
+@@ -1452,10 +1452,159 @@
+     return hr;
+ }
+ 
++/* References of a thread that ends without CoUninitialize */
++struct detached_release
++{
++    struct list entry;
++    LONG refs;
++    HANDLE done;
++    OXID oxid;
++    OXID_INFO oxid_info;
++    MSHCTX dest_context;
++    REMINTERFACEREF ref;
++};
++
++static void detached_release_free(struct detached_release *release)
++{
++    if (InterlockedDecrement(&release->refs)) return;
++    if (release->done) CloseHandle(release->done);
++    free(release);
++}
++
++/* called in the apartment of the object */
++void execute_detached_release(LPARAM lparam)
++{
++    struct detached_release *release = (struct detached_release *)lparam;
++
++    stub_release_public_refs(&release->ref.ipid, release->ref.cPublicRefs);
++    SetEvent(release->done);
++    detached_release_free(release);
++}
++
++static DWORD WINAPI detached_release_thread(void *arg)
++{
++    struct detached_release *release, *next;
++    struct list *releases = arg;
++    struct apartment *apt;
++    HRESULT init_hr;
++
++    init_hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
++    apt = apartment_get_current_or_mta();
++
++    LIST_FOR_EACH_ENTRY_SAFE(release, next, releases, struct detached_release, entry)
++    {
++        STDOBJREF stdobjref = { .flags = SORFP_NOLIFETIMEMGMT | SORF_NOPING, .cPublicRefs = 1,
++                                .oxid = release->oxid, .oid = (OID)-1, .ipid = release->oxid_info.ipidRemUnknown };
++        HRESULT hr = CO_E_NOTINITIALIZED;
++        IRemUnknown *remunk;
++
++        if (apt) hr = unmarshal_object(&stdobjref, apt, release->dest_context, NULL, &IID_IRundown,
++                                       &release->oxid_info, (void **)&remunk);
++        if (SUCCEEDED(hr))
++        {
++            hr = IRemUnknown_RemRelease(remunk, 1, &release->ref);
++            IRemUnknown_Release(remunk);
++        }
++        if (FAILED(hr)) WARN("oxid %s: releasing references failed, hr %#lx\n", wine_dbgstr_longlong(release->oxid), hr);
++        list_remove(&release->entry);
++        detached_release_free(release);
++    }
++    free(releases);
++
++    if (apt) apartment_release(apt);
++    if (SUCCEEDED(init_hr)) CoUninitialize();
++    FreeLibraryAndExitThread(hProxyDll, 0);
++}
++
++/* Run the remaining releases on a helper thread. It starts when the loader lock is free. */
++void thread_detach_finish(struct thread_detach *detach)
++{
++    struct detached_release *release, *next;
++    struct list *releases;
++    HMODULE module;
++    HANDLE thread;
++
++    if (list_empty(&detach->releases)) return;
++
++    if ((releases = malloc(sizeof(*releases))))
++    {
++        list_init(releases);
++        list_move_tail(releases, &detach->releases);
++        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (const WCHAR *)detached_release_thread, &module))
++        {
++            if ((thread = CreateThread(NULL, 0, detached_release_thread, releases, 0, NULL)))
++            {
++                CloseHandle(thread);
++                return;
++            }
++            FreeLibrary(module);
++        }
++        list_move_tail(&detach->releases, releases);
++        free(releases);
++    }
++
++    ERR("couldn't start a thread, leaking references\n");
++    LIST_FOR_EACH_ENTRY_SAFE(release, next, &detach->releases, struct detached_release, entry)
++        detached_release_free(release);
++}
++
++/* Hand the release to a single-threaded apartment of this process. It happens there even if the wait times out. */
++static BOOL post_detached_release(struct detached_release *release, DWORD deadline)
++{
++    struct apartment *apt;
++    BOOL ret = FALSE;
++    LONG timeout;
++
++    if (!(apt = apartment_findfromoxid(release->oxid))) return FALSE;
++    if (!apt->multi_threaded && apt->win && (release->done = CreateEventW(NULL, TRUE, FALSE, NULL)))
++    {
++        InterlockedIncrement(&release->refs);
++        if (!(ret = PostMessageW(apt->win, DM_RELEASEREFS, 0, (LPARAM)release))) InterlockedDecrement(&release->refs);
++    }
++    apartment_release(apt);
++
++    if (ret)
++    {
++        timeout = deadline - GetTickCount();
++        if (WaitForSingleObject(release->done, max(timeout, 0)))
++            WARN("oxid %s doesn't answer, not waiting any longer\n", wine_dbgstr_longlong(release->oxid));
++        detached_release_free(release);
++    }
++    return ret;
++}
++
++static void ifproxy_release_detached(struct ifproxy *This, struct thread_detach *detach)
++{
++    struct proxy_manager *manager = This->parent;
++    struct detached_release *release;
++    LONG refs;
++
++    /* the same cases in which proxy_manager_get_remunknown() returns S_FALSE */
++    if ((manager->sorflags & SORFP_NOLIFETIMEMGMT) || !manager->parent) return;
++    if ((refs = InterlockedExchange((LONG *)&This->refs, 0)) <= 0) return;
++    if (!(release = calloc(1, sizeof(*release)))) return;
++
++    release->refs = 1;
++    release->oxid = manager->oxid;
++    release->oxid_info = manager->oxid_info;
++    release->oxid_info.psa = NULL;
++    release->dest_context = manager->dest_context;
++    release->ref.ipid = This->stdobjref.ipid;
++    release->ref.cPublicRefs = refs;
++    if (!post_detached_release(release, detach->deadline)) list_add_tail(&detach->releases, &release->entry);
++}
++
+ static HRESULT ifproxy_release_public_refs(struct ifproxy * This)
+ {
++    struct tlsdata *tlsdata = NtCurrentTeb()->ReservedForOle;
+     HRESULT hr = S_OK;
+     LONG public_refs;
++
++    if (tlsdata && tlsdata->detach)
++    {
++        ifproxy_release_detached(This, tlsdata->detach);
++        return S_OK;
++    }
+ 
+     if (WAIT_OBJECT_0 != WaitForSingleObject(This->parent->remoting_mutex, INFINITE))
+     {
+diff --git a/dlls/combase/stubmanager.c b/dlls/combase/stubmanager.c
+--- a/dlls/combase/stubmanager.c
++++ b/dlls/combase/stubmanager.c
+@@ -812,6 +812,14 @@
+     return hr;
+ }
+ 
++/* RemRelease for a caller in the apartment of the object */
++HRESULT stub_release_public_refs(const IPID *ipid, ULONG refs)
++{
++    REMINTERFACEREF ref = { .ipid = *ipid, .cPublicRefs = refs };
++
++    return Rundown_RemRelease(NULL, 1, &ref);
++}
++
+ static HRESULT WINAPI Rundown_RemQueryInterface2(IRundown *iface, REFIPID ripid,
+         unsigned short cIids, IID *iids, HRESULT *phr, MInterfacePointer **ppMIF)
+ {
