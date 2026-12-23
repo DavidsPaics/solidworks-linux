@@ -1,0 +1,66 @@
+windowscodecs: Wait for registry changes instead of asking for them.
+
+The list of registered components was checked against the registry for
+every search, several times for each PNG file. Ask for a notification when
+the list changes, so that checking it does not need the wineserver.
+
+diff --git a/dlls/windowscodecs/info.c b/dlls/windowscodecs/info.c
+--- a/dlls/windowscodecs/info.c
++++ b/dlls/windowscodecs/info.c
+@@ -2372,7 +2372,7 @@
+ static struct category_instances
+ {
+     HKEY key;
+-    FILETIME modified;
++    HANDLE changed; /* signaled when a component was registered or removed */
+     DWORD count;
+     CLSID *clsids;
+ } category_instances[ARRAY_SIZE(categories)];
+@@ -2380,6 +2380,7 @@
+ static void free_category_instances(struct category_instances *instances)
+ {
+     if (instances->key) RegCloseKey(instances->key);
++    if (instances->changed) CloseHandle(instances->changed);
+     free(instances->clsids);
+     memset(instances, 0, sizeof(*instances));
+ }
+@@ -2389,15 +2390,13 @@
+ {
+     struct category_instances *instances = &category_instances[category - categories];
+     WCHAR path[64], guidstring[39];
+-    DWORD count, size, i;
+-    FILETIME modified;
++    DWORD size, i;
+     LONG res;
+ 
+     if (instances->key)
+     {
+-        res = RegQueryInfoKeyW(instances->key, NULL, NULL, NULL, &count, NULL, NULL, NULL, NULL, NULL,
+-            NULL, &modified);
+-        if (!res && count == instances->count && !CompareFileTime(&modified, &instances->modified))
++        /* This runs several times for every image file, so don't query the key itself. */
++        if (WaitForSingleObject(instances->changed, 0) == WAIT_TIMEOUT)
+         {
+             *ret = instances;
+             return ERROR_SUCCESS;
+@@ -2413,8 +2412,18 @@
+         return res;
+     }
+ 
+-    if ((res = RegQueryInfoKeyW(instances->key, NULL, NULL, NULL, &instances->count, NULL, NULL, NULL,
+-            NULL, NULL, NULL, &instances->modified)))
++    if (!(instances->changed = CreateEventW(NULL, TRUE, FALSE, NULL)))
++    {
++        res = ERROR_OUTOFMEMORY;
++        goto failed;
++    }
++
++    /* Ask for the notification first, so that no change is missed. */
++    if ((res = RegNotifyChangeKeyValue(instances->key, FALSE, REG_NOTIFY_CHANGE_NAME, instances->changed, TRUE)))
++        goto failed;
++
++    if ((res = RegQueryInfoKeyW(instances->key, NULL, NULL, NULL, &instances->count, NULL, NULL, NULL, NULL, NULL,
++            NULL, NULL)))
+         goto failed;
+ 
+     if (!(instances->clsids = calloc(max(instances->count, 1), sizeof(*instances->clsids))))
