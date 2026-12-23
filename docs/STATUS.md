@@ -1,7 +1,7 @@
 # Status
 
 What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0073`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+patches `0001`–`0074`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -38,8 +38,7 @@ Linux container.
 
 | Problem | What is known |
 |---|---|
-| Very short clicks (about 50 ms) on ribbon buttons are sometimes ignored | Seen on the Arch/AMD computer. Not reproduced on the Fedora/Intel laptop: 38 of 38 clicks worked on 2026-12-09. On 2026-12-22, 32 of 32 clicks of 8 to 50 ms worked, 14 of 14 while the tooltip appeared, and 12 of 12 quick changes between two tabs. Notes in [DEVELOPMENT.md](DEVELOPMENT.md) |
-| The mouse capture sometimes stays stuck on the ribbon (`swCmdMgr`) | Possibly the same cause as above |
+| Very short clicks (about 50 ms) on ribbon buttons are sometimes ignored on the Arch/AMD computer, and the mouse capture then stays stuck | On the Fedora/Intel laptop the same thing happened with the first short click of a session, and patch 0074 fixed it there. Not checked again on the Arch/AMD computer. Notes in [DEVELOPMENT.md](DEVELOPMENT.md) |
 | The menu bar sometimes shows a cropped second copy of the ribbon | Seen on the Arch/AMD computer. Not reproduced on the Fedora/Intel laptop |
 | A sketch kept its old proportions after its dimensions were changed (a 2:1 rectangle drawn about 3:4) | Seen on the Fedora/Intel laptop. Not reproduced on 2026-12-22 with the Modify box, Instant2D, on-screen numeric input or the Dimension PropertyManager, also after a short suspend and with the screen turned off and on |
 | Sketch dimensions could not be picked after a long screen lock and a suspend | Seen once (2026-12-22); restarting SOLIDWORKS helped. Not reproduced with a short suspend, with the screen turned off and on, by minimizing, or by changing the refresh rate |
@@ -62,6 +61,7 @@ SOLIDWORKS CAM and the 3DEXPERIENCE Marketplace don't work; see [Add-ins](#add-i
 | Problem | Fix |
 |---|---|
 | The first document of a session took 11 seconds to open, now 6 | Patches 0071 and 0072; the launcher removes icons that crashed sessions left behind |
+| The first short click on a button did nothing, and the next right-click in the feature tree opened the menu of the window | Patch 0074 |
 | Page Setup said "Invalid parameter." and had no paper sizes | Patch 0073 |
 | SOLIDWORKS froze for good when a part file was dropped on an open part | Patch 0070 |
 | Text was measured wider than it was drawn: gaps in values, labels off center, wrong underlines | Patches 0066 and 0067 |

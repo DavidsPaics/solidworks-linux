@@ -75,8 +75,8 @@ before deleting or rebuilding the prefix**, or you use up an activation.
 
 ## A click on a ribbon button does nothing
 
-On one computer (Arch Linux, AMD), very short clicks of about 50 ms were sometimes ignored. Click a little
-slower. If it happens to you, please open an issue with your distribution, desktop and mouse or touchpad.
+Update with `./update.sh`: older versions could ignore very short clicks of about 50 ms. If it still happens,
+click a little slower, and please open an issue with your distribution, desktop and mouse or touchpad.
 What is known so far is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## "Operation failed due to geometric condition" on a cut made by a script

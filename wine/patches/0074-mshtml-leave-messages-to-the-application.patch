@@ -1,0 +1,305 @@
+mshtml: Don't let Gecko take messages from the application's queue.
+
+Before each of its events, Gecko takes messages out of the queue of its
+thread and dispatches them. An application that runs a loop of its own
+then never sees them. SOLIDWORKS waits for the mouse button to go up that
+way: with a web page in its window, short clicks on its buttons did
+nothing, and the mouse stayed captured. Keys taken that way also got past
+the shortcuts of the application.
+
+Leave the queue to the application, unless Gecko has to wait. Since
+posted messages come before input, also let input, painting and timers
+that are waiting go before Gecko's own events.
+
+diff --git a/dlls/mshtml/nsembed.c b/dlls/mshtml/nsembed.c
+--- a/dlls/mshtml/nsembed.c
++++ b/dlls/mshtml/nsembed.c
+@@ -48,6 +48,7 @@
+ #define NS_VARIANT_CONTRACTID "@mozilla.org/variant;1"
+ #define NS_CATEGORYMANAGER_CONTRACTID "@mozilla.org/categorymanager;1"
+ #define NS_XMLHTTPREQUEST_CONTRACTID "@mozilla.org/xmlextras/xmlhttprequest;1"
++#define NS_THREADMANAGER_CONTRACTID "@mozilla.org/thread-manager;1"
+ 
+ #define PR_UINT32_MAX 0xffffffff
+ 
+@@ -2174,6 +2175,191 @@
+     nsSupportsWeakReference_GetWeakReference
+ };
+ 
++/*
++ * Gecko is written to own the message loop of its thread: before each of its events, it takes messages out of the
++ * queue and dispatches them. In an embedded browser the loop belongs to the application, which may be waiting for
++ * exactly that message, or would have handled it before dispatching it. So keep Gecko from doing that, except
++ * when it has to wait and nobody else is going to run a loop.
++ */
++struct thread_observer {
++    nsIThreadObserver nsIThreadObserver_iface;
++    LONG ref;
++    nsIThreadObserver *appshell;
++};
++
++static inline struct thread_observer *impl_from_nsIThreadObserver(nsIThreadObserver *iface)
++{
++    return CONTAINING_RECORD(iface, struct thread_observer, nsIThreadObserver_iface);
++}
++
++static nsresult NSAPI thread_observer_QueryInterface(nsIThreadObserver *iface, nsIIDRef riid, void **result)
++{
++    struct thread_observer *This = impl_from_nsIThreadObserver(iface);
++
++    if(!IsEqualGUID(&IID_nsISupports, riid) && !IsEqualGUID(&IID_nsIThreadObserver, riid))
++        return nsIThreadObserver_QueryInterface(This->appshell, riid, result);
++
++    nsIThreadObserver_AddRef(iface);
++    *result = iface;
++    return NS_OK;
++}
++
++static nsrefcnt NSAPI thread_observer_AddRef(nsIThreadObserver *iface)
++{
++    struct thread_observer *This = impl_from_nsIThreadObserver(iface);
++    return InterlockedIncrement(&This->ref);
++}
++
++static nsrefcnt NSAPI thread_observer_Release(nsIThreadObserver *iface)
++{
++    struct thread_observer *This = impl_from_nsIThreadObserver(iface);
++    LONG ref = InterlockedDecrement(&This->ref);
++
++    if(!ref) {
++        nsIThreadObserver_Release(This->appshell);
++        free(This);
++    }
++    return ref;
++}
++
++/* called from any thread */
++static nsresult NSAPI thread_observer_OnDispatchedEvent(nsIThreadObserver *iface, nsIThreadInternal *thread)
++{
++    struct thread_observer *This = impl_from_nsIThreadObserver(iface);
++    return nsIThreadObserver_OnDispatchedEvent(This->appshell, thread);
++}
++
++static nsresult NSAPI thread_observer_OnProcessNextEvent(nsIThreadObserver *iface, nsIThreadInternal *thread,
++        cpp_bool may_wait)
++{
++    struct thread_observer *This = impl_from_nsIThreadObserver(iface);
++
++    if(!may_wait)
++        return NS_OK;
++    return nsIThreadObserver_OnProcessNextEvent(This->appshell, thread, may_wait);
++}
++
++static nsresult NSAPI thread_observer_AfterProcessNextEvent(nsIThreadObserver *iface, nsIThreadInternal *thread,
++        cpp_bool event_was_processed)
++{
++    struct thread_observer *This = impl_from_nsIThreadObserver(iface);
++    return nsIThreadObserver_AfterProcessNextEvent(This->appshell, thread, event_was_processed);
++}
++
++static const nsIThreadObserverVtbl thread_observer_vtbl = {
++    thread_observer_QueryInterface,
++    thread_observer_AddRef,
++    thread_observer_Release,
++    thread_observer_OnDispatchedEvent,
++    thread_observer_OnProcessNextEvent,
++    thread_observer_AfterProcessNextEvent
++};
++
++#define APPSHELL_TIMER_ID 0x6d73
++
++static WNDPROC appshell_window_proc;
++static UINT appshell_event_msg;
++static BOOL appshell_event_deferred;
++static LPARAM appshell_event_param;
++
++/*
++ * Gecko posts a message to this window when it has events to process, and again as long as there are more of them.
++ * Posted messages come before input, painting and timers, so a busy page would keep the application from getting
++ * any of these. Use a timer, which comes last, whenever something else is waiting.
++ */
++static LRESULT WINAPI appshell_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
++{
++    if(msg == appshell_event_msg && !appshell_event_deferred) {
++        if(MsgWaitForMultipleObjectsEx(0, NULL, 0, QS_INPUT | QS_PAINT | QS_TIMER, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0
++           && SetTimer(hwnd, APPSHELL_TIMER_ID, USER_TIMER_MINIMUM, NULL)) {
++            appshell_event_deferred = TRUE;
++            appshell_event_param = lparam;
++            return TRUE;
++        }
++    }else if(msg == WM_TIMER && wparam == APPSHELL_TIMER_ID) {
++        KillTimer(hwnd, APPSHELL_TIMER_ID);
++        if(!appshell_event_deferred)
++            return 0;
++        appshell_event_deferred = FALSE;
++        return CallWindowProcW(appshell_window_proc, hwnd, appshell_event_msg, 0, appshell_event_param);
++    }
++
++    return CallWindowProcW(appshell_window_proc, hwnd, msg, wparam, lparam);
++}
++
++static BOOL subclass_appshell_window(void)
++{
++    HWND hwnd = NULL;
++
++    if(appshell_window_proc)
++        return TRUE;
++
++    while((hwnd = FindWindowExW(NULL, hwnd, L"nsAppShell:EventWindowClass", NULL))) {
++        if(GetWindowThreadProcessId(hwnd, NULL) != GetCurrentThreadId())
++            continue;
++        appshell_event_msg = RegisterWindowMessageW(L"nsAppShell:EventID");
++        appshell_window_proc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)appshell_proc);
++        return appshell_window_proc != NULL;
++    }
++    return FALSE;
++}
++
++/* Gecko sets its own observer when it creates its first window */
++static void init_thread_observer(void)
++{
++    nsIThreadInternal *thread_internal = NULL;
++    struct thread_observer *observer;
++    nsIThreadManager *thread_manager;
++    nsIThread *thread = NULL;
++    nsresult nsres;
++
++    static BOOL initialized;
++
++    if(initialized)
++        return;
++
++    if(!subclass_appshell_window()) {
++        WARN("Could not find the event window\n");
++        return;
++    }
++
++    nsres = nsIServiceManager_GetServiceByContractID(pServMgr, NS_THREADMANAGER_CONTRACTID,
++            &IID_nsIThreadManager, (void**)&thread_manager);
++    if(NS_FAILED(nsres)) {
++        ERR("Could not get nsIThreadManager: %08lx\n", nsres);
++        return;
++    }
++
++    nsres = nsIThreadManager_GetCurrentThread(thread_manager, &thread);
++    nsIThreadManager_Release(thread_manager);
++    if(NS_SUCCEEDED(nsres)) {
++        nsres = nsIThread_QueryInterface(thread, &IID_nsIThreadInternal, (void**)&thread_internal);
++        nsIThread_Release(thread);
++    }
++    if(NS_FAILED(nsres)) {
++        ERR("Could not get nsIThreadInternal: %08lx\n", nsres);
++        return;
++    }
++
++    if((observer = malloc(sizeof(*observer)))) {
++        observer->nsIThreadObserver_iface.lpVtbl = &thread_observer_vtbl;
++        observer->ref = 1;
++        observer->appshell = NULL;
++
++        nsres = nsIThreadInternal_GetObserver(thread_internal, &observer->appshell);
++        if(NS_SUCCEEDED(nsres) && observer->appshell) {
++            nsres = nsIThreadInternal_SetObserver(thread_internal, &observer->nsIThreadObserver_iface);
++            initialized = NS_SUCCEEDED(nsres);
++            nsIThreadObserver_Release(&observer->nsIThreadObserver_iface);
++        }else {
++            WARN("no observer: %08lx\n", nsres);
++            free(observer);
++        }
++    }
++
++    nsIThreadInternal_Release(thread_internal);
++}
++
+ static HRESULT init_browser(GeckoBrowser *browser)
+ {
+     mozIDOMWindowProxy *mozwindow;
+@@ -2251,6 +2437,8 @@
+             WARN("Creating window failed: %08lx\n", nsres);
+             return E_FAIL;
+         }
++
++        init_thread_observer();
+ 
+         nsIBaseWindow_SetVisibility(browser->window, FALSE);
+         nsIBaseWindow_SetEnabled(browser->window, FALSE);
+diff --git a/dlls/mshtml/nsiface.idl b/dlls/mshtml/nsiface.idl
+--- a/dlls/mshtml/nsiface.idl
++++ b/dlls/mshtml/nsiface.idl
+@@ -312,6 +312,76 @@
+ interface nsIRunnable : nsISupports
+ {
+     nsresult Run();
++}
++
++interface nsIThread;
++interface nsIThreadInternal;
++
++[
++    object,
++    uuid(cc8da053-1776-44c2-9199-b5a629d0a19d),
++    local
++]
++interface nsIThreadObserver : nsISupports
++{
++    nsresult OnDispatchedEvent(nsIThreadInternal *thread);
++    nsresult OnProcessNextEvent(nsIThreadInternal *thread, bool mayWait);
++    nsresult AfterProcessNextEvent(nsIThreadInternal *thread, bool eventWasProcessed);
++}
++
++[
++    object,
++    uuid(88145945-3278-424e-9f37-d874cbdd9f6f),
++    local
++]
++interface nsIEventTarget : nsISupports
++{
++    nsresult IsOnCurrentThread(bool *_retval);
++    nsresult DispatchFromC(nsIRunnable **event, uint32_t flags);
++    nsresult Dispatch(nsIRunnable *event, uint32_t flags);
++}
++
++[
++    object,
++    uuid(5801d193-29d1-4964-a6b7-70eb697ddf2b),
++    local
++]
++interface nsIThread : nsIEventTarget
++{
++    nsresult GetPRThread(void **aPRThread);
++    nsresult Shutdown();
++    nsresult HasPendingEvents(bool *_retval);
++    nsresult ProcessNextEvent(bool mayWait, bool *_retval);
++    nsresult AsyncShutdown();
++}
++
++[
++    object,
++    uuid(a3a72e5f-71d9-4add-8f30-59a78fb6d5eb),
++    local
++]
++interface nsIThreadInternal : nsIThread
++{
++    nsresult GetObserver(nsIThreadObserver **aObserver);
++    nsresult SetObserver(nsIThreadObserver *aObserver);
++    nsresult AddObserver(nsIThreadObserver *observer);
++    nsresult RemoveObserver(nsIThreadObserver *observer);
++    nsresult PushEventQueue(nsIEventTarget **_retval);
++    nsresult PopEventQueue(nsIEventTarget *aInnermostTarget);
++}
++
++[
++    object,
++    uuid(1be89eca-e2f7-453b-8d38-c11ba247f6f3),
++    local
++]
++interface nsIThreadManager : nsISupports
++{
++    nsresult NewThread(uint32_t creationFlags, uint32_t stackSize, nsIThread **_retval);
++    nsresult GetThreadFromPRThread(void *prthread, nsIThread **_retval);
++    nsresult GetMainThread(nsIThread **aMainThread);
++    nsresult GetCurrentThread(nsIThread **aCurrentThread);
++    nsresult GetIsMainThread(bool *aIsMainThread);
+ }
+ 
+ [

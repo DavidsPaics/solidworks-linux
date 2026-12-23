@@ -121,6 +121,7 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o imagelist.exe "$repo/tests/native/test_imagelist_growth.c" -lcomctl32 -lgdi32
     x86_64-w64-mingw32-gcc -O2 -Wall -o pagesetup.exe "$repo/tests/native/test_page_setup_hook.c" \
         -lcomdlg32 -lwinspool
+    x86_64-w64-mingw32-gcc -O2 -Wall -o browsermsg.exe "$repo/tests/native/test_browser_messages.c" -lole32 -luser32
     timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
         set -e
         "$1" ./test_winrecover.exe
@@ -153,6 +154,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 60s "$1" ./codeccache.exe
         timeout --kill-after=3s 60s "$1" ./imagelist.exe
         timeout --kill-after=3s 60s "$1" ./pagesetup.exe || [ $? -eq 77 ]  # 77: no printer
+        timeout --kill-after=3s 60s "$1" ./browsermsg.exe || [ $? -eq 77 ]  # 77: no Gecko
     ' bash "$wine"
 else
     # Initialize without a display so Wine's first-run windows never reach the kiosk shell.
