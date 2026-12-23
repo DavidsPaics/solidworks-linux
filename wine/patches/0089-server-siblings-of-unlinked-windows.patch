@@ -1,0 +1,31 @@
+server: Don't look for siblings of a window that is not in the Z-order.
+
+Children that are being created or destroyed are in their parent's unlinked list.
+get_next_window() compares with the head of the other list, so it never found the end. It took the
+list head for a window, and the wineserver looped forever or read other memory as a window.
+
+list_window_children() asks for the first child and then for its siblings. If another thread destroys
+that child in between, get_window_list hits this. SOLIDWORKS hung that way while it closed.
+FindWindowEx (get_class_windows) has the same problem.
+
+diff --git a/server/window.c b/server/window.c
+--- a/server/window.c
++++ b/server/window.c
+@@ -1118,7 +1118,8 @@
+     }
+     else if (!is_desktop_window( win ))  /* siblings starting from specified window */
+     {
+-        for (child = win; child; child = get_next_window( child ))
++        /* a window that is not in the Z-order, for instance because it is being destroyed, has no siblings */
++        for (child = win; child; child = child->is_linked ? get_next_window( child ) : NULL)
+             append_window_to_list( child, thread, 0, handles, count, max_count );
+     }
+     else  /* desktop window siblings */
+@@ -2809,6 +2810,7 @@
+         if (!parent) parent = get_desktop_window( current );
+         if (!(win = get_window( req->child ))) return;
+         if (win->parent != parent) return;
++        if (!win->is_linked) return;  /* it has no siblings any more */
+         if (!(win = get_next_window( win ))) return;
+     }
+     else if (parent && !(win = get_first_child( parent ))) return;
