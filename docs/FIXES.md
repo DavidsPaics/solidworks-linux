@@ -71,6 +71,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0070 | winex11 | SOLIDWORKS freezes for good when a part file is dropped on an open part | It asks "Are you trying to make a derived part?" while it handles the drop. Wine handled the drop inside its X11 event handler, where no other X11 events are processed, so the question stayed empty and never got a click or a key. The drop is now handled afterwards, through a posted message. Test: `tests/native/test_drop_dialog.c` with `xdnd_drop.c`. |
 | 0071 | windowscodecs | The first document of a session opens slowly | Wine searched the registry for all image decoders and metadata readers again for every PNG file: 230 wineserver round trips for a small icon, and SOLIDWORKS loads thousands of icons with the first document. The lists are now kept until the registry key changes. Test: `tests/native/test_codec_cache.c`. |
 | 0072 | comctl32 | The same | A long image list that is filled one image at a time was copied again every few images. Lists with 64 images or more now grow by a quarter. Test: `tests/native/test_imagelist_growth.c`. |
+| 0073 | comdlg32 | File → Print → Page Setup says "Invalid parameter." and has no paper sizes | SOLIDWORKS reads the paper sizes when its hook gets `WM_INITDIALOG`. Wine called the hook before it filled in the dialog; Windows does it the other way round. Test: `tests/native/test_page_setup_hook.c`. |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 

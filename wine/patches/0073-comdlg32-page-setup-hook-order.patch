@@ -1,0 +1,39 @@
+comdlg32: Fill in the page setup dialog before calling the hook.
+
+The page setup hook gets WM_INITDIALOG after the dialog has processed it, according to its
+documentation. SOLIDWORKS reads the list of paper sizes there. With an empty list it says "Invalid
+parameter." and shows the dialog without paper sizes.
+
+diff --git a/dlls/comdlg32/printdlg.c b/dlls/comdlg32/printdlg.c
+--- a/dlls/comdlg32/printdlg.c
++++ b/dlls/comdlg32/printdlg.c
+@@ -3707,15 +3707,6 @@
+             GWLP_WNDPROC,
+             (ULONG_PTR)PRINTDLG_PagePaintProc);
+ 	
+-	/* FIXME: Paint hook. Must it be at begin of initialization or at end? */
+-	res = TRUE;
+-        if (pagesetup_get_flags(data) & PSD_ENABLEPAGESETUPHOOK)
+-        {
+-            if (!pagesetup_get_hook(data, page_setup_hook)(hDlg, uMsg, wParam,
+-                                                           pagesetup_get_dlg_struct(data)))
+-		FIXME("Setup page hook failed?\n");
+-	}
+-
+ 	/* if printer button disabled */
+         if (pagesetup_get_flags(data) & PSD_DISABLEPRINTER)
+             EnableWindow(GetDlgItem(hDlg, psh3), FALSE);
+@@ -3763,7 +3754,12 @@
+ 
+ 	/* Drawing paper prev */
+         pagesetup_change_preview(data);
+-	return TRUE;
++
++        /* the hook sees the dialog after it has been filled in */
++        if (pagesetup_get_flags(data) & PSD_ENABLEPAGESETUPHOOK)
++            return pagesetup_get_hook(data, page_setup_hook)( hDlg, uMsg, wParam,
++                                                              pagesetup_get_dlg_struct(data) );
++        return TRUE;
+     } else {
+         data = GetPropW(hDlg, pagesetupdlg_prop);
+         if (!data)
