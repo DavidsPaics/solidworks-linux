@@ -101,6 +101,7 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o sharedname.exe "$repo/tests/native/sharedname.c" -lole32 -loleaut32 -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o unlinkedwin.exe "$repo/tests/native/unlinkedwin.c" -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o bgfocus.exe "$repo/tests/native/bgfocus.c" -luser32
+    x86_64-w64-mingw32-gcc -O2 -Wall -o typelibcache.exe "$repo/tests/native/typelibcache.c" -loleaut32 -lole32 -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o comstale.exe "$repo/tests/native/comstale.c" -lole32 -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o siblingshow.exe "$repo/tests/native/siblingshow.c" -lcomctl32 -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o ownerthread.exe "$repo/tests/native/ownerthread.c" -luser32
@@ -139,6 +140,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 60s "$1" ./sharedname.exe
         timeout --kill-after=3s 30s "$1" ./unlinkedwin.exe
         timeout --kill-after=3s 30s "$1" ./bgfocus.exe
+        timeout --kill-after=3s 30s "$1" ./typelibcache.exe
         timeout --kill-after=3s 60s "$1" ./comstale.exe
         timeout --kill-after=3s 60s "$1" ./siblingshow.exe
         timeout --kill-after=3s 60s "$1" ./ownerthread.exe
