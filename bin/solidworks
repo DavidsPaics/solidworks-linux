@@ -23,13 +23,18 @@ if [[ "${1:-}" == --install-desktop ]]; then
     desktop_command='sh -c "exec \\"\\$@\\"" sh'
     apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
     mkdir -p "$apps"
+    # Desktops show the icon of the menu entry for the windows too (StartupWMClass), so use the program's own.
+    icon=solidworks-linux
+    python3 "$SWL_REPO/scripts/extract_icon.py" \
+        "$WINEPREFIX/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe" "$icon" 2>/dev/null ||
+        icon=applications-engineering
     cat > "$apps/solidworks-linux.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=SOLIDWORKS
 Comment=SOLIDWORKS under Wine (solidworks-linux)
 Exec=$desktop_command "$desktop_exec" %F
-Icon=applications-engineering
+Icon=$icon
 Categories=Graphics;Engineering;3DGraphics;
 MimeType=application/x-sldprt;application/x-sldasm;application/x-slddrw;
 StartupWMClass=sldworks.exe
@@ -44,6 +49,9 @@ DESKTOP
 </mime-info>
 MIME
     command -v update-mime-database >/dev/null && update-mime-database "${XDG_DATA_HOME:-$HOME/.local/share}/mime" >/dev/null 2>&1 || true
+    # GTK desktops look only into the icon cache if there is one
+    icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
+    [[ ! -f "$icons/icon-theme.cache" ]] || gtk-update-icon-cache -qtf "$icons" 2>/dev/null || true
     command -v update-desktop-database >/dev/null && update-desktop-database "$apps" >/dev/null 2>&1 || true
     swl_log "menu entry: $apps/solidworks-linux.desktop"
     exit 0
