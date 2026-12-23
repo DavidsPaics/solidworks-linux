@@ -68,6 +68,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0067 | user32 | Underlined letters in PropertyManager headings that Windows doesn't underline | `DrawText` ignored `DT_HIDEPREFIX` and `DT_PREFIXONLY`. Test: `tests/native/textwidth.c` |
 | 0068 | win32u | A black line beside the arrow of SOLIDWORKS' large tooltips | Where a strip of a shaped window lies within eight pixels of the mask (one byte), Wine showed the pixels to the right of the strip instead of the strip. Test: `tests/native/shapemask.c` |
 | 0069 | comctl32 | Enter does nothing in the Animation Wizard | The hidden Finish button was the default button when the wizard opened, and SOLIDWORKS catches the message with which Wine changes that. Next is now the default from the start, as on Windows. Test: `tests/native/wizdefault.c` |
+| 0070 | winex11 | SOLIDWORKS freezes for good when a part file is dropped on an open part | It asks "Are you trying to make a derived part?" while it handles the drop. Wine handled the drop inside its X11 event handler, where no other X11 events are processed, so the question stayed empty and never got a click or a key. The drop is now handled afterwards, through a posted message. Test: `tests/native/test_drop_dialog.c` with `xdnd_drop.c`. |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 
