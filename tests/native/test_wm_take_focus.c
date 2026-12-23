@@ -27,7 +27,7 @@ int main(void)
 {
     const WNDCLASSW cls = { .lpfnWndProc = focus_window_proc, .lpszClassName = L"SWLFocusProbe",
                              .hInstance = GetModuleHandleW(NULL) };
-    HWND owner, popup, app, passive;
+    HWND owner, popup, app, passive, plain;
     MSG message;
     int status;
 
@@ -41,15 +41,20 @@ int main(void)
                           WS_POPUP, 420, 50, 320, 220, NULL, NULL, cls.hInstance, NULL);
     passive = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOACTIVATE, cls.lpszClassName, L"SWL focus passive",
                               WS_POPUP | WS_THICKFRAME, 420, 340, 320, 220, NULL, NULL, cls.hInstance, NULL);
-    if (!owner || !popup || !app || !passive)
+    plain = CreateWindowW(cls.lpszClassName, L"SWL focus uncaptioned", WS_OVERLAPPEDWINDOW,
+                          40, 340, 320, 220, NULL, NULL, cls.hInstance, NULL);
+    if (!owner || !popup || !app || !passive || !plain)
     {
         fprintf(stderr, "Could not create an X11 focus test window\n");
         return 1;
     }
 
+    /* a main window that draws its own title bar, like the one of SOLIDWORKS */
+    SetWindowLongW(plain, GWL_STYLE, GetWindowLongW(plain, GWL_STYLE) & ~WS_CAPTION);
     ShowWindow(popup, SW_SHOWNOACTIVATE);
     ShowWindow(app, SW_SHOWNOACTIVATE);
     ShowWindow(passive, SW_SHOWNOACTIVATE);
+    ShowWindow(plain, SW_SHOWNOACTIVATE);
     SetForegroundWindow(owner);
     while ((status = GetMessageW(&message, NULL, 0, 0)) > 0) DispatchMessageW(&message);
     return status < 0;

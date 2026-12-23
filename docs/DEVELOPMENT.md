@@ -515,6 +515,16 @@ restart:
 - A hook DLL stays loaded in SOLIDWORKS after `UnhookWindowsHookEx`. Give each new build of it a new
   file name, or the old code runs again.
 
+### Keyboard focus after switching windows
+
+SOLIDWORKS can look active and still get no keys. KWin's active window and the X11 input focus are two
+different things: KWin sends `WM_TAKE_FOCUS`, and Wine has to answer it by setting the input focus. To see
+whether that happened, compare `xdotool getactivewindow` with `xdotool getwindowfocus`. If they differ, turn
+on `+event` with warnings and look for "Ignoring window ... WM_TAKE_FOCUS" (patch 0096).
+
+After such a switch the status bar says "(Locked Focus)" if a line was being drawn. That is SOLIDWORKS' own
+state. It also appears when Esc works.
+
 ### Measure dialog
 
 The Measure box opens collapsed (406×40: toolbar and selection box) as on Windows. The ⌄ button at
