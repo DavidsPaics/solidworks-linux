@@ -11,6 +11,7 @@ import time
 import unittest
 
 REPO = Path(__file__).resolve().parents[1]
+os.environ["SWL_DOCUMENT_WINDOWS"] = "0"     # else the result depends on the desktop the tests run on
 
 
 class LauncherPathsTests(unittest.TestCase):
@@ -229,6 +230,24 @@ swl_sync_theme
                 self.assertEqual(calls[0], f"{helper} WIN:{part}")
                 started = [f"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\SLDWORKS.exe WIN:{part}"]
                 self.assertEqual(calls[1:], started if status == 2 else [])
+
+    def test_document_windows_are_on_for_plasma_and_can_be_chosen(self):
+        launcher = (REPO / "bin/solidworks").read_text()
+        start = launcher.index('document_windows="${SWL_DOCUMENT_WINDOWS:-auto}"')
+        block = launcher[start:launcher.index("# In a detached process, so that it outlives", start)]
+        script = ('set -euo pipefail; app=$1; log=/dev/null; build_helper() { echo "$1.exe"; }\n'
+                  'wine() { echo "wine $*" >&3; }; swl_warn() { echo "$*" >&3; }; exec 3>&1\n'
+                  + block.replace("exec wine", "wine") + "wait\n")
+        for app, desktop, choice, expected in (
+                ("solidworks", "KDE", None, True), ("solidworks", "GNOME", None, False), ("solidworks", None, None, False),
+                ("solidworks", "sway", "1", True), ("solidworks", "KDE", "0", False), ("edrawings", "KDE", "1", False)):
+            with self.subTest(app=app, desktop=desktop, choice=choice):
+                env = {"PATH": os.environ["PATH"]}
+                if desktop: env["XDG_CURRENT_DESKTOP"] = desktop
+                if choice: env["SWL_DOCUMENT_WINDOWS"] = choice
+                result = subprocess.run(["bash", "-c", script, "launcher", app], env=env, check=True,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.stdout, "wine document-windows.exe\n" if expected else "")
 
     def test_winepath_failure_stops_launch_and_success_preserves_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:

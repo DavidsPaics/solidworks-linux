@@ -34,6 +34,11 @@ x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/focus.exe" \
     "$repo/tests/native/test_wm_take_focus.c" -luser32
 x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/late-frame.exe" \
     "$repo/tests/native/test_late_frame.c" -luser32
+mkdir -- "$work/documents"
+x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/documents/SLDWORKS.exe" \
+    "$repo/tests/native/mdi_documents.c" -luser32 -lgdi32
+x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -municode -mconsole -o "$work/document-windows.exe" \
+    "$repo/scripts/document-windows.c" -luser32 -lgdi32 -lshell32
 for arch in x86_64 i686; do
     "$arch-w64-mingw32-gcc" -O2 -Wall -Wextra -o "$work/auth-$arch.exe" \
         "$repo/tests/native/test_wininet_auth_dialog.c" -lwininet -lws2_32 -luser32
@@ -41,7 +46,7 @@ for arch in x86_64 i686; do
         "$repo/tests/native/test_drop_dialog.c" -lole32 -luuid -luser32 -lshell32
 done
 
-timeout --kill-after=5s 90s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -s -- \
+timeout --kill-after=5s 120s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -s -- \
     "$wine_dir/bin/wine" "$work" <<'PROBE'
 set -euo pipefail
 wine=$1
@@ -158,6 +163,77 @@ if (( decorations == 0 )); then
 fi
 echo 'A window that became resizable late keeps its title bar: pass'
 wait "$target"
+
+printf '\nOne entry for each document\n'
+"$wine" "$work/documents/SLDWORKS.exe" 40 >"$work/documents.log" 2>>"$work/wine.log" &
+target=$!
+"$wine" "$work/document-windows.exe" >>"$work/wine.log" 2>&1 &
+helper=$!
+entry() { timeout 10s xdotool search --sync --onlyvisible --name "^$1 - SOLIDWORKS\$"; }
+frame() { timeout 10s xdotool search --sync --onlyvisible --name "stand-in - \[$1\]\$"; }
+gone() {
+    for ((i = 0; i < 50; i++)); do
+        xdotool search --onlyvisible --name "^$1 - SOLIDWORKS\$" >/dev/null 2>&1 || return 0
+        sleep .1
+    done
+    echo "$1 still has an entry" >&2
+    return 1
+}
+main=$(frame '.*')
+first=$(entry Part1)
+second=$(entry Part2)
+gone Part3
+xprop -id "$first" WM_CLASS | grep -qi '"sldworks.exe"' || { echo 'The entries do not belong to SOLIDWORKS' >&2; exit 1; }
+[[ "$(xdotool getactivewindow)" == "$main" ]] || { echo 'A new entry took the focus' >&2; exit 1; }
+echo 'The other documents have entries: pass'
+xdotool windowactivate "$first"
+[[ "$(frame Part1)" == "$main" ]]
+gone Part1
+entry Part3 >/dev/null
+for ((i = 0; i < 50; i++)); do [[ "$(xdotool getactivewindow)" != "$main" ]] || break; sleep .1; done
+((i < 50)) || { echo 'The main window did not come to the front' >&2; exit 1; }
+echo 'Selecting an entry shows its document: pass'
+xdotool key m
+box=$(timeout 10s xdotool search --sync --onlyvisible --name '^Stand-in box$')
+xdotool windowactivate "$second"
+gone Part2
+[[ "$(frame Part1)" == "$main" && "$(xdotool getactivewindow)" == "$box" ]] ||
+    { echo 'The document changed while a box was open' >&2; exit 1; }
+xdotool key m
+second=$(entry Part2)
+sleep .5
+[[ "$(frame Part1)" == "$main" && "$(xdotool getactivewindow)" == "$main" ]] ||
+    { echo 'The document changed when the box was closed' >&2; exit 1; }
+echo 'A document stays while a box is open: pass'
+xdotool key q
+question=$(timeout 10s xdotool search --sync --onlyvisible --name '^Stand-in question$')
+sleep 1.5
+xdotool windowactivate "$second"
+gone Part2
+[[ "$(frame Part1)" == "$main" && "$(xdotool getactivewindow)" == "$question" ]] ||
+    { echo 'The document changed while a question was open' >&2; exit 1; }
+xdotool windowactivate "$main"
+sleep .3
+xdotool key q
+second=$(entry Part2)
+echo 'A document stays while a question is open: pass'
+xdotool windowminimize "$main"
+gone Part2
+gone Part3
+xdotool windowactivate "$main"
+[[ "$(frame '.*')" == "$main" && "$(frame Part1)" == "$main" ]] ||
+    { echo 'Minimizing changed the document' >&2; exit 1; }
+second=$(entry Part2)
+echo 'Minimizing keeps the document: pass'
+xdotool windowquit "$second"
+gone Part2
+grep -q '^close: Part2' "$work/documents.log" || { echo 'The document was not asked to close' >&2; exit 1; }
+echo 'Closing an entry closes its document: pass'
+xdotool windowquit "$main"
+wait "$target"
+for ((i = 0; i < 50; i++)); do kill -0 "$helper" 2>/dev/null || break; sleep .1; done
+((i < 50)) || { echo 'The entries outlive the program' >&2; exit 1; }
+echo 'The entries end with the program: pass'
 
 for arch in x86_64 i686; do
     printf '\nWinINet dialogs (%s)\n' "$arch"

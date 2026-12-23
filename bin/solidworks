@@ -171,6 +171,20 @@ if [[ $app == edrawings ]]; then
         swl_warn "could not build the eDrawings startup repaint helper (requires x86_64-w64-mingw32-gcc)"
     fi
 fi
+# An entry in Alt+Tab and the taskbar for each open document. By default only on Plasma, where it is
+# tested: a tiling window manager would give the windows behind SOLIDWORKS a place of their own.
+document_windows="${SWL_DOCUMENT_WINDOWS:-auto}"
+if [[ "$document_windows" == auto ]]; then
+    [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:KDE:* ]] && document_windows=1 || document_windows=0
+fi
+if [[ $app == solidworks && "$document_windows" == 1 ]]; then
+    if helper=$(build_helper document-windows -luser32 -lgdi32 -lshell32 2>>"$log"); then
+        # It waits for the SOLIDWORKS window and ends with it.
+        ( trap '' HUP; exec wine "$helper" >>"$log" 2>&1 </dev/null ) &
+    else
+        swl_warn "could not build the helper for document windows (requires x86_64-w64-mingw32-gcc)"
+    fi
+fi
 # In a detached process, so that it outlives SOLIDWORKS and a terminal that is closed.
 ( trap '' HUP; swl_end_background_when_closed >>"$log" 2>&1 </dev/null & )
 cd -- "$drive_c/${app_exe%/*}"
