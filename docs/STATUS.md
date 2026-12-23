@@ -63,6 +63,7 @@ Linux container.
 | Several menus opened on top of each other after a second right-click, and some stayed on the screen | Patch 0091 |
 | The icons at the top of the Measure window were cut off | Patch 0092 |
 | The mouse stopped working after a menu was closed, if SOLIDWORKS covered the whole screen | Patch 0093 |
+| Windows without a position, such as File → Share, opened in the corner of the screen | Patch 0094 |
 | The Measure and Add-Ins windows had an old-fashioned title bar instead of the desktop's | Patches 0075 and 0076 |
 | File → Send To: the mail program said that the file does not exist | Patch 0078 |
 | Esc answered "Yes, No" questions with an answer that applications don't expect | Patch 0079 |

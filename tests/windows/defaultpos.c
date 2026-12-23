@@ -2,9 +2,9 @@
  * defaultpos.exe: where do windows open that leave their position to Windows (CW_USEDEFAULT)?
  *
  * SOLIDWORKS' File > Share is a .NET window without a position. On Windows it opened at about 130,130, with
- * Wine it opens in the corner of the screen (issue #57). This program creates such windows in different ways and
- * prints their positions relative to the work area. Most of them stay hidden; four are shown for a moment.
- * It needs no mouse. Output: the console and defaultpos.log in the current folder.
+ * Wine it opened in the corner of the screen (issue #57, patch 0094). This program creates such windows in different ways and
+ * prints their positions relative to the work area. They all stay hidden: with a default
+ * position, y is the show mode, and 0 is SW_HIDE. It needs no mouse. Output: the console and defaultpos.log in the current folder.
  *
  * Build: x86_64-w64-mingw32-gcc -O2 -Wall -o defaultpos.exe defaultpos.c -luser32 -lgdi32
  */
@@ -92,9 +92,8 @@ int main(void)
     say("\n  an owner at 200,150 of the work area\n");
     frame = open_window("owner", style, work.left + 200, work.top + 150, 900, 600, NULL);
     series("hidden, owned", 4, style, def, 0, 816, 739, frame, FALSE);
-    say("\n  shown for a moment\n");
     ShowWindow(frame, SW_SHOWNA);
-    series("visible, owned by a visible window", 3, style | WS_VISIBLE, def, 0, 500, 300, frame, FALSE);
+    series("with WS_VISIBLE, owned by a visible window", 3, style | WS_VISIBLE, def, 0, 500, 300, frame, FALSE);
     DestroyWindow(frame);
     series("hidden again", 2, style, def, 0, 300, 200, NULL, FALSE);
     return 0;
