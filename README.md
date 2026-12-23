@@ -193,7 +193,8 @@ Deactivate the licence first (*Help > Licenses > Deactivate*), then:
 
 ```bash
 rm -rf ~/.local/share/solidworks-linux ~/.local/share/applications/solidworks-linux.desktop \
-       ~/.local/share/mime/packages/solidworks-linux.xml
+       ~/.local/share/mime/packages/solidworks-linux.xml \
+       ~/.local/share/icons/hicolor/*/apps/solidworks-linux.png
 ```
 
 The downloaded installation files are in `~/Downloads/SOLIDWORKS Downloads/`.
