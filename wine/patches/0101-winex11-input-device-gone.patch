@@ -1,0 +1,65 @@
+winex11: Expect that an input device is gone when its mapping is read.
+
+XI_DeviceChanged and raw button events make Wine open the device that sent
+them, to read its button mapping. The device can be gone by the time the event
+is handled, for example after a mouse was unplugged. XOpenDevice() then fails
+with XI_BadDevice, and Xlib's default handler ends the process.
+
+wintab.c already guards the same calls with X11DRV_expect_error().
+
+--- a/dlls/winex11.drv/mouse.c
++++ b/dlls/winex11.drv/mouse.c
+@@ -263,31 +263,43 @@
+     free( InterlockedExchangePointer( (void**)&pointer_mapping, tmp ) );
+ }
+ 
++static int device_gone( Display *display, XErrorEvent *event, void *arg )
++{
++    return 1;
++}
++
+ static void update_device_mapping( Display *display, int deviceid )
+ {
+     struct mouse_button_mapping *tmp;
+     XDevice *device;
+ 
+-    if (!deviceid || !(device = pXOpenDevice( display, deviceid )))
+-    {
+-        WARN( "Unable to open cursor device %d\n", deviceid );
+-        return;
+-    }
++    if (!deviceid) return;
+ 
+     if (!(tmp = malloc( sizeof(*tmp) )))
+     {
+         WARN( "Unable to allocate device mapping.\n" );
+-        pXCloseDevice( display, device );
+         return;
+     }
+ 
+     tmp->deviceid = deviceid;
+-    tmp->button_count = ARRAY_SIZE( tmp->buttons );
+-    tmp->button_count = pXGetDeviceButtonMapping( display, device, tmp->buttons, tmp->button_count );
+ 
+-    free( InterlockedExchangePointer( (void**)&device_mapping, tmp ) );
++    /* the device may have been removed since it sent the event */
++    X11DRV_expect_error( display, device_gone, NULL );
++    if ((device = pXOpenDevice( display, deviceid )))
++    {
++        tmp->button_count = ARRAY_SIZE( tmp->buttons );
++        tmp->button_count = pXGetDeviceButtonMapping( display, device, tmp->buttons, tmp->button_count );
++        pXCloseDevice( display, device );
++        XSync( display, False );
++    }
++    if (X11DRV_check_error() || !device)
++    {
++        WARN( "Unable to open cursor device %d\n", deviceid );
++        free( tmp );
++        return;
++    }
+ 
+-    pXCloseDevice( display, device );
++    free( InterlockedExchangePointer( (void**)&device_mapping, tmp ) );
+ }
+ 
+ /***********************************************************************
