@@ -545,6 +545,11 @@ swl_settings_id() {
     cat "$SWL_REPO/config/wine-tweaks.reg" "$SWL_REPO/scripts/04-populate-prefix.sh" | sha256sum | cut -d' ' -f1
 }
 
+# Desktop notification. Without a notification service, notify-send would wait a minute for one.
+swl_notify() {  # <title> <text>
+    timeout 3 notify-send -a SOLIDWORKS "$1" "$2" 2>/dev/null || true
+}
+
 # Tell the user when Wine is older than this checkout: always in the terminal, and once for each
 # version on the desktop, because the menu entry has no terminal.
 swl_check_wine_build() {
@@ -555,10 +560,8 @@ swl_check_wine_build() {
     swl_warn "Wine does not match this version of the project. Close SOLIDWORKS and run $SWL_REPO/update.sh"
     [[ "$(cat "$seen" 2>/dev/null)" != "$want" ]] || return 0
     printf '%s\n' "$want" > "$seen" || return 0
-    if command -v notify-send >/dev/null; then
-        notify-send -a SOLIDWORKS "SOLIDWORKS: finish the update" \
-            "Newer Wine fixes are ready to install. Close SOLIDWORKS and run $SWL_REPO/update.sh" 2>/dev/null || true
-    fi
+    swl_notify "SOLIDWORKS: finish the update" \
+        "Newer Wine fixes are ready to install. Close SOLIDWORKS and run $SWL_REPO/update.sh"
 }
 
 # Windows programs in this prefix whose main thread has ended while other threads keep running,
