@@ -1,7 +1,7 @@
 # Status
 
-What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with Wine
-patches `0001`–`0092`, `0095` and `0096`. Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
+What has been tested, on which system, and what doesn't work yet. Last updated 2026-12-23, with
+the Wine patches in [FIXES.md](FIXES.md). Open investigations and plans are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Test systems
 
@@ -62,10 +62,13 @@ Linux container.
 | The first short click on a button did nothing, and the next right-click in the feature tree opened the menu of the window | Patch 0074 |
 | Several menus opened on top of each other after a second right-click, and some stayed on the screen | Patch 0091 |
 | The icons at the top of the Measure window were cut off | Patch 0092 |
+| The mouse stopped working after a menu was closed, if SOLIDWORKS covered the whole screen | Patch 0093 |
 | The Measure and Add-Ins windows had an old-fashioned title bar instead of the desktop's | Patches 0075 and 0076 |
 | File → Send To: the mail program said that the file does not exist | Patch 0078 |
 | Esc answered "Yes, No" questions with an answer that applications don't expect | Patch 0079 |
 | SOLIDWORKS often ignored Esc and other keys after switching to another window and back | Patches 0095 and 0096 |
+| Programs that use the SOLIDWORKS API from outside were very slow | Patch 0097 |
+| A dome on several faces got a rebuild error | Patch 0098 |
 | .NET windows, such as File → Share, drew a box instead of "-" | Patch 0080 and a font setting; `./update.sh` applies both |
 | Web pages in the Task Pane were drawn over the other tabs | Patch 0081 |
 | SOLIDWORKS CAM reported "an issue with SQLite Database Engine" | Patches 0083 and 0084 |
@@ -97,7 +100,8 @@ The installer includes Flow Simulation and Plastics by default since 2026-12-22,
 packages themselves were installed by name, not yet in a full fresh install.
 `scripts/swregister.py` (run by 03b) redoes SOLIDWORKS' COM registrations: regsvr32, RegAsm (64-bit,
 and 32-bit for x86-only assemblies), type libraries (the MSI registered them for win32 only) and
-Simulation's add-in entry. 104 of 115 registrations succeed; log in `$SWL_DATA/logs/swregister.log`.
+Simulation's add-in entry. On Arch with SP5.4 (2026-12-23) all 113 registrations of installed files
+succeeded; log in `$SWL_DATA/logs/swregister.log`.
 
 *Tools > Add-ins* lists the same Premium add-ins as the registry of a Windows installation, each once. On
 2026-12-22 all twelve were switched on together in that dialog and loaded. Loading is not a test of
