@@ -112,6 +112,32 @@ class RegistrationTests(unittest.TestCase):
         run.assert_called_once_with([self.register["WINE"], tool, "--components", product, required, optional],
                                     capture_output=True, check=True, encoding="utf-8", timeout=60)
 
+    def test_registrations_that_are_switched_off_in_the_package_are_left_out(self):
+        never = self.register["NEVER"].fullmatch
+        for condition in ("0 and $hepb.dll>2", "0", " 0 AND NOT X"):
+            self.assertTrue(never(condition), condition)
+        for condition in ("", "$a.dll>2", "$a.dll>2 And SWOEM<>1", "0 and A Or B", "01 and A", "$a.dll>2 and 0<>1"):
+            self.assertFalse(never(condition), condition)
+
+        exports = {
+            "SWRegSvr": ("Component_\tOrder\tInstallCondition", ["on\t1\t$on>2", "off\t2\t0 and $off>2"]),
+            "Component": ("Component\tKeyPath\tDirectory_", ["on\ton\tD", "off\toff\tD"]),
+            "File": ("File\tFileName", ["on\ton.dll", "off\toff.dll"]),
+            "Directory": ("Directory\tDefaultDir", ["D\tSourceDir"]),
+        }
+
+        def msiinfo(args, **kwargs):
+            if args[1] == "tables":
+                text = "\n".join(exports)
+            else:
+                header, rows = exports[args[3]]
+                text = "\n".join([header, "types", args[3], *rows]) + "\n"
+            return subprocess.CompletedProcess(args, 0, stdout=text.encode())
+
+        with patch("subprocess.run", side_effect=msiinfo):
+            jobs = self.register["registration_jobs"]("fixture.msi", dict, None)
+        self.assertEqual([name for _, _, name, _, _ in jobs], ["on.dll"])
+
     def test_regsvr32_ignores_blank_msi_arguments(self):
         path = r"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\fixture.dll"
         register = self.register["register_components"]

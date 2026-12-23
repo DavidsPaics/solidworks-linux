@@ -9,6 +9,7 @@ registrations itself, in the tables' order.
 
   swregister.py <msi> [<msi> ...]      (run with the SOLIDWORKS Wine environment: bin/sw-wine python3 ...)
 
+Entries that SOLIDWORKS has switched off (InstallCondition "0 and ...") are left out, as on Windows.
 Windows Installer supplies the installed paths for registered component IDs. Packages without
 component information use the MSI Directory table to look up installed files by name. Prints one
 line per registration.
@@ -24,6 +25,8 @@ WINE = os.environ.get("WINE", "wine")
 REGASM = r"C:\windows\Microsoft.NET\Framework64\v4.0.30319\RegAsm.exe"
 REGASM32 = r"C:\windows\Microsoft.NET\Framework\v4.0.30319\RegAsm.exe"   # x86-only assemblies (CAM's TechDB)
 ROOTS = ["Program Files", "Program Files (x86)", "SOLIDWORKS Data", "ProgramData"]
+# An InstallCondition that is always false: the installer never registers the file, on Windows either.
+NEVER = re.compile(r"\s*0\s*(and\b((?!\bor\b).)*)?", re.IGNORECASE | re.DOTALL)
 GUID = re.compile(r"\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}", re.IGNORECASE)
 
 
@@ -160,7 +163,8 @@ def registration_jobs(msi, legacy_files, get_tool):
     registrations = []
     for kind, name in (("regsvr32", "SWRegSvr"), ("regasm", "SWRegAsm"), ("regtlb", "SWRegTlb")):
         if name in available:
-            registrations.extend((kind, row) for row in table(msi, name, "Component_"))
+            registrations.extend((kind, row) for row in table(msi, name, "Component_")
+                                 if not NEVER.fullmatch(row.get("InstallCondition", "")))
     if not registrations:
         return []
     comps = {r["Component"]: r for r in table(msi, "Component", "Component", "KeyPath", "Directory_")}
