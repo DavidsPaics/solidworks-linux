@@ -120,6 +120,7 @@ static HRESULT write_library(const WCHAR *path)
     ICreateTypeLib2_SetName(lib, (WCHAR *)L"swlDirectionTest");
     ICreateTypeLib2_SetGuid(lib, &lib_guid);
     ICreateTypeLib2_SetVersion(lib, 1, 0);
+    ICreateTypeLib2_SetLcid(lib, LOCALE_NEUTRAL);
     ICreateTypeLib2_CreateTypeInfo(lib, (WCHAR *)L"ITest", TKIND_INTERFACE, &info);
     ICreateTypeInfo_SetGuid(info, &IID_ITest);
     ICreateTypeInfo_SetTypeFlags(info, TYPEFLAG_FOLEAUTOMATION);
@@ -248,12 +249,22 @@ int main(void)
 
         unk = NULL;
         hr = test->vtbl->get_object(test, &unk);
-        check(hr == S_OK && unk, "an object comes back through IUnknown **");
-        if (unk) IUnknown_Release(unk);
+        check(hr == S_OK && unk && !seen_object, "an object comes back through IUnknown **");
+        if (unk)
+        {
+            hr = test->vtbl->get_object(test, &unk);
+            check(hr == S_OK && unk && seen_object, "an object goes in through IUnknown ** and one comes back");
+            if (unk) IUnknown_Release(unk);
+        }
 
         test2 = NULL;
         hr = test->vtbl->get_test(test, &test2);
-        check(hr == S_OK && test2, "an object comes back through an interface **");
+        check(hr == S_OK && test2 && !seen_object, "an object comes back through an interface **");
+        if (test2)
+        {
+            hr = test->vtbl->get_test(test, &test2);
+            check(hr == S_OK && test2 && seen_object, "an object goes in through an interface ** and one comes back");
+        }
         if (test2)
         {
             number = 1;
@@ -282,7 +293,11 @@ int main(void)
 
     SetEvent(done);
     WaitForSingleObject(thread, 5000);
-    if (unregister) unregister(&lib_guid, 1, 0, LOCALE_NEUTRAL, sizeof(void *) == 8 ? SYS_WIN64 : SYS_WIN32);
+    if (unregister)
+    {
+        hr = unregister(&lib_guid, 1, 0, LOCALE_NEUTRAL, sizeof(void *) == 8 ? SYS_WIN64 : SYS_WIN32);
+        check(hr == S_OK, "unregister the library");
+    }
     DeleteFileW(path);
     printf("%d failures\n", failures);
     return failures != 0;
