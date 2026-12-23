@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -183,6 +184,52 @@ swl_sync_theme
                 self.assertEqual(commands, [] if written is None else [
                     rf"reg add HKCU\Software\Wine\File Dialogs /v DarkMode /t REG_DWORD /d {written} /f"])
 
+    def test_second_start_uses_the_open_session(self):
+        # A stand-in for SOLIDWORKS runs in the prefix. The helper finds it (0), or it has just been closed (2).
+        for status in (0, 2):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                tools, app = root / "data/tools", root / "prefix/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS"
+                for directory in (root / "bin", root / "lib", root / "fakebin", tools, app):
+                    directory.mkdir(parents=True)
+                (app / "SLDWORKS.exe").touch()
+                shutil.copy2(REPO / "bin/solidworks", root / "bin/solidworks")
+                stubs = "".join(f"{name}() {{ :; }}\n" for name in (
+                    "swl_use_wine", "swl_check_screen_layout", "swl_sync_dpi", "swl_sync_theme", "swl_check_wine_build",
+                    "swl_prepare_webview2_runtime", "swl_gl_identity", "swl_gst_registry", "swl_realview",
+                    "swl_sw_settings", "swl_remove_old_icons", "swl_end_background_when_closed"))
+                (root / "lib/common.sh").write_text(f"source '{REPO}/lib/common.sh'\n{stubs}")
+                for name, body in {
+                    "winepath": 'printf "WIN:%s\\n" "$2"',
+                    "wine": 'printf "%s\\n" "$*" >> "$CALLS"\n'
+                            f'[[ "$1" != *open-in-running.exe ]] || {{ [[ {status} == 0 ]] || kill "$SESSION"; exit {status}; }}',
+                }.items():
+                    (root / "fakebin" / name).write_text("#!/usr/bin/env bash\n" + body + "\n")
+                    (root / "fakebin" / name).chmod(0o755)
+                helper = tools / "open-in-running.exe"
+                helper.write_text("built")
+                os.utime(helper, (time.time() + 60,) * 2)
+                part = root / "a part.SLDPRT"
+                part.touch()
+                env = os.environ | {"WINEPREFIX": str(root / "prefix"), "SWL_DATA": str(root / "data"),
+                                    "SWL_LOGS": str(root / "logs"), "CALLS": str(root / "calls"), "DISPLAY": "",
+                                    "PATH": f"{root}/fakebin:{os.environ['PATH']}"}
+                session = subprocess.Popen(["C:\\Program Files\\SLDWORKS.exe", "30"],
+                                           executable=shutil.which("sleep"), env=env)
+                reaper = threading.Thread(target=session.wait)
+                reaper.start()
+                try:
+                    result = subprocess.run([root / "bin/solidworks", part], env=env | {"SESSION": str(session.pid)},
+                                            capture_output=True, text=True, timeout=20)
+                finally:
+                    session.kill()
+                    reaper.join()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = (root / "calls").read_text().splitlines()
+                self.assertEqual(calls[0], f"{helper} WIN:{part}")
+                started = [f"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\SLDWORKS.exe WIN:{part}"]
+                self.assertEqual(calls[1:], started if status == 2 else [])
+
     def test_winepath_failure_stops_launch_and_success_preserves_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -191,6 +238,8 @@ swl_sync_theme
             shutil.copy2(REPO / "bin/solidworks", root / "bin/solidworks")
             (root / "lib/common.sh").write_text('''
 swl_use_wine() { :; }
+swl_claim_prefix() { :; }
+swl_end_background_when_closed() { :; }
 swl_check_screen_layout() { echo layout >> "$ORDER"; }
 swl_sync_dpi() { echo dpi >> "$ORDER"; }
 swl_sync_theme() { :; }

@@ -30,6 +30,7 @@ class DesktopLauncherTests(unittest.TestCase):
                            capture_output=True)
             desktop = root / "xdg/applications/solidworks-linux.desktop"
             subprocess.run(["desktop-file-validate", desktop], check=True, capture_output=True)
+            self.assertIn("\nIcon=applications-engineering\n", desktop.read_text())   # no SLDWORKS.exe here
 
             launcher.write_text(
                 '#!/bin/sh\nprintf "%s\\n" "$0" "$@" > "$TRACE.tmp"\n'
