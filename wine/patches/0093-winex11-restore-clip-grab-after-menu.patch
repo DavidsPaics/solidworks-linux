@@ -1,0 +1,60 @@
+winex11.drv: Restore the clipping grab when a menu is closed.
+
+The cursor is clipped with an InputOnly window on top of everything and a
+pointer grab on it. Tracking a menu or moving a window grabs the pointer for
+its own window, which replaces that grab, and SetCapture( 0 ) then released the
+pointer completely. The clipping window stayed mapped and swallowed all mouse
+input until the clipping ended.
+
+win32u also clips the cursor to a window that covers the whole monitor, when it
+is activated. SOLIDWORKS is such a window if there is no panel: after a dialog,
+the first standard menu made the mouse useless. Test: tests/native/menuclip.c.
+
+--- a/dlls/winex11.drv/mouse.c
++++ b/dlls/winex11.drv/mouse.c
+@@ -538,6 +538,24 @@
+ }
+ 
+ /***********************************************************************
++ *      restore_clipping_grab
++ *
++ * Take the pointer back after a menu or a window move has grabbed it. Without its grab, the clipping
++ * window would stay on top of everything and swallow all mouse input.
++ */
++BOOL restore_clipping_grab(void)
++{
++    struct x11drv_thread_data *data = x11drv_thread_data();
++
++    if (!data || !data->clipping_cursor) return FALSE;
++    if (XGrabPointer( data->display, data->clip_window, False,
++                      PointerMotionMask | ButtonPressMask | ButtonReleaseMask,
++                      GrabModeAsync, GrabModeAsync, data->clip_window, None, CurrentTime ) != GrabSuccess)
++        ungrab_clipping_window();
++    return TRUE;
++}
++
++/***********************************************************************
+  *      reapply_cursor_clipping
+  */
+ void reapply_cursor_clipping(void)
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -3314,7 +3314,7 @@
+     else if (previous)  /* release capture */
+     {
+         if (!(data = get_win_data( previous ))) return;
+-        XUngrabPointer( data->display, CurrentTime );
++        if (!restore_clipping_grab()) XUngrabPointer( data->display, CurrentTime );
+         XFlush( data->display );
+         release_win_data( data );
+     }
+--- a/dlls/winex11.drv/x11drv.h
++++ b/dlls/winex11.drv/x11drv.h
+@@ -773,6 +773,7 @@
+ 
+ extern BOOL is_current_process_focused(void);
+ extern void X11DRV_ActivateWindow( HWND hwnd, HWND previous );
++extern BOOL restore_clipping_grab(void);
+ extern void reapply_cursor_clipping(void);
+ extern void ungrab_clipping_window(void);
+ extern void move_resize_window( HWND hwnd, int dir, POINT pos );
