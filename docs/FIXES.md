@@ -80,6 +80,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0079 | user32 | Esc answers questions that have no Cancel button | In message boxes with only OK, Esc now returns OK. In "Yes, No" and "Abort, Retry, Ignore" it does nothing, like the close button. Wine returned Cancel in all of them, which applications don't expect. SOLIDWORKS' own messages are task dialogs and don't change. Test: `tests/native/test_message_box_cancel.c`. |
 | 0080 | dwrite | .NET windows draw a box instead of "-" | They need a font with the name Segoe UI. Font replacements in the registry also change the ribbon and the menus, so DirectWrite now has a list of its own. `scripts/04-populate-prefix.sh` fills it, see [Media install](#media-install-scripts03b-install-from-mediash). |
 | 0081 | server | After opening the *User Forum* tab in the Task Pane, its sign-in page covers all other tabs | Backport of three commits from Wine 12.0-rc1. Since Wine 11.23 a window counted as visible even when its parent was hidden, so the web page was still drawn. Remove this patch when updating to Wine 12. Test: `tests/native/test_foreign_parent_dc.c`. |
+| 0082 | ntdll | The 3DEXPERIENCE Marketplace add-in cannot be registered, and its installer undoes everything | Wine makes the short (8.3) name of a file from its whole name, so `Marketplace Addin.dll` and `Marketplace Addin.tlb` got unrelated ones. On Windows only the extension differs, and ATL's registrar relies on that to find the type library beside a DLL. Short names from before the patch still open their files |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 
@@ -158,10 +159,10 @@ so the simulated reboot can finish safely.
 
 Understands both the Installation Manager's download folder (`swwi/data/solidworks.msi`, `PreReqs/`, one
 folder per product) and an administrative image (`SOLIDWORKS/SolidWorks.Msi`). Default products: CEF,
-Login Manager, VBA 7.1, SOLIDWORKS, eDrawings, Flow Simulation and Plastics, as far as the media has them
-(`SWL_ADDINS=0` or `install.sh --no-addins` leaves out the last two). If a default product other than
-SOLIDWORKS fails to install, the script warns and continues. The others are installed when named on the
-command line (`cam exchange marketplace visualize`).
+Login Manager, VBA 7.1, SOLIDWORKS, eDrawings, Flow Simulation, Plastics and the 3DEXPERIENCE Marketplace, as
+far as the media has them (`SWL_ADDINS=0` or `install.sh --no-addins` leaves out the last three). If a default
+product other than SOLIDWORKS fails to install, the script warns and continues. The others are installed when
+named on the command line (`cam exchange visualize`).
 
 Changes applied to a copy of the SOLIDWORKS MSI with `msibuild`, and how it is run:
 

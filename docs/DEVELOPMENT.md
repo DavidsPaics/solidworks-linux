@@ -322,15 +322,23 @@ Its add-in asks for COM class `{6015E885-0B0D-11D6-A982-00062999E55F}`, but `cwa
 year-versioned `{6015E885-0B0D-11D6-2012-2018CE99E55F}`. Find which installer step writes the
 unversioned class on Windows.
 
-### 3DEXPERIENCE Marketplace
-
-Its MSI fails with error 1627. Run it with `WINEDEBUG=+msi` and look for the failing action.
-
 ### Per-document windows
 
 On Windows, each open document has its own Ctrl+Tab, Alt+Tab and taskbar entry. Not started.
 
 ## Findings and techniques
+
+### MSI packages that `msibuild` damages
+
+The 3DEXPERIENCE Marketplace package failed with error 1627 after `scripts/03b` had changed one property in it.
+`msibuild` (msitools 0.106) writes a wrong text table when a package holds a text longer than 64 KB. Afterwards
+`msiinfo` says "string table load failed! (… != …), please report", and names in the package are mixed up.
+`install_addin` in `scripts/03b` looks for that message, takes the untouched package from the media instead and
+passes `SWFOUND=1` on the command line.
+
+The untouched package failed as well, because `DllRegisterServer` of the add-in did: ATL takes the short path of
+the DLL, replaces the extension with `TLB` and loads that file. Wine gave the two files unrelated short names.
+Patch 0082 fixes this; `tests/native/test_short_names.c` checks it.
 
 ### The newer renderer and its pixel format
 

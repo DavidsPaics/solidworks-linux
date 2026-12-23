@@ -63,8 +63,15 @@ if [[ $3 == Feature ]]; then
     fi
     printf '\n\n\nCore\n'
 fi
+# what msitools does with a package that holds a text longer than 64 KB, once it was edited
+if grep -qs '^edited long text' "$2"; then echo "CRITICAL: string table load failed! (1 != 2), please report" >&2; fi
 ''',
-            "msibuild": ":",
+            "msibuild": r'''
+if grep -qs '^long text' "$1"; then
+    sed -i 's/^long text/edited long text/' "$1"
+    echo "CRITICAL: string table load failed! (1 != 2), please report" >&2
+fi
+''',
             "winepath": r'''
 if [[ $2 == */.msi-*/* && "${LOG_PATH_EMPTY:-0}" == 1 ]]; then exit 0; fi
 if [[ $2 == */eDrawings.msi && "${MSI_PATH_EMPTY:-0}" == 1 ]]; then exit 0; fi
@@ -73,6 +80,7 @@ printf '%s\n' "$2"
             "7z": "exit 1",
             "wine": r'''
 [[ $1 == msiexec && $5 == /norestart && $6 == '/l*v' ]]
+printf '%s\n' "$*" >> "$SWL_DATA/msiexec.txt"
 [[ $(stat -c '%a' "$(dirname "$7")") == 700 ]]
 for fd in /proc/$$/fd/*; do [[ ! "$fd" -ef "$WINEPREFIX" ]]; done
 result=1
@@ -160,12 +168,12 @@ exit "$rc"
 
     def test_default_install_includes_the_addins_in_the_media(self):
         for name in ("Flow Simulation/SOLIDWORKS Flow Simulation.msi", "plastics/SOLIDWORKS Plastics.msi",
-                     "cam/SOLIDWORKS CAM.msi"):
+                     "cam/SOLIDWORKS CAM.msi", "marketplace/3dexperience marketplace.msi"):
             (self.media / name).parent.mkdir()
             (self.media / name).touch()
         output = self.run_installer()
-        self.assertIn("products: core flow plastics\n", output)
-        for name in ("flow", "plastics"):
+        self.assertIn("products: core flow plastics marketplace\n", output)
+        for name in ("flow", "plastics", "marketplace"):
             self.assertIn(f"{name}: msiexec exit 0", output)
 
         self.env["FLOW_EXIT"] = "67"
@@ -176,6 +184,21 @@ exit "$rc"
 
         self.env["SWL_ADDINS"] = "0"
         self.assertIn("products: core\n", self.run_installer())
+
+    def test_package_that_msibuild_would_damage_is_installed_unedited(self):
+        packages = {"marketplace": "marketplace/3dexperience marketplace.msi", "cam": "cam/SOLIDWORKS CAM.msi"}
+        for name, text in (("marketplace", "long text"), ("cam", "short text")):
+            msi = self.media / packages[name]
+            msi.parent.mkdir()
+            msi.write_text(text)
+            output = self.run_installer(name)
+            self.assertIn(f"{name}: msiexec exit 0", output)
+            self.assertNotIn("CRITICAL", output)
+            staged, = self.data.glob(f"msiwork/media/*/{packages[name]}")
+            self.assertEqual(staged.read_text(), text)
+        marketplace, cam = (self.data / "msiexec.txt").read_text().splitlines()
+        self.assertIn("SWFOUND=1", marketplace)   # not in the package, so it has to be on the command line
+        self.assertNotIn("SWFOUND=1", cam)
 
     def test_unreadable_or_empty_features_never_start_the_package(self):
         drawing_msi = self.media / "eDrawings/eDrawings.msi"
