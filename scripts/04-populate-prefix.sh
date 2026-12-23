@@ -10,6 +10,7 @@
 #  - lets Wine update the prefix if the installed Wine has a changed wine.inf
 #  - creates the FlexNet trusted storage folder, imports the Wine tweaks (config/wine-tweaks.reg)
 #  - installs fonts copied from Windows, if any
+#  - installs Wine Gecko, which shows HTML pages
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 swl_use_wine
@@ -175,6 +176,7 @@ if [[ -z "$(find "$C/windows/Fonts" -iname 'micross.ttf' -print -quit)" ]]; then
     swl_log "no Microsoft Sans Serif font: substituting Tahoma"
     wine reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes' /v "Microsoft Sans Serif" /t REG_SZ /d Tahoma /f >/dev/null
 fi
+swl_install_gecko
 wineserver -k 2>/dev/null || true   # services (FlexNet) keep running, so -w would never return
 swl_settings_id > "$WINEPREFIX/.swl-settings"
 swl_log "prefix populated"

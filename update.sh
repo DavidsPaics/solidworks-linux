@@ -79,7 +79,7 @@ else
 fi
 
 step "settings"
-if ! swl_prefix_outdated && [[ "$(cat "$WINEPREFIX/.swl-settings" 2>/dev/null)" == "$(swl_settings_id)" ]]; then
+if ! swl_prefix_outdated && swl_has_gecko && [[ "$(cat "$WINEPREFIX/.swl-settings" 2>/dev/null)" == "$(swl_settings_id)" ]]; then
     swl_log "settings are up to date"
 else
     swl_require_closed
