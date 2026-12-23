@@ -1,0 +1,58 @@
+opengl32: Show the front buffer after a late glFlush.
+
+Wine shows what a program drew to the front buffer when the program calls
+glFlush, but only if the front buffer is still selected at that moment. The
+simulator of SOLIDWORKS CAM copies the back buffer to the front buffer,
+selects the back buffer again, and then flushes. Its picture never appeared
+in child windows, which are drawn off screen.
+
+Remember that the front buffer was selected since the last flush. Windows
+where the front buffer is emulated with a buffer swap (EGL) keep the old
+behaviour, because their back buffer may hold parts of the next frame.
+
+diff --git a/dlls/opengl32/unix_wgl.c b/dlls/opengl32/unix_wgl.c
+--- a/dlls/opengl32/unix_wgl.c
++++ b/dlls/opengl32/unix_wgl.c
+@@ -624,7 +624,14 @@
+     const struct opengl_funcs *funcs = teb->glTable;
+     UINT flags = 0;
+ 
+-    if (flush && ctx && !ctx->draw_fbo && context_draws_front( ctx ) && draw->client) flags |= GL_FLUSH_PRESENT;
++    if (flush && ctx && !ctx->draw_fbo && draw->client)
++    {
++        /* Programs may draw to the front buffer, select the back buffer again, and flush only then. When the front
++         * buffer is emulated with a swap, the back buffer may already hold parts of the next frame by that time. */
++        if (context_draws_front( ctx )) flags |= GL_FLUSH_PRESENT;
++        else if (ctx->front_pending && draw->buffer_map[0] != GL_BACK_LEFT) flags |= GL_FLUSH_PRESENT;
++        ctx->front_pending = FALSE;
++    }
+     if ((flags & GL_FLUSH_PRESENT) && draw->buffer_map[0] == GL_BACK_LEFT) flags |= GL_FLUSH_FORCE_SWAP;
+ 
+     if (!ctx || !funcs->p_context_flush( ctx, flush, flags ))
+@@ -943,6 +950,7 @@
+     }
+ 
+     ctx->draw_buffer_count = count;
++    if (context_draws_front( ctx )) ctx->front_pending = TRUE;
+     return dst;
+ }
+ 
+@@ -993,6 +1001,7 @@
+     memset( ctx->draw_buffers, 0, sizeof(ctx->draw_buffers) );
+     ctx->draw_buffers[0] = src;
+     ctx->draw_buffer_count = 0;
++    if (context_draws_front( ctx )) ctx->front_pending = TRUE;
+     return dst;
+ }
+ 
+diff --git a/include/wine/opengl_driver.h b/include/wine/opengl_driver.h
+--- a/include/wine/opengl_driver.h
++++ b/include/wine/opengl_driver.h
+@@ -157,6 +157,7 @@
+     GLenum                      read_buffer;        /* currently bound default FBO read buffers */
+     GLenum                      draw_buffers[16];   /* currently bound default FBO draw buffers */
+     GLuint                      draw_buffer_count;  /* number of draw buffers set */
++    BOOLEAN                     front_pending;      /* front buffer was selected for drawing since the last flush */
+     BOOLEAN                     initialized;        /* context has been initialized */
+     BOOLEAN                     extensions[GL_EXTENSION_COUNT]; /* available extensions */
+ };
