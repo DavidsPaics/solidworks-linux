@@ -1,0 +1,119 @@
+win32u: Stagger windows without a position like Windows does.
+
+An overlapped window created with CW_USEDEFAULT was always placed in the
+corner of the work area. Windows moves each one further to the bottom right by
+SM_CYSIZE + SM_CYFRAME, and starts again after a quarter of the height. All
+programs share one counter for each monitor, and the monitor of the owner is
+used. The height is that of the work area without SM_CYMINIMIZED, which also
+gives the default size. A window that is too large for its place is moved back
+into the work area, but not beyond the edge of the monitor.
+
+Measured on Windows with tests/windows/defaultpos.c, at 96 dpi and with two
+monitors. SOLIDWORKS' File > Share is such a window.
+
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -5933,6 +5933,35 @@
+ }
+ 
+ /***********************************************************************
++ *           get_default_position
++ *
++ * Position of the next window that leaves it to the system. Like Windows, each window is placed a title bar
++ * further to the bottom right than the last one, until a quarter of the work area is reached. All programs
++ * share one counter for each monitor.
++ */
++static POINT get_default_position( HMONITOR monitor, const RECT *work, int height, BOOL use )
++{
++    static const WCHAR propW[] = {'_','_','w','i','n','e','_','d','e','f','a','u','l','t','_','p','o','s','_'};
++    int step = get_system_metrics( SM_CYSIZE ) + get_system_metrics( SM_CYFRAME );
++    MONITORINFOEXW info = {.cbSize = sizeof(info)};
++    WCHAR name[ARRAY_SIZE(propW) + ARRAY_SIZE(info.szDevice)];
++    HWND desktop = get_desktop_window();
++    UINT_PTR count;
++    POINT pos;
++
++    memcpy( name, propW, sizeof(propW) );
++    NtUserGetMonitorInfo( monitor, (MONITORINFO *)&info );
++    wcscpy( name + ARRAY_SIZE(propW), info.szDevice );
++
++    count = (UINT_PTR)NtUserGetProp( desktop, name );
++    if (step * count > height / 4) count = 0;
++    pos.x = work->left + step * max( count, 1 );
++    pos.y = work->top + step * max( count, 1 );
++    if (use) NtUserSetProp( desktop, name, (HANDLE)(count + 1) );
++    return pos;
++}
++
++/***********************************************************************
+  *           fix_cs_coordinates
+  *
+  * Fix the coordinates and return default show mode in sw.
+@@ -5947,18 +5976,31 @@
+     else  /* overlapped window */
+     {
+         RTL_USER_PROCESS_PARAMETERS *params = RtlGetCurrentPeb()->ProcessParameters;
+-        MONITORINFO mon_info;
++        MONITORINFO mon_info = {.cbSize = sizeof(mon_info)};
++        BOOL default_pos = is_default_coord( cs->x );
++        HMONITOR monitor;
++        POINT pos;
++        int height;
+ 
+-        if (!is_default_coord( cs->x ) && !is_default_coord( cs->cx ) && !is_default_coord( cs->cy ))
++        if (!default_pos && !is_default_coord( cs->cx ) && !is_default_coord( cs->cy ))
+             return;
+ 
+-        mon_info = monitor_info_from_window( cs->hwndParent, MONITOR_DEFAULTTOPRIMARY );
++        monitor = monitor_from_window( cs->hwndParent, MONITOR_DEFAULTTOPRIMARY, get_thread_dpi() );
++        NtUserGetMonitorInfo( monitor, &mon_info );
++        /* Windows leaves room for a row of minimized windows */
++        height = mon_info.rcWork.bottom - mon_info.rcWork.top - get_system_metrics( SM_CYMINIMIZED );
++        if (params->dwFlags & STARTF_USEPOSITION)
++        {
++            pos.x = params->dwX;
++            pos.y = params->dwY;
++        }
++        else pos = get_default_position( monitor, &mon_info.rcWork, height, default_pos );
+ 
+-        if (is_default_coord( cs->x ))
++        if (default_pos)
+         {
+             if (!is_default_coord( cs->y )) *sw = cs->y;
+-            cs->x = (params->dwFlags & STARTF_USEPOSITION) ? params->dwX : mon_info.rcWork.left;
+-            cs->y = (params->dwFlags & STARTF_USEPOSITION) ? params->dwY : mon_info.rcWork.top;
++            cs->x = pos.x;
++            cs->y = pos.y;
+         }
+ 
+         if (is_default_coord( cs->cx ))
+@@ -5970,8 +6012,9 @@
+             }
+             else
+             {
+-                cs->cx = (mon_info.rcWork.right - mon_info.rcWork.left) * 3 / 4 - cs->x;
+-                cs->cy = (mon_info.rcWork.bottom - mon_info.rcWork.top) * 3 / 4 - cs->y;
++                /* with a given position, the window ends where one with a default position would */
++                cs->cx = (mon_info.rcWork.right - mon_info.rcWork.left) * 3 / 4 + pos.x - cs->x;
++                cs->cy = height * 3 / 4 + pos.y - cs->y;
+             }
+         }
+         /* neither x nor cx are default. Check the y values.
+@@ -5981,7 +6024,16 @@
+         else if (is_default_coord( cs->cy ))
+         {
+             FIXME( "Strange use of CW_USEDEFAULT in cy\n" );
+-            cs->cy = (mon_info.rcWork.bottom - mon_info.rcWork.top) * 3 / 4 - cs->y;
++            cs->cy = height * 3 / 4 + pos.y - cs->y;
++        }
++
++        if (default_pos && !(params->dwFlags & STARTF_USEPOSITION))
++        {
++            /* move a large window back into the work area, but not beyond the edge of the monitor */
++            if (cs->x + cs->cx > mon_info.rcWork.right)
++                cs->x = max( mon_info.rcMonitor.left, mon_info.rcWork.right - cs->cx );
++            if (cs->y + cs->cy > mon_info.rcWork.bottom)
++                cs->y = max( mon_info.rcMonitor.top, mon_info.rcWork.bottom - cs->cy );
+         }
+     }
+ }

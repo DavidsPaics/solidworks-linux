@@ -63,10 +63,12 @@ Linux container.
 | Several menus opened on top of each other after a second right-click, and some stayed on the screen | Patch 0091 |
 | The icons at the top of the Measure window were cut off | Patch 0092 |
 | The mouse stopped working after a menu was closed, if SOLIDWORKS covered the whole screen | Patch 0093 |
+| Windows without a position, such as File → Share, opened in the corner of the screen | Patch 0094 |
 | The Measure and Add-Ins windows had an old-fashioned title bar instead of the desktop's | Patches 0075 and 0076 |
 | File → Send To: the mail program said that the file does not exist | Patch 0078 |
 | Esc answered "Yes, No" questions with an answer that applications don't expect | Patch 0079 |
 | SOLIDWORKS often ignored Esc and other keys after switching to another window and back | Patches 0095 and 0096 |
+| The Modify box lost the keyboard after switching to another program and back | Patch 0099 |
 | Programs that use the SOLIDWORKS API from outside were very slow | Patch 0097 |
 | A dome on several faces got a rebuild error | Patch 0098 |
 | .NET windows, such as File → Share, drew a box instead of "-" | Patch 0080 and a font setting; `./update.sh` applies both |
