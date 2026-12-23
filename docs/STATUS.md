@@ -71,6 +71,7 @@ Linux container.
 | The Modify box lost the keyboard after switching to another program and back | Patch 0099 |
 | Programs that use the SOLIDWORKS API from outside were very slow | Patch 0097 |
 | A dome on several faces got a rebuild error | Patch 0098 |
+| Appearances couldn't be dragged onto the model | Patch 0100 |
 | .NET windows, such as File → Share, drew a box instead of "-" | Patch 0080 and a font setting; `./update.sh` applies both |
 | Web pages in the Task Pane were drawn over the other tabs | Patch 0081 |
 | SOLIDWORKS CAM reported "an issue with SQLite Database Engine" | Patches 0083 and 0084 |

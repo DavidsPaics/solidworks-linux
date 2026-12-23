@@ -1,0 +1,156 @@
+ole32: Send dropped files as WM_DROPFILES if the drop target refuses.
+
+At the end of a drag, Windows posts WM_DROPFILES if there is no drop target,
+or DragEnter fails, or the target answers DROPEFFECT_NONE, and if
+
+- the data has CF_HDROP,
+- the source allows DROPEFFECT_COPY, and
+- the window at the mouse position or one of its parents has
+  WS_EX_ACCEPTFILES. The first one gets the message.
+
+The source is told DROPEFFECT_COPY meanwhile, so the cursor shows that the
+files can be dropped. The target gets DragLeave instead of Drop. A failed
+DragEnter is not repeated until the mouse is over another window.
+
+Wine did this only for files from other Linux programs (drag_drop_drop() in
+user32), not in DoDragDrop(). SOLIDWORKS needs it for appearances: its model
+view refuses .p2m files as a drop target and takes them from WM_DROPFILES.
+
+Compared with Windows 11 with tests/windows/filedrop.c. Not covered: windows
+of other processes. They would need a copy of the files in their process.
+
+--- a/dlls/ole32/ole2.c
++++ b/dlls/ole32/ole2.c
+@@ -40,6 +40,7 @@
+ #include "winreg.h"
+ #include "ole2.h"
+ #include "ole2ver.h"
++#include "shlobj.h"
+ 
+ #include "compobj_private.h"
+ #include "olestd.h"
+@@ -70,6 +71,8 @@
+   BOOL       escPressed;
+   HWND       curTargetHWND;	/* window the mouse is hovering over */
+   IDropTarget* curDragTarget;
++  HWND       filesHWND;         /* window that gets WM_DROPFILES if the target refuses */
++  BOOL       dropFiles;         /* the target refuses, use filesHWND */
+   POINTL     curMousePos;       /* current position of the mouse in screen coordinates */
+   DWORD      dwKeyState;        /* current state of the shift and ctrl keys and the mouse buttons */
+ } TrackerWindowInfo;
+@@ -2180,12 +2183,61 @@
+   return DefWindowProcW (hwnd, uMsg, wParam, lParam);
+ }
+ 
++/* The window that can get the dragged files as WM_DROPFILES: the first one with WS_EX_ACCEPTFILES, going up from
++ * the mouse position. FIXME: windows of other processes would need a copy of the HDROP in their process. */
++static HWND get_files_window( TrackerWindowInfo *info, HWND hwnd )
++{
++    FORMATETC format = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
++    DWORD pid;
++
++    if (!(info->dwOKEffect & DROPEFFECT_COPY)) return NULL;
++    while (hwnd && !(GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_ACCEPTFILES)) hwnd = GetParent( hwnd );
++    if (!hwnd || !GetWindowThreadProcessId( hwnd, &pid ) || pid != GetCurrentProcessId()) return NULL;
++    if (IDataObject_QueryGetData( info->dataObject, &format ) != S_OK) return NULL;
++    return hwnd;
++}
++
++static BOOL post_files( TrackerWindowInfo *info )
++{
++    FORMATETC format = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
++    STGMEDIUM medium;
++    HGLOBAL files = NULL;
++    DROPFILES *drop;
++    SIZE_T size;
++    void *data;
++    RECT rect;
++
++    if (FAILED(IDataObject_GetData( info->dataObject, &format, &medium ))) return FALSE;
++
++    /* the receiver frees its copy with DragFinish() */
++    if (medium.tymed == TYMED_HGLOBAL && (size = GlobalSize( medium.hGlobal )) >= sizeof(*drop) &&
++        (data = GlobalLock( medium.hGlobal )))
++    {
++        if ((files = GlobalAlloc( GMEM_MOVEABLE | GMEM_SHARE, size )))
++        {
++            drop = GlobalLock( files );
++            memcpy( drop, data, size );
++            drop->pt.x = info->curMousePos.x;
++            drop->pt.y = info->curMousePos.y;
++            drop->fNC = !ScreenToClient( info->filesHWND, &drop->pt ) ||
++                        !GetClientRect( info->filesHWND, &rect ) || !PtInRect( &rect, drop->pt );
++            GlobalUnlock( files );
++        }
++        GlobalUnlock( medium.hGlobal );
++    }
++    ReleaseStgMedium( &medium );
++
++    if (!files) return FALSE;
++    TRACE( "posting WM_DROPFILES to %p\n", info->filesHWND );
++    if (PostMessageW( info->filesHWND, WM_DROPFILES, (WPARAM)files, 0 )) return TRUE;
++    GlobalFree( files );
++    return FALSE;
++}
++
+ static void drag_enter( TrackerWindowInfo *info, HWND new_target )
+ {
+     HRESULT hr;
+ 
+-    info->curTargetHWND = new_target;
+-
+     while (new_target && !is_droptarget( new_target ))
+         new_target = GetParent( new_target );
+ 
+@@ -2204,7 +2256,6 @@
+         {
+             IDropTarget_Release( info->curDragTarget );
+             info->curDragTarget = NULL;
+-            info->curTargetHWND = NULL;
+         }
+     }
+ }
+@@ -2218,7 +2269,7 @@
+ 
+     if (info->curDragTarget)
+     {
+-        if (info->returnValue == DRAGDROP_S_DROP &&
++        if (info->returnValue == DRAGDROP_S_DROP && !info->dropFiles &&
+             *info->pdwEffect != DROPEFFECT_NONE)
+         {
+             *info->pdwEffect = info->dwOKEffect;
+@@ -2239,6 +2290,9 @@
+     }
+     else
+         *info->pdwEffect = DROPEFFECT_NONE;
++
++    if (info->returnValue == DRAGDROP_S_DROP && info->dropFiles && post_files( info ))
++        *info->pdwEffect = DROPEFFECT_COPY;
+ }
+ 
+ static HRESULT give_feedback( TrackerWindowInfo *info )
+@@ -2250,6 +2304,10 @@
+     if (info->curDragTarget == NULL)
+         *info->pdwEffect = DROPEFFECT_NONE;
+ 
++    info->dropFiles = *info->pdwEffect == DROPEFFECT_NONE && info->filesHWND;
++    if (info->dropFiles)
++        *info->pdwEffect = DROPEFFECT_COPY;
++
+     hr = IDropSource_GiveFeedback( info->dropSource, *info->pdwEffect );
+ 
+     if (hr == DRAGDROP_S_USEDEFAULTCURSORS)
+@@ -2312,11 +2370,12 @@
+       IDropTarget_DragLeave(trackerInfo->curDragTarget);
+       IDropTarget_Release(trackerInfo->curDragTarget);
+       trackerInfo->curDragTarget = NULL;
+-      trackerInfo->curTargetHWND = NULL;
+     }
+ 
++    trackerInfo->curTargetHWND = hwndNewTarget;
+     if (hwndNewTarget)
+       drag_enter( trackerInfo, hwndNewTarget );
++    trackerInfo->filesHWND = get_files_window( trackerInfo, hwndNewTarget );
+ 
+     give_feedback( trackerInfo );
+ 
