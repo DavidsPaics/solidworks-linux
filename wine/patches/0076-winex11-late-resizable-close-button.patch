@@ -1,0 +1,94 @@
+winex11: Keep the close button of windows that become resizable late in KDE.
+
+KWin adds a maximize button to the title bar when a visible window becomes
+resizable. Breeze (seen with 6.8.4) only moves the other buttons to make
+room for it when the width of the window changes. Until then the close
+button is outside of the window, as in the Measure window of SOLIDWORKS.
+
+Change the width by one pixel for a moment. The replies of the window
+manager to the intermediate size are ignored, so the application does not
+notice.
+
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -890,16 +890,36 @@
+ static void window_set_wm_normal_hints( struct x11drv_win_data *data, XSizeHints *new_hints )
+ {
+     const XSizeHints *old_hints = &data->pending_state.wm_normal_hints;
++    BOOL becomes_resizable;
+ 
+     data->desired_state.wm_normal_hints = *new_hints;
+     if (!data->whole_window) return; /* no window or not managed, nothing to update */
+     if (!memcmp( old_hints, new_hints, sizeof(*new_hints) )) return; /* hints are the same, nothing to update */
+ 
++    becomes_resizable = (old_hints->flags & PMaxSize) && !(new_hints->flags & PMaxSize);
+     data->pending_state.wm_normal_hints = *new_hints;
+     data->wm_normal_hints_serial = NextRequest( data->display );
+     TRACE( "window %p/%lx, requesting WM_NORMAL_HINTS %s serial %lu\n", data->hwnd, data->whole_window,
+            debugstr_size_hints(&data->pending_state.wm_normal_hints), data->wm_normal_hints_serial );
+     XSetWMNormalHints( data->display, data->whole_window, new_hints );
++
++    /* KWin then adds a maximize button to the title bar. Breeze (seen with 6.8.4) only moves the other buttons to
++     * make room for it when the width changes, until then the close button is outside of the window. */
++    if (becomes_resizable && data->managed && data->pending_state.wm_state == NormalState &&
++        data->pending_state.mwm_hints.decorations)
++    {
++        int width = data->pending_state.rect.right - data->pending_state.rect.left;
++        int height = data->pending_state.rect.bottom - data->pending_state.rect.top;
++
++        if (width <= 0 || height <= 0 || width >= 65535 || height > 65535) return;
++        data->transient_width = width + 1;
++        data->transient_time = NtGetTickCount();
++        XResizeWindow( data->display, data->whole_window, width + 1, height );
++        data->configure_serial = NextRequest( data->display );
++        TRACE( "window %p/%lx, restoring size %dx%d serial %lu\n", data->hwnd, data->whole_window, width, height,
++               data->configure_serial );
++        XResizeWindow( data->display, data->whole_window, width, height );
++    }
+ }
+ 
+ 
+@@ -1500,6 +1520,7 @@
+     data->pending_state.rect = *new_rect;
+     data->pending_state.above = above;
+     data->configure_serial = NextRequest( data->display );
++    data->transient_width = 0; /* the reply may have this width now */
+     TRACE( "window %p/%lx, requesting config %s mask %#x above %u, serial %lu\n", data->hwnd, data->whole_window,
+            wine_dbgstr_rect(new_rect), mask, above, data->configure_serial );
+     XReconfigureWMWindow( data->display, data->whole_window, data->vis.screen, mask, &changes );
+@@ -2098,7 +2119,7 @@
+ {
+     RECT *desired = &data->desired_state.rect, *pending = &data->pending_state.rect, *current = &data->current_state.rect;
+     unsigned long *expect_serial = &data->configure_serial;
+-    const char *expected, *received, *prefix;
++    const char *reason = NULL, *expected, *received, *prefix;
+ 
+     prefix = wine_dbg_sprintf( "window %p/%lx ", data->hwnd, data->whole_window );
+     received = wine_dbg_sprintf( "config %s/%lu", wine_dbgstr_rect(value), serial );
+@@ -2112,8 +2133,12 @@
+         desired = pending;
+     }
+ 
++    /* the size was only changed for a moment in window_set_wm_normal_hints */
++    if (data->transient_width && NtGetTickCount() - data->transient_time >= 1000) data->transient_width = 0;
++    if (data->transient_width && value->right - value->left == data->transient_width) reason = "transient ";
++
+     if (!handle_state_change( serial, expect_serial, sizeof(*value), value, desired, pending,
+-                              current, expected, prefix, received, NULL ))
++                              current, expected, prefix, received, reason ))
+         return;
+     data->pending_state.above = FALSE; /* allow requesting it again */
+ 
+diff --git a/dlls/winex11.drv/x11drv.h b/dlls/winex11.drv/x11drv.h
+--- a/dlls/winex11.drv/x11drv.h
++++ b/dlls/winex11.drv/x11drv.h
+@@ -713,6 +713,8 @@
+     unsigned long mwm_hints_serial;    /* serial of last pending _MOTIF_WM_HINTS request */
+     unsigned long wm_normal_hints_serial;/* serial of last pending WM_NORMAL_HINTS request */
+     unsigned long configure_serial;    /* serial of last pending configure request */
++    int           transient_width;     /* width requested for a moment, see window_set_wm_normal_hints */
++    UINT          transient_time;      /* tick count when transient_width was requested */
+     unsigned long net_wm_icon_serial;  /* serial of last pending _NET_WM_ICON request */
+     unsigned long state_locks;         /* X11 state requests lock while updating win32 state */
+ };
