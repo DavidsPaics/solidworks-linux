@@ -1,0 +1,95 @@
+ntdll: Give a file and its neighbour the same short name.
+
+The short name of a file is made from a hash of its whole name, so
+"Marketplace Addin.dll" and "Marketplace Addin.tlb" got different ones. On
+Windows only the extension differs. ATL's registrar relies on that: it takes
+the short path of a DLL and replaces the extension to find the type library.
+Registering the 3DEXPERIENCE Marketplace add-in failed, and its installer
+undid everything.
+
+Leave a valid DOS extension out of the hash. Files are still found under the
+short names from before this change, because they may be stored in the
+registry.
+
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -1068,36 +1068,46 @@
+  * DOS name, it is replaced by a hashed version that fits in 8.3 format.
+  * 'buffer' must be at least 12 characters long.
+  * Returns length of short name in bytes; short name is NOT null-terminated.
++ *
++ * As on Windows, files that differ only in a short extension get the same base name: programs replace
++ * the extension of a short name to find the file next to it (ATL loads the type library of FOO~1.DLL
++ * from FOO~1.TLB). With 'hash_ext' set, the extension is always part of the hash.
+  */
+-static ULONG hash_short_file_name( const WCHAR *name, int length, LPWSTR buffer )
++static ULONG hash_short_file_name( const WCHAR *name, int length, LPWSTR buffer, BOOL hash_ext )
+ {
+     static const char hash_chars[32] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
+ 
+-    LPCWSTR p, ext, end = name + length;
++    LPCWSTR p, ext, end = name + length, hash_end = end;
+     LPWSTR dst;
+     unsigned short hash;
+     int i;
++
++    /* Find last dot for start of the extension */
++    p = name;
++    while (*p == '.') ++p;
++    for (p = p + 1, ext = NULL; p < end - 1; p++) if (*p == '.') ext = p;
++
++    if (!hash_ext && ext && end - ext <= 4)
++    {
++        for (p = ext + 1; p < end; p++) if (is_invalid_dos_char(*p)) break;
++        if (p == end) hash_end = ext;
++    }
+ 
+     /* Compute the hash code of the file name */
+     /* If you know something about hash functions, feel free to */
+     /* insert a better algorithm here... */
+     if (!is_case_sensitive)
+     {
+-        for (p = name, hash = 0xbeef; p < end - 1; p++)
++        for (p = name, hash = 0xbeef; p < hash_end - 1; p++)
+             hash = (hash<<3) ^ (hash>>5) ^ towlower(*p) ^ (towlower(p[1]) << 8);
+         hash = (hash<<3) ^ (hash>>5) ^ towlower(*p); /* Last character */
+     }
+     else
+     {
+-        for (p = name, hash = 0xbeef; p < end - 1; p++)
++        for (p = name, hash = 0xbeef; p < hash_end - 1; p++)
+             hash = (hash << 3) ^ (hash >> 5) ^ *p ^ (p[1] << 8);
+         hash = (hash << 3) ^ (hash >> 5) ^ *p;  /* Last character */
+     }
+-
+-    /* Find last dot for start of the extension */
+-    p = name;
+-    while (*p == '.') ++p;
+-    for (p = p + 1, ext = NULL; p < end - 1; p++) if (*p == '.') ext = p;
+ 
+     /* Copy first 4 chars, replacing invalid chars with '_' */
+     for (i = 4, p = name, dst = buffer; i > 0; p++)
+@@ -1297,7 +1307,7 @@
+     {
+         short_len = 0;
+         if (!is_legal_8dot3_name( long_nameW, long_len ))
+-            short_len = hash_short_file_name( long_nameW, long_len, short_nameW );
++            short_len = hash_short_file_name( long_nameW, long_len, short_nameW, FALSE );
+     }
+     short_nameW[short_len] = 0;
+     wcsupr( short_nameW );
+@@ -2773,7 +2783,12 @@
+         if (!is_legal_8dot3_name( buffer, ret ))
+         {
+             WCHAR short_nameW[12];
+-            ret = hash_short_file_name( buffer, ret, short_nameW );
++            int long_len = ret;
++
++            ret = hash_short_file_name( buffer, long_len, short_nameW, FALSE );
++            /* names stored by older versions, for example in the registry */
++            if (ret != length || wcsnicmp( short_nameW, name, length ))
++                ret = hash_short_file_name( buffer, long_len, short_nameW, TRUE );
+             if (ret == length && !wcsnicmp( short_nameW, name, length ))
+             {
+                 strcpy( unix_name + pos, de->d_name );

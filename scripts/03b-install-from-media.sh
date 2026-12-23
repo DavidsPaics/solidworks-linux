@@ -9,9 +9,9 @@
 #    swwi/data/solidworks.msi, eDrawings/, cam/, PreReqs/VBA/, ...
 #  - an administrative image or an older extracted installation set: SOLIDWORKS/SolidWorks.Msi,
 #    directly or under 64bit/.
-# Products (default: cef loginmgr vba core edrawings flow plastics, as far as the media has them;
-# SWL_ADDINS=0 leaves out flow and plastics; name others to add them: cam installs but does not
-# load, marketplace fails, exchange and visualize are untested):
+# Products (default: cef loginmgr vba core edrawings flow plastics marketplace, as far as the media has
+# them; SWL_ADDINS=0 leaves out flow, plastics and marketplace; name others to add them: cam installs
+# but does not load, exchange and visualize are untested):
 #   core cef loginmgr vba edrawings flow plastics cam exchange marketplace visualize
 # The serial number is read from the file $SW_SERIAL_FILE, from $SW_SERIAL, or prompted for. It is
 # passed to msiexec only and never written to a file by this script (MSI logs contain
@@ -63,10 +63,9 @@ declare -A MSIS=(
     [visualize]="visualize/SOLIDWORKS Visualize.msi"
 )
 ORDER=(cef loginmgr vba core edrawings flow plastics cam exchange marketplace visualize)
-# tested under Wine; the others (cam exchange marketplace visualize) are installed only when named
-# on the command line
+# tested under Wine; the others (cam exchange visualize) are installed only when named on the command line
 DEFAULT_PRODUCTS=(cef loginmgr vba core edrawings)
-[[ "${SWL_ADDINS:-1}" == 0 ]] || DEFAULT_PRODUCTS+=(flow plastics)
+[[ "${SWL_ADDINS:-1}" == 0 ]] || DEFAULT_PRODUCTS+=(flow plastics marketplace)
 
 find_msi() {  # find_msi <product> -> relative path of its MSI, or nothing
     local c IFS='|'
@@ -238,10 +237,19 @@ set_prop() {  # set_prop <msi> <property> <value>: insert or update a Property r
 # without INSTALLDIR, Flow Simulation's InstallShield action points it at the SOLIDWORKS folder and
 # then refuses ("A SOLIDWORKS Simulation installation already exists in the selected folder").
 install_addin() {  # install_addin <relative msi path> <name>
-    local rel="$1" name="$2" m P parent dir
+    local rel="$1" name="$2" m P dir edit_log
     [[ -f "$C/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe" ]] || swl_die "$name needs SOLIDWORKS installed first (product: core)"
     m=$(stage "$rel"); P="$STAGED_MEDIA/$rel"
-    set_prop "$P" SWFOUND 1
+    # msibuild (msitools 0.106) garbles the names in a package that holds a text longer than 64 KB, and
+    # the install then fails (1627). The Marketplace is one: use the media's own copy, unedited.
+    if ! edit_log=$(set_prop "$P" SWFOUND 1 2>&1) && [[ "$edit_log" != *"string table load failed"* ]]; then
+        swl_die "$name: could not edit the MSI: $edit_log"
+    fi
+    if [[ "$edit_log$(msiinfo export "$P" Property 2>&1 >/dev/null)" == *"string table load failed"* ]]; then
+        m=$(stage "$rel")
+        install_features "$m" "$P" "$name" SWFOUND=1
+        return
+    fi
     # as for SOLIDWORKS itself: deferred actions from SOLIDWORKS' SwInst DLL and EXE registrations
     # (/RegServer) continue on error (+64), or one failing regsvr32/regasm under Wine rolls back all
     local a t
@@ -250,8 +258,11 @@ install_addin() {  # install_addin <relative msi path> <name>
     done < <(msiinfo export "$P" CustomAction | awk -F'\t' 'NR>3 {t=$2+0; base=t%64;
         if (int(t/1024)%2==1 && int(t/64)%2==0 && int(t/256)%2==0 && ($3=="SwInst" || base==2 || base==18 || base==50 || base==34)) print $1"\t"t}')
     # the folder the MSI names for itself, e.g. SOLIDWORKS_FLOW_SIMULATION = "SOLIDW~1|SOLIDWORKS Flow Simulation"
-    parent=$(msiinfo export "$P" Directory | awk -F'\t' '$1=="INSTALLDIR"{print $2}')
-    dir=$(msiinfo export "$P" Directory | awk -F'\t' -v d="$parent" '$1==d{n=$3; sub(/.*\|/, "", n); gsub(/\r/, "", n); print n}')   # msiinfo writes CRLF
+    # (none for products that belong in Common Files, such as the 3DEXPERIENCE Exchange)
+    dir=$(msiinfo export "$P" Directory | tr -d '\r' | awk -F'\t' '{up[$1]=$2; name[$1]=$3}
+        END {d=up["INSTALLDIR"]; n=name[d]; sub(/.*\|/, "", n)
+             for (i=0; d!="" && i<20; i++) {if (d=="CommonFiles64Folder") exit; d=up[d]}
+             print n}')   # msiinfo writes CRLF
     if [[ -n "$dir" && "$dir" != "." ]]; then
         set_prop "$P" INSTALLDIR "C:\\Program Files\\SOLIDWORKS Corp\\$dir\\"
     fi

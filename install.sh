@@ -13,7 +13,7 @@ Usage
   --media DIR    Install from existing media. Pass SETUP.exe as well to
                  remember the media folder for retries with that executable.
   --accept-eula  Accept the SOLIDWORKS licence agreement for the download.
-  --no-addins    Leave out Flow Simulation and Plastics (3.6 GB).
+  --no-addins    Leave out Flow Simulation, Plastics (3.6 GB) and the Marketplace.
   --no-deps      Skip installing the required system packages with sudo.
 
 Set SW_SERIAL_FILE to a private file with your serial number for a
