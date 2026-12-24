@@ -1,0 +1,72 @@
+comctl32: A pressed mouse button cancels a tooltip that is still waiting.
+
+It appeared on top of the menu that the click had opened. As on Windows, the tooltip only comes back after the mouse
+has left the tool.
+
+diff --git a/dlls/comctl32/tooltips.c b/dlls/comctl32/tooltips.c
+--- a/dlls/comctl32/tooltips.c
++++ b/dlls/comctl32/tooltips.c
+@@ -75,7 +75,8 @@
+  * outside all tools hide the tip and kill ID_TIMERLEAVE.  On Relayed
+  * mouse button messages hide the tip but leave ID_TIMERLEAVE running,
+  * this again will let us keep track of when the cursor leaves the
+- * tool.
++ * tool.  A pressed button also kills ID_TIMERSHOW, and the tool gets
++ * no tip until the cursor has left it.
+  *
+  *
+  * infoPtr->nTool is the tool the mouse was on on the last relayed MM
+@@ -137,6 +138,7 @@
+     INT      nMaxTipWidth;
+     INT      nTool; /* tool that mouse was on on last relayed mouse move */
+     INT      nCurrentTool;
++    BOOL     bPressed; /* a button was pressed on nTool: no tip until the mouse has left it */
+     INT      nTrackTool;
+     INT      nReshowTime;
+     INT      nAutoPopTime;
+@@ -1523,10 +1525,18 @@
+ 
+     switch (lpMsg->message) {
+ 	case WM_LBUTTONDOWN:
++	case WM_MBUTTONDOWN:
++	case WM_RBUTTONDOWN:
++	    KillTimer (infoPtr->hwndSelf, ID_TIMERSHOW);
++	    if (infoPtr->nTool != -1) {
++		infoPtr->bPressed = TRUE;
++		SetTimer (infoPtr->hwndSelf, ID_TIMERLEAVE, infoPtr->nReshowTime, 0);
++	    }
++	    TOOLTIPS_Hide (infoPtr);
++	    break;
++
+ 	case WM_LBUTTONUP:
+-	case WM_MBUTTONDOWN:
+ 	case WM_MBUTTONUP:
+-	case WM_RBUTTONDOWN:
+ 	case WM_RBUTTONUP:
+ 	    TOOLTIPS_Hide (infoPtr);
+ 	    break;
+@@ -1542,6 +1552,7 @@
+             TRACE("WM_MOUSEMOVE (%p %s)\n", infoPtr->hwndSelf, wine_dbgstr_point(&pt));
+ 
+ 	    if (infoPtr->nTool != nOldTool) {
++		infoPtr->bPressed = FALSE;
+ 	        if(infoPtr->nTool == -1) { /* Moved out of all tools */
+ 		    TOOLTIPS_Hide(infoPtr);
+ 		    KillTimer(infoPtr->hwndSelf, ID_TIMERLEAVE);
+@@ -1562,7 +1573,7 @@
+ 	        KillTimer(infoPtr->hwndSelf, ID_TIMERPOP);
+ 		SetTimer(infoPtr->hwndSelf, ID_TIMERPOP, infoPtr->nAutoPopTime, 0);
+ 		TRACE("timer 2 restarted\n");
+-	    } else if(infoPtr->nTool != -1 && infoPtr->bActive) {
++	    } else if(infoPtr->nTool != -1 && infoPtr->bActive && !infoPtr->bPressed) {
+                 /* previous show attempt didn't result in tooltip so try again */
+ 		SetTimer(infoPtr->hwndSelf, ID_TIMERSHOW, infoPtr->nInitialTime, 0);
+                 TRACE("timer 1 started\n");
+@@ -2067,6 +2078,7 @@
+ 	TRACE("tool (%p) %d %d %d\n", infoPtr->hwndSelf, nOldTool,
+ 	      infoPtr->nTool, infoPtr->nCurrentTool);
+ 	if (infoPtr->nTool != nOldTool) {
++	    infoPtr->bPressed = FALSE;
+ 	    if(infoPtr->nTool == -1) { /* Moved out of all tools */
+ 	        TOOLTIPS_Hide(infoPtr);
+ 		KillTimer(infoPtr->hwndSelf, ID_TIMERLEAVE);

@@ -1,5 +1,5 @@
 /* A click on a tool hides its tooltip, and one that is still waiting must not appear on top of the menu or window
- * that the click opened. Also prints what happens when the mouse moves on over the same tool.
+ * that the click opened. It only comes back after the mouse has left the tool.
  *
  * The windows are on a desktop of their own that is never shown, and the mouse messages are only sent to them.
  *
@@ -39,6 +39,12 @@ static void move(int tool)
     under_mouse = tools[tool];
     x = x % 40 + 3;
     SendMessageW(under_mouse, WM_MOUSEMOVE, 0, MAKELPARAM(x, 5));
+}
+
+static void leave(void)
+{
+    under_mouse = parent;
+    SendMessageW(parent, WM_MOUSEMOVE, 0, MAKELPARAM(150, 55));
 }
 
 static void press(UINT down)
@@ -83,11 +89,6 @@ static void check(const char *what, BOOL expected)
     printf("%s %s: %s\n", shown == expected ? "ok    " : "NOT OK", what, shown ? "shown" : "hidden");
 }
 
-static void print(const char *what)
-{
-    printf("       %s: %s\n", what, IsWindowVisible(tip) ? "shown" : "hidden");
-}
-
 static DWORD WINAPI run(void *arg)
 {
     static const struct { UINT down, up; const char *name; } buttons[] =
@@ -119,7 +120,7 @@ static DWORD WINAPI run(void *arg)
         check("released, after the delay", FALSE);
         move(0);
         wait(DELAY * 3);
-        print("mouse moved on over the same tool");
+        check("mouse moved on over the same tool", FALSE);
         move(1);
         wait(DELAY * 3);
         check("mouse moved to another tool", TRUE);
@@ -133,19 +134,34 @@ static DWORD WINAPI run(void *arg)
         check("pressed before it is shown", FALSE);
         move(0);
         wait(DELAY * 3);
-        print("mouse moved while pressed");
+        check("mouse moved while pressed", FALSE);
         press(buttons[i].up);
         wait(DELAY * 3);
-        print("released");
+        check("released", FALSE);
         move(0);
         wait(DELAY * 3);
-        print("mouse moved on over the same tool");
+        check("mouse moved on over the same tool", FALSE);
         move(1);
         wait(DELAY * 3);
         check("mouse moved to another tool", TRUE);
         move(0);
         wait(DELAY * 3);
         check("mouse moved back", TRUE);
+        press(buttons[i].down);
+        press(buttons[i].up);
+        leave();
+        wait(DELAY * 3);
+        move(0);
+        wait(DELAY * 3);
+        check("clicked, mouse left the tools and came back", TRUE);
+        destroy();
+
+        create();
+        move(0);
+        wait(DELAY / 3);
+        press(buttons[i].up);
+        wait(DELAY * 3);
+        check("only released before it is shown", TRUE);
         destroy();
     }
     return 0;
