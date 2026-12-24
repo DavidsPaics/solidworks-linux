@@ -66,6 +66,7 @@ Linux container.
 | SOLIDWORKS could close without a message when a mouse was disconnected | Patch 0101 |
 | The question "Save modified documents" had a button "See details" that showed nothing | Patches 0110 and 0111 |
 | SOLIDWORKS took 1.5 GB more memory than it needs | Patch 0125 keeps copies of the large libraries on the disk (about 1.7 GB) |
+| Starting SOLIDWORKS took 44 seconds, now 29 | Patches 0126 to 0129; the launcher removes the icons of crashed sessions sooner |
 | Windows without a position, such as File → Share, opened in the corner of the screen | Patch 0094 |
 | The Measure and Add-Ins windows had an old-fashioned title bar instead of the desktop's | Patches 0075 and 0076 |
 | File → Send To: the mail program said that the file does not exist | Patch 0078 |

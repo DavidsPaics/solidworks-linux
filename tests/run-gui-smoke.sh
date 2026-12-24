@@ -131,6 +131,8 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o codeccache.exe "$repo/tests/native/test_codec_cache.c" \
         -lgdiplus -lwindowscodecs -lole32 -luuid -ladvapi32
     x86_64-w64-mingw32-gcc -O2 -Wall -o imagelist.exe "$repo/tests/native/test_imagelist_growth.c" -lcomctl32 -lgdi32
+    x86_64-w64-mingw32-gcc -municode -O2 -Wall -o namelookup.exe "$repo/tests/native/test_name_lookup.c"
+    x86_64-w64-mingw32-gcc -municode -O2 -Wall -o localserver.exe "$repo/tests/native/test_local_server.c" -lole32 -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o pagesetup.exe "$repo/tests/native/test_page_setup_hook.c" \
         -lcomdlg32 -lwinspool
     x86_64-w64-mingw32-gcc -O2 -Wall -o browsermsg.exe "$repo/tests/native/test_browser_messages.c" -lole32 -luser32
@@ -182,6 +184,8 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 60s "$1" ./wizdefault.exe
         timeout --kill-after=3s 60s "$1" ./codeccache.exe
         timeout --kill-after=3s 60s "$1" ./imagelist.exe
+        timeout --kill-after=3s 60s "$1" ./namelookup.exe
+        timeout --kill-after=3s 60s "$1" ./localserver.exe
         timeout --kill-after=3s 60s "$1" ./pagesetup.exe || [ $? -eq 77 ]  # 77: no printer
         html "$1" ./browsermsg.exe
     ' bash "$wine" "${#gecko[@]}"
