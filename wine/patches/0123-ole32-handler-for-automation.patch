@@ -1,0 +1,365 @@
+ole32: Let the default handler run automation servers, and pass on their interfaces.
+
+OleRun() failed for an object without IOleObject, and a running handler did not give access to IDispatch. MFC's
+COleDispatchDriver::CreateDispatch() needs both, if the class has an InprocHandler32 entry.
+
+diff --git a/dlls/ole32/defaulthandler.c b/dlls/ole32/defaulthandler.c
+--- a/dlls/ole32/defaulthandler.c
++++ b/dlls/ole32/defaulthandler.c
+@@ -124,7 +124,9 @@
+   LPWSTR containerApp;
+   LPWSTR containerObj;
+ 
+-  /* IOleObject delegate */
++  /* the object of the running local server */
++  IUnknown *server;
++  /* IOleObject delegate, NULL if the server is only for automation */
+   IOleObject *pOleDelegate;
+   /* IPersistStorage delegate */
+   IPersistStorage *pPSDelegate;
+@@ -186,6 +188,12 @@
+ }
+ 
+ static void DefaultHandler_Stop(DefaultHandler *This);
++
++/* running, and it is a document rather than an object that is only for automation */
++static inline BOOL ole_object_is_running(DefaultHandler *This)
++{
++    return object_is_running(This) && This->pOleDelegate;
++}
+ 
+ static inline void start_object_call(DefaultHandler *This)
+ {
+@@ -248,6 +256,11 @@
+   {
+     return IOleObject_QueryInterface(This->pOleDelegate, riid, ppvObject);
+   }
++  else if (object_is_running(This) && This->server && !IsEqualIID(&IID_IMarshal, riid))
++  {
++    /* Programs create an object, call OleRun() and then ask for IDispatch. MFC does that. */
++    return IUnknown_QueryInterface(This->server, riid, ppvObject);
++  }
+ 
+   /* Check that we obtained an interface. */
+   if (*ppvObject == NULL)
+@@ -364,7 +377,7 @@
+ 
+   TRACE("(%p, %p)\n", iface, pClientSite);
+ 
+-  if (object_is_running(This))
++  if (ole_object_is_running(This))
+   {
+     start_object_call( This );
+     hr = IOleObject_SetClientSite(This->pOleDelegate, pClientSite);
+@@ -431,7 +444,7 @@
+ 	debugstr_w(szContainerApp),
+ 	debugstr_w(szContainerObj));
+ 
+-  if (object_is_running(This))
++  if (ole_object_is_running(This))
+   {
+     start_object_call( This );
+     IOleObject_SetHostNames(This->pOleDelegate, szContainerApp, szContainerObj);
+@@ -477,6 +490,11 @@
+         IOleObject_Release(This->pOleDelegate);
+         This->pOleDelegate = NULL;
+     }
++    if (This->server)
++    {
++        IUnknown_Release(This->server);
++        This->server = NULL;
++    }
+ }
+ 
+ /* undoes the work done by DefaultHandler_Run */
+@@ -495,7 +513,8 @@
+     IOleCacheControl_Release( cache_ctrl );
+   }
+ 
+-  IOleObject_Unadvise(This->pOleDelegate, This->dwAdvConn);
++  if (This->pOleDelegate)
++    IOleObject_Unadvise(This->pOleDelegate, This->dwAdvConn);
+ 
+   if (This->dataAdviseHolder)
+     DataAdviseHolder_OnDisconnect(This->dataAdviseHolder);
+@@ -517,16 +536,19 @@
+ 	    DWORD              dwSaveOption)
+ {
+   DefaultHandler *This = impl_from_IOleObject(iface);
+-  HRESULT hr;
++  HRESULT hr = S_OK;
+ 
+   TRACE("%ld\n", dwSaveOption);
+ 
+   if (!object_is_running(This))
+     return S_OK;
+ 
+-  start_object_call( This );
+-  hr = IOleObject_Close(This->pOleDelegate, dwSaveOption);
+-  end_object_call( This );
++  if (This->pOleDelegate)
++  {
++    start_object_call( This );
++    hr = IOleObject_Close(This->pOleDelegate, dwSaveOption);
++    end_object_call( This );
++  }
+ 
+   DefaultHandler_Stop(This);
+ 
+@@ -550,7 +572,7 @@
+ 
+   TRACE("%p, %ld, %p.\n", iface, dwWhichMoniker, pmk);
+ 
+-  if (object_is_running(This))
++  if (ole_object_is_running(This))
+   {
+     start_object_call( This );
+     hr = IOleObject_SetMoniker(This->pOleDelegate, dwWhichMoniker, pmk);
+@@ -578,7 +600,7 @@
+ 
+   TRACE("%p, %ld, %ld, %p.\n", iface, dwAssign, dwWhichMoniker, ppmk);
+ 
+-  if (object_is_running(This))
++  if (ole_object_is_running(This))
+   {
+     start_object_call( This );
+     hr = IOleObject_GetMoniker(This->pOleDelegate, dwAssign, dwWhichMoniker,
+@@ -618,7 +640,7 @@
+ 
+   TRACE("%p, %p, %d, %ld.\n", iface, pDataObject, fCreation, dwReserved);
+ 
+-  if (object_is_running(This))
++  if (ole_object_is_running(This))
+   {
+     start_object_call( This );
+     hr = IOleObject_InitFromData(This->pOleDelegate, pDataObject, fCreation,
+@@ -646,7 +668,7 @@
+ 
+   TRACE("%p, %ld, %p.\n", iface, dwReserved, ppDataObject);
+ 
+-  if (object_is_running(This))
++  if (ole_object_is_running(This))
+   {
+     start_object_call( This );
+     hr = IOleObject_GetClipboardData(This->pOleDelegate, dwReserved,
+@@ -674,6 +696,7 @@
+ 
+   hr = IRunnableObject_Run(pRunnableObj, NULL);
+   if (FAILED(hr)) return hr;
++  if (!This->pOleDelegate) return E_NOINTERFACE;
+ 
+   start_object_call( This );
+   hr = IOleObject_DoVerb(This->pOleDelegate, iVerb, lpmsg, pActiveSite,
+@@ -700,7 +723,7 @@
+ 
+   TRACE("(%p, %p)\n", iface, ppEnumOleVerb);
+ 
+-  if (object_is_running(This))
++  if (ole_object_is_running(This))
+   {
+     start_object_call( This );
+     hr = IOleObject_EnumVerbs(This->pOleDelegate, ppEnumOleVerb);
+@@ -721,7 +744,7 @@
+ 
+     TRACE("(%p)\n", iface);
+ 
+-    if (!object_is_running(This))
++    if (!ole_object_is_running(This))
+     {
+         FIXME("Should run object\n");
+         return E_NOTIMPL;
+@@ -748,7 +771,7 @@
+     HRESULT hr = OLE_E_NOTRUNNING;
+     TRACE("(%p)\n", iface);
+ 
+-    if (object_is_running(This))
++    if (ole_object_is_running(This))
+     {
+         start_object_call( This );
+         hr = IOleObject_IsUpToDate(This->pOleDelegate);
+@@ -774,7 +797,7 @@
+ 
+   TRACE("(%p, %p)\n", iface, pClsid);
+ 
+-  if (object_is_running(This))
++  if (ole_object_is_running(This))
+   {
+     start_object_call( This );
+     hr = IOleObject_GetUserClassID(This->pOleDelegate, pClsid);
+@@ -807,7 +830,7 @@
+   HRESULT hr;
+ 
+   TRACE("%p, %ld, %p.\n", iface, dwFormOfType, pszUserType);
+-  if (object_is_running(This))
++  if (ole_object_is_running(This))
+   {
+     start_object_call( This );
+     hr = IOleObject_GetUserType(This->pOleDelegate, dwFormOfType, pszUserType);
+@@ -835,7 +858,7 @@
+ 
+   TRACE("%p, %lx, (%ld x %ld))\n", iface, dwDrawAspect, psizel->cx, psizel->cy);
+ 
+-  if (object_is_running(This))
++  if (ole_object_is_running(This))
+   {
+     start_object_call( This );
+     hr = IOleObject_SetExtent(This->pOleDelegate, dwDrawAspect, psizel);
+@@ -866,7 +889,7 @@
+ 
+   TRACE("%p, %lx, %p.\n", iface, dwDrawAspect, psizel);
+ 
+-  if (object_is_running(This))
++  if (ole_object_is_running(This))
+   {
+     start_object_call( This );
+     hres = IOleObject_GetExtent(This->pOleDelegate, dwDrawAspect, psizel);
+@@ -1001,7 +1024,7 @@
+ 
+   TRACE("%p, %lx, %p.\n", iface, dwAspect, pdwStatus);
+ 
+-  if (object_is_running(This))
++  if (ole_object_is_running(This))
+   {
+     start_object_call( This );
+     hres = IOleObject_GetMiscStatus(This->pOleDelegate, dwAspect, pdwStatus);
+@@ -1033,7 +1056,7 @@
+ 
+   TRACE("(%p, %p))\n", iface, pLogpal);
+ 
+-  if (object_is_running(This))
++  if (ole_object_is_running(This))
+   {
+     start_object_call( This );
+     hr = IOleObject_SetColorScheme(This->pOleDelegate, pLogpal);
+@@ -1123,7 +1146,7 @@
+ 
+   if (hres == S_OK) return hres;
+ 
+-  if (object_is_running( This ))
++  if (ole_object_is_running( This ))
+   {
+     start_object_call(This);
+     hres = IDataObject_GetData(This->pDataDelegate, pformatetcIn, pmedium);
+@@ -1180,7 +1203,7 @@
+ 
+   if (hres == S_OK) return hres;
+ 
+-  if (object_is_running( This ))
++  if (ole_object_is_running( This ))
+   {
+     start_object_call( This );
+     hres = IDataObject_QueryGetData(This->pDataDelegate, pformatetc);
+@@ -1212,7 +1235,7 @@
+ 
+   TRACE("(%p, %p, %p)\n", iface, pformatetcIn, pformatetcOut);
+ 
+-  if (!object_is_running( This ))
++  if (!ole_object_is_running( This ))
+     return OLE_E_NOTRUNNING;
+ 
+   start_object_call( This );
+@@ -1303,7 +1326,7 @@
+   if (!This->dataAdviseHolder)
+   {
+     hres = CreateDataAdviseHolder(&This->dataAdviseHolder);
+-    if (SUCCEEDED(hres) && object_is_running( This ))
++    if (SUCCEEDED(hres) && ole_object_is_running( This ))
+     {
+       start_object_call( This );
+       DataAdviseHolder_OnConnect(This->dataAdviseHolder, This->pDataDelegate);
+@@ -1454,9 +1477,23 @@
+   release_delegates(This);
+ 
+   hr = CoCreateInstance(&This->clsid, NULL, CLSCTX_LOCAL_SERVER | CLSCTX_REMOTE_SERVER,
+-                        &IID_IOleObject, (void **)&This->pOleDelegate);
++                        &IID_IUnknown, (void **)&This->server);
+   if (FAILED(hr))
+     return hr;
++
++  hr = IUnknown_QueryInterface(This->server, &IID_IOleObject, (void **)&This->pOleDelegate);
++  if (FAILED(hr))
++  {
++    This->pOleDelegate = NULL;
++    if (hr != E_NOINTERFACE)
++    {
++      release_delegates(This);
++      return hr;
++    }
++    /* the object is only for automation, and there is nothing else to set up */
++    This->object_state = object_state_running;
++    return S_OK;
++  }
+ 
+   hr = IOleObject_Advise(This->pOleDelegate, &This->IAdviseSink_iface, &This->dwAdvConn);
+   if (FAILED(hr)) goto fail;
+@@ -1700,7 +1737,7 @@
+ 
+     TRACE("(%p)->(%p)\n", iface, clsid);
+ 
+-    if(object_is_running(This))
++    if(ole_object_is_running(This))
+     {
+         start_object_call( This );
+         hr = IPersistStorage_GetClassID(This->pPSDelegate, clsid);
+@@ -1727,7 +1764,7 @@
+     hr = IPersistStorage_IsDirty(This->dataCache_PersistStg);
+     if(hr != S_FALSE) return hr;
+ 
+-    if(object_is_running(This))
++    if(ole_object_is_running(This))
+     {
+         start_object_call( This );
+         hr = IPersistStorage_IsDirty(This->pPSDelegate);
+@@ -1814,7 +1851,7 @@
+ 
+     hr = IPersistStorage_InitNew(This->dataCache_PersistStg, pStg);
+ 
+-    if(SUCCEEDED(hr) && object_is_running(This))
++    if(SUCCEEDED(hr) && ole_object_is_running(This))
+     {
+         start_object_call( This );
+         hr = IPersistStorage_InitNew(This->pPSDelegate, pStg);
+@@ -1850,7 +1887,7 @@
+     if(SUCCEEDED(hr))
+         hr = IPersistStorage_Load(This->dataCache_PersistStg, pStg);
+ 
+-    if(SUCCEEDED(hr) && object_is_running(This))
++    if(SUCCEEDED(hr) && ole_object_is_running(This))
+     {
+         start_object_call( This );
+         hr = IPersistStorage_Load(This->pPSDelegate, pStg);
+@@ -1882,7 +1919,7 @@
+     TRACE("(%p)->(%p, %d)\n", iface, pStgSave, fSameAsLoad);
+ 
+     hr = IPersistStorage_Save(This->dataCache_PersistStg, pStgSave, fSameAsLoad);
+-    if(SUCCEEDED(hr) && object_is_running(This))
++    if(SUCCEEDED(hr) && ole_object_is_running(This))
+     {
+         start_object_call( This );
+         hr = IPersistStorage_Save(This->pPSDelegate, pStgSave, fSameAsLoad);
+@@ -1908,7 +1945,7 @@
+ 
+     hr = IPersistStorage_SaveCompleted(This->dataCache_PersistStg, pStgNew);
+ 
+-    if(SUCCEEDED(hr) && object_is_running(This))
++    if(SUCCEEDED(hr) && ole_object_is_running(This))
+     {
+         start_object_call( This );
+         hr = IPersistStorage_SaveCompleted(This->pPSDelegate, pStgNew);
+@@ -1941,7 +1978,7 @@
+ 
+     hr = IPersistStorage_HandsOffStorage(This->dataCache_PersistStg);
+ 
+-    if(SUCCEEDED(hr) && object_is_running(This))
++    if(SUCCEEDED(hr) && ole_object_is_running(This))
+     {
+         start_object_call( This );
+         hr = IPersistStorage_HandsOffStorage(This->pPSDelegate);
+@@ -2123,6 +2160,7 @@
+   This->dataAdviseHolder = NULL;
+   This->containerApp = NULL;
+   This->containerObj = NULL;
++  This->server = NULL;
+   This->pOleDelegate = NULL;
+   This->pPSDelegate = NULL;
+   This->pDataDelegate = NULL;

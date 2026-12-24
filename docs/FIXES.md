@@ -113,6 +113,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0120 | comdlg32 | Open and Save refuse Linux paths such as `/home/user/part.sldprt`: "Invalid character(s) in path" | The file name field accepts forward slashes, and reads a path that starts with one as a path of the Linux system. Test: `tests/native/test_dialog_slashes.c` |
 | 0121 | comctl32 | **Tools > Compare > Documents** shows only the first page of its results. The icons for the other pages are missing | Tabs without a text are as wide as their icon needs. They were 0 pixels wide. Test: `tests/native/test_tab_width.c` |
 | 0122 | combase | In a long session SOLIDWORKS crashes when it starts another program and wants to control it, for example the Design Checker | COM finds objects of threads with an id above 65535. A failed hand-over is now an error, and no longer a success without an object. Test: `tests/native/test_high_thread_ids.c` |
+| 0123 | ole32 | **Tools > Design Checker > Learn Checks Wizard** opens the Design Checker, but no checks are learned | OLE's default handler starts servers that are only for automation, and passes on questions for their interfaces, such as `IDispatch`. Test: `tests/native/test_handler_dispatch.c` |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 

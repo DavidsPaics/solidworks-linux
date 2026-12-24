@@ -69,6 +69,7 @@ Linux container.
 | Notices were narrow and tall, and a long path made them wider than the screen | Patch 0116 |
 | Hints in the status bar contained small boxes | Patch 0118 |
 | The welcome window of the Design Checker had no links | Patch 0117 |
+| The Learn Checks Wizard of the Design Checker did not learn any checks | Patch 0123 |
 | Crash in long sessions when SOLIDWORKS started the Design Checker | Patch 0122 |
 | Compare Documents showed the document properties, but not the pages for features and geometry | Patch 0121 |
 | Open and Save did not accept Linux paths such as `/home/user/part.sldprt` | Patch 0120 |
