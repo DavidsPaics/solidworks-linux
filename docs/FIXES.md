@@ -102,6 +102,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0101 | winex11 | SOLIDWORKS closes without a message when a mouse is disconnected | When another mouse is used, Wine asks the X server for its button mapping. If the device was gone by then, the request failed with `XI_BadDevice`, and Xlib ended the program. Wine now expects this error |
 | 0110 | comctl32 | After the details of a question (task dialog) were opened or closed, a button has a wrong frame | The buttons were moved one after the other, and each took along what the one above had already drawn over it. Wine now draws the dialog again. Test: `tests/native/taskdlg.c` |
 | 0111 | comctl32 | "Save modified documents" has a button "See details" that only opens an empty line | SOLIDWORKS passes empty texts for the details and the footer. Windows treats an empty text like a missing one, Wine didn't. Test: `tests/native/taskdlg.c` |
+| 0125 | ntdll | SOLIDWORKS takes 1.5 GB more memory than it needs | The sections of most libraries are not page-aligned in the file, so Linux can't load them on demand, and Wine read them into private memory completely. For large libraries, Wine now keeps page-aligned copies in `aligned-images` in the prefix (about 1.7 GB on the disk) and maps those. Copies that were not used for 30 days are removed by the launcher. Test: `tests/native/test_aligned_images.c` |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 

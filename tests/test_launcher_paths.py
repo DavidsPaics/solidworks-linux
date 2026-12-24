@@ -198,7 +198,8 @@ swl_sync_theme
                 stubs = "".join(f"{name}() {{ :; }}\n" for name in (
                     "swl_use_wine", "swl_check_screen_layout", "swl_sync_dpi", "swl_sync_theme", "swl_check_wine_build",
                     "swl_prepare_webview2_runtime", "swl_gl_identity", "swl_gst_registry", "swl_realview",
-                    "swl_sw_settings", "swl_remove_old_icons", "swl_end_background_when_closed"))
+                    "swl_sw_settings", "swl_remove_old_icons", "swl_remove_old_image_copies",
+                    "swl_end_background_when_closed"))
                 (root / "lib/common.sh").write_text(f"source '{REPO}/lib/common.sh'\n{stubs}")
                 for name, body in {
                     "winepath": 'printf "WIN:%s\\n" "$2"',
@@ -270,6 +271,7 @@ swl_gst_registry() { :; }
 swl_realview() { :; }
 swl_sw_settings() { :; }
 swl_remove_old_icons() { :; }
+swl_remove_old_image_copies() { :; }
 swl_log() { :; }
 swl_die() { echo "$*" >&2; exit 1; }
 ''')

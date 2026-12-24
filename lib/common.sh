@@ -825,6 +825,12 @@ swl_remove_old_icons() {
     done
 }
 
+# Wine keeps page-aligned copies of large libraries (patch 0125). A new version of a library replaces its copy.
+# Those of libraries that are gone, such as an installer's, stay behind.
+swl_remove_old_image_copies() {
+    find "$WINEPREFIX/aligned-images/" -maxdepth 1 -type f -atime +30 -mtime +30 -delete 2>/dev/null || true
+}
+
 # A fixed runtime bypasses the Evergreen updater. Remember an explicitly supplied Linux directory
 # during setup so later launches through the desktop entry can find it too.
 swl_prepare_webview2_runtime() {
