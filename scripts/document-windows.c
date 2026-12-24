@@ -290,6 +290,8 @@ int wmain(int argc, WCHAR **argv)
     WNDCLASSW wc = {0}; MSG msg; int i;
     verbose = argc > 1; inst = GetModuleHandleW(NULL);
     use_solidworks_name(); SetProcessDPIAware();
+    /* only one at a time: SOLIDWORKS may have been started by the launcher and by a 3DEXPERIENCE platform */
+    WaitForSingleObject(CreateMutexW(NULL, FALSE, L"SwlDocumentWindows"), INFINITE);
     for (i = 0; i < 1200 && !frame; i++) { EnumWindows(find_frame, 0); if (!frame) Sleep(500); }
     if (!frame) return 1;
     LOG("frame %p client %p", frame, client);

@@ -409,10 +409,17 @@ swl_wineserver_running() {
 
 # Windows programs running in this prefix, one "<pid> <name>" per line.
 swl_prefix_processes() {
-    local pid prefix exe
-    for pid in $(pgrep -u "$(id -u)" -if '\.exe' 2>/dev/null); do
-        # Wine sets argv[0] to the Windows program. Shell commands may pass .exe arguments.
-        IFS= read -r -d '' exe 2>/dev/null < "/proc/$pid/cmdline" || continue
+    local pid prefix exe part
+    for pid in $(pgrep -u "$(id -u)" -if '\.exe|^ ' 2>/dev/null); do
+        # Wine sets argv[0] to the Windows program. Shell commands may pass .exe arguments. A path that was
+        # started without quotes is split at its spaces: "C:\Program", "Files\...". The 3DEXPERIENCE connector
+        # also starts programs with an empty name: those show only in the files that they have loaded.
+        exe=''
+        while IFS= read -r -d '' part; do
+            exe+="${exe:+ }$part"
+            [[ "${exe,,}" != *.exe && "$exe" == [A-Za-z]:\\* ]] || break
+        done 2>/dev/null < "/proc/$pid/cmdline" || continue
+        [[ -n "$exe" ]] || exe=$(grep -aiom1 '[^/]*\.exe$' "/proc/$pid/maps" 2>/dev/null) || continue
         [[ "${exe,,}" == *.exe ]] || continue
         IFS= read -r -d '' prefix < <(grep -zm1 '^WINEPREFIX=' "/proc/$pid/environ" 2>/dev/null) || continue
         # Wine keys the server by the prefix directory's device and inode.
@@ -424,14 +431,17 @@ swl_prefix_processes() {
 
 # What kind of program is this? "service": runs in the background and keeps the wineserver alive after
 # SOLIDWORKS closes (Wine's services, licensing, Flow Simulation dispatcher, Edge updater, .NET's optimizer
-# mscorsvw). "helper": belongs to SOLIDWORKS and normally ends a few seconds after it.
+# mscorsvw). "helper": belongs to SOLIDWORKS and normally ends a few seconds after it. "connector": the same for
+# the 3DEXPERIENCE connector, but it may still be transferring something.
 swl_program_kind() {
     case "${1,,}" in
         services.exe|winedevice.exe|svchost.exe|plugplay.exe|rpcss.exe|\
         lsass.exe|conhost.exe|explorer.exe|fnplicensingservice*.exe|\
-        remotesolverdispatcherservice.exe|dispatcher.exe|microsoftedgeupdate.exe|mscorsvw.exe) echo service ;;
+        remotesolverdispatcherservice.exe|dispatcher.exe|microsoftedgeupdate.exe|mscorsvw.exe|\
+        3dexperiencelauncher*.exe|edmserverv6.exe) echo service ;;
         sldprocmon.exe|sldsurfacing.exe|swcefsubproc.exe|msedgewebview2.exe|\
-        sldworks_fs.exe|sldbgdwld.exe|document-windows.exe) echo helper ;;
+        sldworks_fs.exe|sldbgdwld.exe|document-windows.exe|dsysysirmanager.exe) echo helper ;;
+        enoplmcsaclient.exe|swconnectortasksagent.exe) echo connector ;;
         *) echo program ;;
     esac
 }
@@ -447,7 +457,8 @@ swl_prefix_program() {
 swl_prefix_busy() { swl_prefix_program >/dev/null; }
 
 # Wine ends by itself when the last program closes, but SOLIDWORKS leaves two behind that never do: the
-# service for Flow Simulation's remote solver and the Edge updater. They kept Wine, the licence service
+# service for Flow Simulation's remote solver and the Edge updater. The 3DEXPERIENCE Launcher and the
+# server for PDM vaults (EdmServerV6) don't end either. They kept Wine, the licence service
 # and their memory in use until the next restart of the computer. So the launcher starts a watcher
 # (swl_end_background_when_closed), which ends them once no program is open in the prefix.
 #
@@ -455,7 +466,7 @@ swl_prefix_busy() { swl_prefix_program >/dev/null; }
 # this waits until a cleanup in progress is done, and then records this process. `exec` keeps the
 # process ID and start time, so the launcher's claim holds until SOLIDWORKS itself has ended.
 # There can be only one SOLIDWORKS: the claim for it fails while another one is open or starting.
-swl_claim_prefix() {  # <solidworks|edrawings|update>
+swl_claim_prefix() {  # <solidworks|edrawings|3dexperience|update>
     local lock stat status=0
     [[ -d "$WINEPREFIX" ]] || return 0
     exec {lock}>"$WINEPREFIX/.swl-closing" || return 0
@@ -477,22 +488,26 @@ swl_claim_prefix() {  # <solidworks|edrawings|update>
 swl_solidworks_runs() { [[ "$(swl_prefix_processes)" =~ \ [Ss][Ll][Dd][Ww][Oo][Rr][Kk][Ss]\.[Ee][Xx][Ee]($|$'\n') ]]; }
 
 # Is the process with this claim still running? Starts no process, so it can be polled.
-swl_claimed() {  # <solidworks|edrawings|update>
+swl_claimed() {  # <solidworks|edrawings|3dexperience|update>
     local pid start stat
     read -r pid start 2>/dev/null < "$WINEPREFIX/.swl-in-use.$1" || return 1
     read -r stat 2>/dev/null < "/proc/$pid/stat" || return 1
     set -- ${stat##*) }
     [[ "$1" != Z && "${20}" == "$start" ]]
 }
-swl_prefix_claimed() { swl_claimed solidworks || swl_claimed edrawings || swl_claimed update; }
+swl_prefix_claimed() { swl_claimed solidworks || swl_claimed edrawings || swl_claimed 3dexperience || swl_claimed update; }
 
 # End the programs that SOLIDWORKS left running, then wait until Wine and the licence service have shut
 # down in their normal way.
 swl_end_background() {
     local pid exe i
     WINEDEBUG=-all timeout 30 wine net stop RemoteSolverDispatcher >/dev/null 2>&1 || true
+    [[ "$(swl_prefix_processes)" != *" 3DEXPERIENCELauncher.exe"* ]] ||
+        WINEDEBUG=-all timeout 30 wine net stop 3DEXPERIENCELauncher >/dev/null 2>&1 || true
     while read -r pid exe; do
-        [[ "${exe,,}" != microsoftedgeupdate.exe ]] || kill -TERM "$pid" 2>/dev/null || true
+        case "${exe,,}" in
+            microsoftedgeupdate.exe|3dexperiencelauncher*.exe|edmserverv6.exe) kill -TERM "$pid" 2>/dev/null || true ;;
+        esac
     done < <(swl_prefix_processes)
     for ((i = 0; i < 40; i++)); do
         swl_wineserver_running || return 0
@@ -504,17 +519,18 @@ swl_end_background() {
 # Wait until SOLIDWORKS and all other programs in the prefix are closed, then end what is left.
 # There is one watcher for each prefix, no matter how often the launcher is started.
 swl_end_background_when_closed() {
-    local watch closing pid exe program='' helpers stuck waited=0
+    local watch closing pid exe program='' helpers stuck waited=0 patience
     exec {watch}>"$WINEPREFIX/.swl-watcher" {closing}>"$WINEPREFIX/.swl-closing" || return 0
     flock -w 2 "$watch" || return 0
     while :; do
         while swl_prefix_claimed || [[ -n "$program" && -e "/proc/$program" ]]; do waited=0; sleep 2; done
         flock "$closing"
-        program='' helpers=()
+        program='' helpers=() patience=10
         while read -r pid exe; do
             case $(swl_program_kind "$exe") in
                 program) program=$pid ;;
                 helper) helpers+=("$pid") ;;
+                connector) helpers+=("$pid"); patience=120 ;;
             esac
         done < <(swl_prefix_processes)
         if [[ -z "$program" ]] && ! swl_prefix_claimed; then
@@ -524,7 +540,7 @@ swl_end_background_when_closed() {
                 swl_log "all programs are closed: ending the background services"
                 ( exec {watch}>&- {closing}>&-; swl_end_background )   # Wine must not inherit the locks
                 return 0
-            elif (( waited >= 10 )); then   # SOLIDWORKS crashed or hung while it was closing
+            elif (( waited >= patience )); then   # SOLIDWORKS crashed or hung while it was closing
                 swl_log "ending what SOLIDWORKS left running (processes ${helpers[*]} ${stuck[*]})"
                 kill -KILL "${helpers[@]}" "${stuck[@]}" 2>/dev/null || true
             fi
