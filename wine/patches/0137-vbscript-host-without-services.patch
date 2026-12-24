@@ -1,0 +1,61 @@
+Subject: vbscript: Create objects for hosts without a service provider
+
+CreateObject() gave the new object a site only if the script host offers IServiceProvider, and failed
+otherwise. cscript.exe doesn't offer it, so a script couldn't create any object that wants a site, for example
+an XML document. The site now exists without services, as in Wine's jscript. It also gives the service provider
+back when it ends.
+
+diff --git a/dlls/vbscript/vbscript.c b/dlls/vbscript/vbscript.c
+--- a/dlls/vbscript/vbscript.c
++++ b/dlls/vbscript/vbscript.c
+@@ -1496,8 +1496,11 @@
+ 
+     TRACE("(%p) ref=%ld\n", This, ref);
+ 
+-    if(!ref)
++    if(!ref) {
++        if(This->sp)
++            IServiceProvider_Release(This->sp);
+         free(This);
++    }
+ 
+     return ref;
+ }
+@@ -1509,6 +1512,11 @@
+ 
+     TRACE("(%p)->(%s %s %p)\n", This, debugstr_guid(guidService), debugstr_guid(riid), ppv);
+ 
++    if(!This->sp) {
++        *ppv = NULL;
++        return E_NOINTERFACE;
++    }
++
+     return IServiceProvider_QueryService(This->sp, guidService, riid, ppv);
+ }
+ 
+@@ -1521,19 +1529,21 @@
+ 
+ IUnknown *create_ax_site(script_ctx_t *ctx)
+ {
+-    IServiceProvider *sp;
++    IServiceProvider *sp = NULL;
+     AXSite *ret;
+     HRESULT hres;
+ 
++    /* the script host doesn't have to offer services, cscript.exe for example has none */
+     hres = IActiveScriptSite_QueryInterface(ctx->site, &IID_IServiceProvider, (void**)&sp);
+     if(FAILED(hres)) {
+-        ERR("Could not get IServiceProvider iface: %08lx\n", hres);
+-        return NULL;
++        TRACE("Could not get IServiceProvider iface: %08lx\n", hres);
++        sp = NULL;
+     }
+ 
+     ret = malloc(sizeof(*ret));
+     if(!ret) {
+-        IServiceProvider_Release(sp);
++        if(sp)
++            IServiceProvider_Release(sp);
+         return NULL;
+     }
+ 

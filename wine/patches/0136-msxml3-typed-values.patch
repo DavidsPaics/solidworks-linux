@@ -1,0 +1,177 @@
+Subject: msxml3: Write typed values, and run style sheet scripts without a CDATA section
+
+SOLIDWORKS Rx writes the date of its report as a node with the data type dateTime, and shows the report with a
+style sheet. Both failed, so that its page "Diagnostics" stayed empty.
+
+- domelem_put_nodeTypedValue() refused all data types except integers and binary data. It now writes dates,
+  numbers, truth values and strings. The texts are the same as those of Windows 11, which also rejects strings
+  that aren't valid for the type.
+- The script of <msxsl:script> was only used when it stood in a CDATA section. Plain text is as valid. The
+  prefix of the namespace can also be a different one than "msxsl".
+
+diff --git a/dlls/msxml3/element.c b/dlls/msxml3/element.c
+--- a/dlls/msxml3/element.c
++++ b/dlls/msxml3/element.c
+@@ -695,6 +695,81 @@
+     return S_OK;
+ }
+ 
++static HRESULT bstr_from_date(XDR_DT dt, DATE date, BSTR *ret)
++{
++    WCHAR buffer[32];
++    SYSTEMTIME st;
++
++    if (!VariantTimeToSystemTime(date, &st)) return E_FAIL;
++
++    /* native always writes the milliseconds as zeros, and never a time zone */
++    switch (dt)
++    {
++    case DT_DATE:
++    case DT_DATE_TZ:
++        swprintf(buffer, ARRAY_SIZE(buffer), L"%04u-%02u-%02u", st.wYear, st.wMonth, st.wDay);
++        break;
++    case DT_TIME:
++    case DT_TIME_TZ:
++        swprintf(buffer, ARRAY_SIZE(buffer), L"%02u:%02u:%02u.000", st.wHour, st.wMinute, st.wSecond);
++        break;
++    default:
++        swprintf(buffer, ARRAY_SIZE(buffer), L"%04u-%02u-%02uT%02u:%02u:%02u.000",
++                st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
++        break;
++    }
++
++    *ret = SysAllocString(buffer);
++    return *ret ? S_OK : E_OUTOFMEMORY;
++}
++
++/* converts a value to the text of a node with the data type dt */
++static HRESULT bstr_from_variant_dt(XDR_DT dt, VARTYPE vt, const VARIANT *value, BSTR *ret)
++{
++    const LCID lcid = MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT);
++    VARIANT v;
++    HRESULT hr;
++
++    VariantInit(&v);
++    if (FAILED(hr = VariantCopyInd(&v, value))) return hr;
++
++    if (V_VT(&v) == VT_BSTR)
++    {
++        /* a string has to be valid for the type, and is kept as it is */
++        if (dt != DT_STRING && dt_validate(dt, V_BSTR(&v)) != S_OK) hr = E_FAIL;
++    }
++    else if (SUCCEEDED(hr = VariantChangeTypeEx(&v, &v, lcid, 0, vt)))
++    {
++        if (vt == VT_DATE) return bstr_from_date(dt, V_DATE(&v), ret);
++        if (vt == VT_BOOL)
++        {
++            *ret = SysAllocString(V_BOOL(&v) ? L"1" : L"0");
++            return *ret ? S_OK : E_OUTOFMEMORY;
++        }
++        hr = VariantChangeTypeEx(&v, &v, lcid, 0, VT_BSTR);
++    }
++
++    if (FAILED(hr))
++    {
++        VariantClear(&v);
++        return hr;
++    }
++
++    *ret = V_BSTR(&v);
++    return S_OK;
++}
++
++static HRESULT node_put_typed_data(struct domnode *node, XDR_DT dt, VARTYPE vt, const VARIANT *value)
++{
++    HRESULT hr;
++    BSTR text;
++
++    if (FAILED(hr = bstr_from_variant_dt(dt, vt, value, &text))) return hr;
++    hr = node_put_data(node, text);
++    SysFreeString(text);
++    return hr;
++}
++
+ static HRESULT WINAPI domelem_put_nodeTypedValue(IXMLDOMElement *iface, VARIANT value)
+ {
+     domelem *element = impl_from_IXMLDOMElement(iface);
+@@ -708,7 +783,6 @@
+     {
+     /* for untyped node coerce to BSTR and set */
+     case DT_INVALID:
+-    case DT_INT:
+         if (V_VT(&value) != VT_BSTR)
+         {
+             VARIANT content;
+@@ -795,6 +869,30 @@
+             return E_NOTIMPL;
+         }
+         break;
++    case DT_DATE:
++    case DT_DATE_TZ:
++    case DT_DATETIME:
++    case DT_DATETIME_TZ:
++    case DT_TIME:
++    case DT_TIME_TZ:
++        return node_put_typed_data(element->node, dt, VT_DATE, &value);
++    case DT_BOOLEAN:
++        return node_put_typed_data(element->node, dt, VT_BOOL, &value);
++    case DT_INT:
++    case DT_I4:
++        return node_put_typed_data(element->node, dt, VT_I4, &value);
++    case DT_UI1:
++        return node_put_typed_data(element->node, dt, VT_UI1, &value);
++    case DT_FLOAT:
++    case DT_R8:
++        return node_put_typed_data(element->node, dt, VT_R8, &value);
++    case DT_R4:
++        return node_put_typed_data(element->node, dt, VT_R4, &value);
++    case DT_FIXED_14_4:
++        return node_put_typed_data(element->node, dt, VT_CY, &value);
++    case DT_NUMBER:
++    case DT_STRING:
++        return node_put_typed_data(element->node, dt, VT_BSTR, &value);
+     default:
+         FIXME("not implemented for dt:%s\n", debugstr_dt(dt));
+         return E_NOTIMPL;
+diff --git a/dlls/msxml3/node.c b/dlls/msxml3/node.c
+--- a/dlls/msxml3/node.c
++++ b/dlls/msxml3/node.c
+@@ -3112,7 +3112,7 @@
+         xmlDocPtr sheet, struct xsl_scripts *scripts)
+ {
+     IActiveScriptSite *script_site;
+-    xmlNodePtr root, child, node;
++    xmlNodePtr root, node;
+     DWORD supported, enabled = 0;
+     IObjectSafety *object_safety;
+     xmlNsPtr ns;
+@@ -3129,15 +3129,12 @@
+     {
+         if (xmlStrEqual(node->name, BAD_CAST "script")
+                 && node->ns
+-                && xmlStrEqual(node->ns->prefix, BAD_CAST "msxsl")
+                 && xmlStrEqual(node->ns->href, BAD_CAST "urn:schemas-microsoft-com:xslt"))
+         {
+-             child = node->children;
+-
+-             if (child && child->type == XML_CDATA_SECTION_NODE)
++             if (node->children)
+              {
+                  IActiveScript *active_script;
+-                 xmlChar *language, *prefix;
++                 xmlChar *language, *prefix, *content;
+                  IActiveScriptParse *parser;
+                  TYPEATTR *typeattr;
+                  BSTR text, progid;
+@@ -3184,7 +3181,10 @@
+                  IActiveScriptParse_InitNew(parser);
+                  IActiveScript_SetScriptState(active_script, SCRIPTSTATE_STARTED);
+ 
+-                 text = bstr_from_xmlChar(child->content);
++                 /* the script is in a CDATA section or plain text */
++                 content = xmlNodeGetContent(node);
++                 text = bstr_from_xmlChar(content);
++                 xmlFree(content);
+                  hr = IActiveScriptParse_ParseScriptText(parser, text, NULL, NULL, NULL, 0, 0, 0, NULL, NULL);
+                  IActiveScriptParse_Release(parser);
+                  SysFreeString(text);
