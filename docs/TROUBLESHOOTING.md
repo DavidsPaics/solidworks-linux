@@ -74,6 +74,16 @@ SOLIDWORKS shows this at the start and closes. Enter the number again; nothing h
 
 If a licence is already active in this prefix, deactivate it first (**Help > Licenses > Deactivate**).
 
+## "This Student Edition has expired"
+
+SOLIDWORKS shows the activation window at the start, then this message, and closes. The licence isn't activated,
+and SOLIDWORKS considers the time you can use it without activation (30 days) over. Start SOLIDWORKS again and
+choose **Activate/Reactivate your product license(s)**. This uses one activation.
+
+Don't put older copies of the prefix's registry files (`system.reg`, `user.reg`) back once SOLIDWORKS has run.
+On one computer the message came about two weeks early after a test script had done that several times. It isn't
+proven that this was the cause.
+
 ## Licensing: "Failed to obtain a computer identifier"
 
 - `C:\ProgramData\FLEXnet` must exist in the prefix (`scripts/04-populate-prefix.sh` creates it).
