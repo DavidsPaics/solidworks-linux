@@ -1,0 +1,81 @@
+Subject: server: Keep pending input when the attached threads change
+
+diff --git a/server/queue.c b/server/queue.c
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -201,6 +201,7 @@
+ static void queue_hardware_message( struct desktop *desktop, struct message *msg, int always_queue );
+ static void free_message( struct message *msg );
+ static void stop_key_repeat( struct desktop *desktop );
++static void move_hardware_messages( struct msg_queue *queue, struct thread_input *new_input );
+ 
+ /* set the caret window in a given thread input, requires write lock on the thread input shared member */
+ static void set_caret_window( struct thread_input *input, input_shm_t *shared, user_handle_t win )
+@@ -405,6 +406,8 @@
+     bool move_foreground;
+ 
+     if (old_input == new_input) return;
++
++    move_hardware_messages( queue, new_input );
+ 
+     new_focus = owned_input_window( queue, old_input->shared->focus );
+     new_active = owned_input_window( queue, old_input->shared->active );
+@@ -1420,7 +1423,8 @@
+             break;
+         }
+         if (!other) return;
+-        split_thread_input( other, queue );
++        /* the other threads keep their input, with its pending messages, key state and cursor */
++        split_thread_input( queue, other );
+     }
+ }
+ 
+@@ -1429,7 +1433,7 @@
+     struct msg_queue *queue = (struct msg_queue *)obj;
+     struct list *ptr;
+     struct hotkey *hotkey, *hotkey2;
+-    input_shm_t *input_shm = queue->input->shared;
++    input_shm_t *input_shm;
+     int i;
+ 
+     cleanup_results( queue );
+@@ -1459,6 +1463,7 @@
+         free( timer );
+     }
+     if (queue->timeout) remove_timeout_user( queue->timeout );
++    input_shm = queue->input->shared;
+     SHARED_WRITE_BEGIN( input_shm, input_shm_t )
+     {
+         shared->cursor_count -= queue->cursor_count;
+@@ -1946,6 +1951,31 @@
+     return win;
+ }
+ 
++/* move the pending hardware messages for the windows of a queue to its new thread input */
++static void move_hardware_messages( struct msg_queue *queue, struct thread_input *new_input )
++{
++    struct thread_input *old_input = queue->input;
++    struct message *msg, *next, *prev;
++    struct thread *thread;
++    unsigned int msg_code;
++    bool found;
++
++    LIST_FOR_EACH_ENTRY_SAFE( msg, next, &old_input->msg_list, struct message, entry )
++    {
++        find_hardware_message_window( old_input->desktop, old_input, msg, &msg_code, &thread );
++        if (!thread) continue;
++        found = thread->queue == queue;
++        release_object( thread );
++        if (!found) continue;
++
++        list_remove( &msg->entry );
++        LIST_FOR_EACH_ENTRY_REV( prev, &new_input->msg_list, struct message, entry )
++            if ((int)(msg->time - prev->time) >= 0) break;
++        list_add_after( &prev->entry, &msg->entry );
++        set_queue_bits( queue, get_hardware_msg_bit( msg->msg ) );
++    }
++}
++
+ static struct rawinput_device *find_rawinput_device( struct process *process, unsigned int usage )
+ {
+     struct rawinput_device *device, *end;
