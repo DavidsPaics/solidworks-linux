@@ -9,6 +9,7 @@
 #include <string.h>
 
 static HDESK desk;
+static HWND button;
 static SIZE window;
 static int limit, text_bottom, button_top, failed;
 
@@ -26,7 +27,11 @@ static BOOL CALLBACK find_child(HWND hwnd, LPARAM lparam)
     if (!(GetWindowLongA(hwnd, GWL_STYLE) & WS_VISIBLE)) return TRUE;
     GetClassNameA(hwnd, name, sizeof(name));
     GetWindowRect(hwnd, &r);
-    if (!strcmp(name, "Button")) button_top = r.top;
+    if (!strcmp(name, "Button"))
+    {
+        button = hwnd;
+        button_top = r.top;
+    }
     else if (GetDlgCtrlID(hwnd) == 0xffff) text_bottom = r.bottom;
     return TRUE;
 }
@@ -45,7 +50,7 @@ static BOOL CALLBACK find_box(HWND hwnd, LPARAM lparam)
     MapDialogRect(hwnd, &units);
     limit = units.right;
     EnumChildWindows(hwnd, find_child, 0);
-    PostMessageA(hwnd, WM_COMMAND, IDOK, 0);
+    PostMessageA(button, BM_CLICK, 0, 0);  /* its id is IDCANCEL on Windows, IDOK in Wine */
     *(BOOL *)lparam = TRUE;
     return FALSE;
 }
