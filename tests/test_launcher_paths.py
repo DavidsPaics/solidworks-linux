@@ -45,6 +45,15 @@ class LauncherPathsTests(unittest.TestCase):
                     proc.kill()
                     proc.wait()
 
+    def test_mesa_accepts_the_draft_analysis_shader(self):
+        name = "allow_glsl_120_subset_in_110"
+        env = {key: value for key, value in os.environ.items() if key != name}
+        with tempfile.TemporaryDirectory() as tmp:
+            for own, expected in (({}, "true"), ({name: "false"}, "false")):
+                shown = subprocess.run(["bash", "-ec", f"source lib/common.sh; bash -c 'echo ${name}'"], cwd=REPO,
+                                       env=env | own | {"WINEPREFIX": tmp}, capture_output=True, text=True, check=True)
+                self.assertEqual(shown.stdout.strip(), expected)
+
     def test_graphics_cache_is_cleared_on_native_gpu_change_and_failed_delete_retries(self):
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp)
