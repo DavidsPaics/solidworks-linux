@@ -102,6 +102,8 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0101 | winex11 | SOLIDWORKS closes without a message when a mouse is disconnected | When another mouse is used, Wine asks the X server for its button mapping. If the device was gone by then, the request failed with `XI_BadDevice`, and Xlib ended the program. Wine now expects this error |
 | 0110 | comctl32 | After the details of a question (task dialog) were opened or closed, a button has a wrong frame | The buttons were moved one after the other, and each took along what the one above had already drawn over it. Wine now draws the dialog again. Test: `tests/native/taskdlg.c` |
 | 0111 | comctl32 | "Save modified documents" has a button "See details" that only opens an empty line | SOLIDWORKS passes empty texts for the details and the footer. Windows treats an empty text like a missing one, Wine didn't. Test: `tests/native/taskdlg.c` |
+| 0112 | comdlg32 | The file dialog of DriveWorksXpress has an empty title bar | The program passes an empty title. Windows then shows its own title, Wine took the empty text literally. The same goes for the file name label and for `NULL`. Save dialogs are now called "Save As" by default, and folder dialogs have "Select Folder" and "Folder:", as on Windows. Test: `tests/native/dlgtexts.c` |
+| 0113 | windowscodecs | Part Reviewer: the pictures of all buttons disappear after the first click | SOLIDWORKS shows a button that can't be used as a copy in 32-bit float grey, and Wine couldn't convert that format back to one that can be drawn. Grey pictures also have Windows' brightness now: 128 became 188. Test: `tests/native/grayconv.c` |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 

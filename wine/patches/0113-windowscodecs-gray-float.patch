@@ -1,0 +1,144 @@
+windowscodecs: Convert 32bppGrayFloat to 32 bit formats, and weight colors in linear light.
+
+WPF needs the conversion to draw a FormatConvertedBitmap in Gray32Float. Part Reviewer in SOLIDWORKS uses
+one for each button that is disabled, and showed nothing.
+
+Windows converts the colors to linear light before it weights them, so that a gray pixel keeps its value in
+8bppGray. 128 became 188.
+
+diff --git a/dlls/windowscodecs/converter.c b/dlls/windowscodecs/converter.c
+--- a/dlls/windowscodecs/converter.c
++++ b/dlls/windowscodecs/converter.c
+@@ -127,6 +127,19 @@
+     return powf((f + 0.055f) / 1.055f, 2.4f);
+ }
+ 
++/* Windows weights the colors in linear light. The table holds the linear values of the 256 color values. */
++static void init_linear_table(float table[256])
++{
++    int i;
++
++    for (i = 0; i < 256; i++) table[i] = from_sRGB_component(i / 255.0f);
++}
++
++static inline float bgr_to_linear_gray(const float table[256], const BYTE *bgr)
++{
++    return table[bgr[2]] * 0.2126f + table[bgr[1]] * 0.7152f + table[bgr[0]] * 0.0722f;
++}
++
+ #if 0 /* FIXME: enable once needed */
+ 
+ static void from_sRGB(BYTE *bgr)
+@@ -1038,6 +1051,49 @@
+             return res;
+         }
+         return S_OK;
++    case format_32bppGrayFloat:
++        if (prc)
++        {
++            UINT srcstride, srcdatasize;
++            const float *srcpixel;
++            const BYTE *srcrow;
++            DWORD *dstpixel;
++            BYTE *srcdata;
++            BYTE *dstrow;
++            HRESULT res;
++            INT x, y;
++
++            srcstride = 4 * prc->Width;
++            srcdatasize = srcstride * prc->Height;
++
++            srcdata = malloc(srcdatasize);
++            if (!srcdata) return E_OUTOFMEMORY;
++
++            res = IWICBitmapSource_CopyPixels(This->source, prc, srcstride, srcdatasize, srcdata);
++
++            if (SUCCEEDED(res))
++            {
++                srcrow = srcdata;
++                dstrow = pbBuffer;
++                for (y = 0; y < prc->Height; y++)
++                {
++                    srcpixel = (const float *)srcrow;
++                    dstpixel = (DWORD *)dstrow;
++                    for (x = 0; x < prc->Width; x++)
++                    {
++                        BYTE comp = (BYTE)floorf(to_sRGB_component(*srcpixel++) * 255.0f + 0.51f);
++                        *dstpixel++ = 0xff000000 | comp << 16 | comp << 8 | comp;
++                    }
++                    srcrow += srcstride;
++                    dstrow += cbStride;
++                }
++            }
++
++            free(srcdata);
++
++            return res;
++        }
++        return S_OK;
+     case format_48bppRGBHalf:
+         if (prc)
+         {
+@@ -1733,14 +1789,15 @@
+     {
+         INT x, y;
+         BYTE *p = pbBuffer;
+-
++        float table[256];
++
++        init_linear_table(table);
+         for (y = 0; y < prc->Height; y++)
+         {
+             BYTE *bgr = p;
+             for (x = 0; x < prc->Width; x++)
+             {
+-                float gray = (bgr[2] * 0.2126f + bgr[1] * 0.7152f + bgr[0] * 0.0722f) / 255.0f;
+-                *(float *)bgr = gray;
++                *(float *)bgr = bgr_to_linear_gray(table, bgr);
+                 bgr += 4;
+             }
+             p += cbStride;
+@@ -1815,16 +1872,17 @@
+     {
+         INT x, y;
+         BYTE *src = srcdata, *dst = pbBuffer;
+-
++        float table[256];
++
++        init_linear_table(table);
+         for (y = 0; y < prc->Height; y++)
+         {
+             BYTE *bgr = src;
+ 
+             for (x = 0; x < prc->Width; x++)
+             {
+-                float gray = (bgr[2] * 0.2126f + bgr[1] * 0.7152f + bgr[0] * 0.0722f) / 255.0f;
+-
+-                gray = to_sRGB_component(gray) * 255.0f;
++                float gray = to_sRGB_component(bgr_to_linear_gray(table, bgr)) * 255.0f;
++
+                 dst[x] = (BYTE)floorf(gray + 0.51f);
+                 bgr += 3;
+             }
+diff --git a/dlls/windowscodecs/tests/converter.c b/dlls/windowscodecs/tests/converter.c
+--- a/dlls/windowscodecs/tests/converter.c
++++ b/dlls/windowscodecs/tests/converter.c
+@@ -926,12 +926,12 @@
+         {WIC_PIXEL_FORMAT(16bppBGRA5551), TRUE, TRUE, 33, TRUE},
+         {WIC_PIXEL_FORMAT(24bppBGR), TRUE, TRUE, 12},
+         {WIC_PIXEL_FORMAT(24bppRGB), TRUE, TRUE, 29},
+-        {WIC_PIXEL_FORMAT(32bppBGR), TRUE, TRUE, 13},
+-        {WIC_PIXEL_FORMAT(32bppBGRA), TRUE, TRUE, 13},
+-        {WIC_PIXEL_FORMAT(32bppPBGRA), TRUE, TRUE, 13},
+-        {WIC_PIXEL_FORMAT(32bppRGB), TRUE, TRUE, 11, TRUE},
+-        {WIC_PIXEL_FORMAT(32bppRGBA), TRUE, TRUE, 11, TRUE},
+-        {WIC_PIXEL_FORMAT(32bppPRGBA), TRUE, TRUE, 11, TRUE},
++        {WIC_PIXEL_FORMAT(32bppBGR), TRUE, TRUE, 12},
++        {WIC_PIXEL_FORMAT(32bppBGRA), TRUE, TRUE, 12},
++        {WIC_PIXEL_FORMAT(32bppPBGRA), TRUE, TRUE, 12},
++        {WIC_PIXEL_FORMAT(32bppRGB), TRUE, TRUE, 10, TRUE},
++        {WIC_PIXEL_FORMAT(32bppRGBA), TRUE, TRUE, 10, TRUE},
++        {WIC_PIXEL_FORMAT(32bppPRGBA), TRUE, TRUE, 10, TRUE},
+         {WIC_PIXEL_FORMAT(32bppGrayFloat), TRUE, TRUE, 12},
+ 
+         {WIC_PIXEL_FORMAT(48bppRGB), TRUE, TRUE, 35},

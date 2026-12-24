@@ -1,0 +1,248 @@
+comdlg32: Use the default texts of file dialogs for NULL and for empty titles.
+
+Windows shows its own title and file name label if a program passes NULL or an empty text. Only an empty
+text for the OK button is used as it is. DriveWorksXpress in SOLIDWORKS sets an empty title for the dialog
+"Create / Change Database".
+
+The default title of a save dialog is "Save As". A folder dialog has the button "Select Folder" and the
+label "Folder:", and it keeps a title that was set before FOS_PICKFOLDERS.
+
+diff --git a/dlls/comdlg32/cdlg.h b/dlls/comdlg32/cdlg.h
+--- a/dlls/comdlg32/cdlg.h
++++ b/dlls/comdlg32/cdlg.h
+@@ -151,11 +151,14 @@
+ #define IDS_FONT_SIZE    1200
+ #define IDS_SAVE_BUTTON  1201
+ #define IDS_SAVE_IN      1202
+-#define IDS_SAVE         1203
+ #define IDS_SAVE_AS      1204
+ #define IDS_OPEN_FILE    1205
+ #define IDS_SELECT_FOLDER 1206
+ #define IDS_FONT_SIZE_INPUT 1207
++#define IDS_OPEN_TITLE     1208
++#define IDS_OPEN_BUTTON    1209
++#define IDS_FILENAME_LABEL 1210
++#define IDS_FOLDER_LABEL   1211
+ 
+ #define IDS_FAKEDOCTEXT  1300
+ 
+diff --git a/dlls/comdlg32/comdlg32.rc b/dlls/comdlg32/comdlg32.rc
+--- a/dlls/comdlg32/comdlg32.rc
++++ b/dlls/comdlg32/comdlg32.rc
+@@ -141,11 +141,14 @@
+     IDS_FONT_SIZE   "Select a font size between %1!d! and %2!d! points."
+     IDS_SAVE_BUTTON "&Save"
+     IDS_SAVE_IN     "Save &in:"
+-    IDS_SAVE        "Save"
+     IDS_SAVE_AS     "Save As"
+     IDS_OPEN_FILE   "Open File"
+     IDS_SELECT_FOLDER "Select Folder"
+     IDS_FONT_SIZE_INPUT "Font size has to be a number."
++    IDS_OPEN_TITLE  "Open"
++    IDS_OPEN_BUTTON "&Open"
++    IDS_FILENAME_LABEL "File name:"
++    IDS_FOLDER_LABEL "Folder:"
+ }
+ 
+ /*
+diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -268,6 +268,8 @@
+         DeactivateActCtx(0, ctx_cookie);
+ }
+ 
++static const WCHAR *get_dialog_title(FileDialogImpl *This, WCHAR *buf, int size);
++
+ static HRESULT events_OnOverwrite(FileDialogImpl *This, IShellItem *shellitem)
+ {
+     ULONG_PTR ctx_cookie = 0;
+@@ -298,11 +300,11 @@
+     {
+         if (response == FDEOR_DEFAULT)
+         {
+-            WCHAR buf[100];
++            WCHAR buf[100], title[64];
+             int answer;
+ 
+             LoadStringW(COMDLG32_hInstance, IDS_OVERWRITEFILE, buf, 100);
+-            answer = MessageBoxW(This->dlg_hwnd, buf, This->custom_title,
++            answer = MessageBoxW(This->dlg_hwnd, buf, get_dialog_title(This, title, ARRAY_SIZE(title)),
+                        MB_YESNO | MB_ICONEXCLAMATION | MB_DEFBUTTON2);
+             if (answer == IDNO || answer == IDCANCEL)
+             {
+@@ -757,10 +759,10 @@
+                 hr = IShellItemArray_GetAttributes(This->psia_results, SIATTRIBFLAGS_AND, SFGAO_FOLDER, &attributes);
+                 if(hr != S_OK)
+                 {
+-                    WCHAR buf[64];
++                    WCHAR buf[64], title[64];
+                     LoadStringW(COMDLG32_hInstance, IDS_INVALID_FOLDERNAME, buf, ARRAY_SIZE(buf));
+ 
+-                    MessageBoxW(This->dlg_hwnd, buf, This->custom_title, MB_OK | MB_ICONEXCLAMATION);
++                    MessageBoxW(This->dlg_hwnd, buf, get_dialog_title(This, title, ARRAY_SIZE(title)), MB_OK | MB_ICONEXCLAMATION);
+ 
+                     IShellItemArray_Release(This->psia_results);
+                     This->psia_results = NULL;
+@@ -2203,42 +2205,82 @@
+     SendMessageW(htoolbar, TB_AUTOSIZE, 0, 0);
+ }
+ 
++/* Windows shows its own text for NULL, and also for an empty title or file name label. An empty label
++ * of the OK button stays empty. */
++static const WCHAR *get_dialog_title(FileDialogImpl *This, WCHAR *buf, int size)
++{
++    UINT id = IDS_OPEN_TITLE;
++
++    if(This->custom_title && *This->custom_title)
++        return This->custom_title;
++
++    if(This->options & FOS_PICKFOLDERS)
++        id = IDS_SELECT_FOLDER;
++    else if(This->dlg_type == ITEMDLG_TYPE_SAVE)
++        id = IDS_SAVE_AS;
++
++    LoadStringW(COMDLG32_hInstance, id, buf, size);
++    return buf;
++}
++
++static const WCHAR *get_okbutton_text(FileDialogImpl *This, WCHAR *buf, int size)
++{
++    cctrl_item *item;
++    UINT id = IDS_OPEN_BUTTON;
++
++    if(This->hmenu_opendropdown && (item = get_first_item(&This->cctrl_opendropdown)))
++        return item->label;
++
++    if(This->custom_okbutton)
++        return This->custom_okbutton;
++
++    if(This->options & FOS_PICKFOLDERS)
++        id = IDS_SELECT_FOLDER;
++    else if(This->dlg_type == ITEMDLG_TYPE_SAVE)
++        id = IDS_SAVE_BUTTON;
++
++    LoadStringW(COMDLG32_hInstance, id, buf, size);
++    return buf;
++}
++
++static const WCHAR *get_filename_label(FileDialogImpl *This, WCHAR *buf, int size)
++{
++    if(This->custom_filenamelabel && *This->custom_filenamelabel)
++        return This->custom_filenamelabel;
++
++    LoadStringW(COMDLG32_hInstance, This->options & FOS_PICKFOLDERS ? IDS_FOLDER_LABEL : IDS_FILENAME_LABEL, buf, size);
++    return buf;
++}
++
++static void set_control_text(FileDialogImpl *This, int id, const WCHAR *text)
++{
++    HWND hitem = GetDlgItem(This->dlg_hwnd, id);
++    WCHAR current[64];
++
++    if(!hitem)
++        return;
++
++    /* A text from the dialog template already has the right size */
++    if(GetWindowTextW(hitem, current, ARRAY_SIZE(current)) < ARRAY_SIZE(current) - 1 && !wcscmp(current, text))
++        return;
++
++    SetWindowTextW(hitem, text);
++    ctrl_resize(hitem, MulDiv(50, This->dpi_x, USER_DEFAULT_SCREEN_DPI),
++            MulDiv(250, This->dpi_x, USER_DEFAULT_SCREEN_DPI), FALSE, FALSE);
++}
++
+ static void update_control_text(FileDialogImpl *This)
+ {
+-    HWND hitem;
+-    LPCWSTR custom_okbutton;
+-    cctrl_item* item;
+-    UINT min_width = MulDiv(50, This->dpi_x, USER_DEFAULT_SCREEN_DPI);
+-    UINT max_width = MulDiv(250, This->dpi_x, USER_DEFAULT_SCREEN_DPI);
+-
+-    if(This->custom_title)
+-        SetWindowTextW(This->dlg_hwnd, This->custom_title);
+-
+-    if(This->hmenu_opendropdown && (item = get_first_item(&This->cctrl_opendropdown)))
+-        custom_okbutton = item->label;
+-    else
+-        custom_okbutton = This->custom_okbutton;
+-
+-    if(custom_okbutton &&
+-       (hitem = GetDlgItem(This->dlg_hwnd, IDOK)))
+-    {
+-        SetWindowTextW(hitem, custom_okbutton);
+-        ctrl_resize(hitem, min_width, max_width, FALSE, FALSE);
+-    }
+-
+-    if(This->custom_cancelbutton &&
+-       (hitem = GetDlgItem(This->dlg_hwnd, IDCANCEL)))
+-    {
+-        SetWindowTextW(hitem, This->custom_cancelbutton);
+-        ctrl_resize(hitem, min_width, max_width, FALSE, FALSE);
+-    }
+-
+-    if(This->custom_filenamelabel &&
+-       (hitem = GetDlgItem(This->dlg_hwnd, IDC_FILENAMESTATIC)))
+-    {
+-        SetWindowTextW(hitem, This->custom_filenamelabel);
+-        ctrl_resize(hitem, min_width, max_width, FALSE, FALSE);
+-    }
++    WCHAR buf[64];
++
++    if(!This->dlg_hwnd)
++        return;
++
++    SetWindowTextW(This->dlg_hwnd, get_dialog_title(This, buf, ARRAY_SIZE(buf)));
++    set_control_text(This, IDOK, get_okbutton_text(This, buf, ARRAY_SIZE(buf)));
++    set_control_text(This, IDC_FILENAMESTATIC, get_filename_label(This, buf, ARRAY_SIZE(buf)));
++    if(This->custom_cancelbutton)
++        set_control_text(This, IDCANCEL, This->custom_cancelbutton);
+ }
+ 
+ static LRESULT CALLBACK dropdown_subclass_proc(HWND hwnd, UINT umessage, WPARAM wparam, LPARAM lparam)
+@@ -2876,14 +2918,8 @@
+         return E_INVALIDARG;
+     }
+ 
+-    if( !(This->options & FOS_PICKFOLDERS) && (fos & FOS_PICKFOLDERS) )
+-    {
+-        WCHAR buf[30];
+-        LoadStringW(COMDLG32_hInstance, IDS_SELECT_FOLDER, buf, ARRAY_SIZE(buf));
+-        IFileDialog2_SetTitle(iface, buf);
+-    }
+-
+     This->options = fos;
++    update_control_text(This);
+ 
+     return S_OK;
+ }
+@@ -3018,7 +3054,8 @@
+     TRACE("%p (%s)\n", This, debugstr_w(pszText));
+ 
+     LocalFree(This->custom_okbutton);
+-    This->custom_okbutton = StrDupW(pszText);
++    /* StrDupW() returns an empty string for NULL */
++    This->custom_okbutton = pszText ? StrDupW(pszText) : NULL;
+     update_control_text(This);
+     update_layout(This);
+ 
+@@ -4992,18 +5029,12 @@
+         fdimpl->dlg_type = ITEMDLG_TYPE_OPEN;
+         fdimpl->u.IFileOpenDialog_iface.lpVtbl = &vt_IFileOpenDialog;
+         fdimpl->options = FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR;
+-        fdimpl->custom_title = fdimpl->custom_okbutton = NULL;
+     }
+     else
+     {
+-        WCHAR buf[16];
+         fdimpl->dlg_type = ITEMDLG_TYPE_SAVE;
+         fdimpl->u.IFileSaveDialog_iface.lpVtbl = &vt_IFileSaveDialog;
+         fdimpl->options = FOS_OVERWRITEPROMPT | FOS_NOREADONLYRETURN | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
+-
+-        LoadStringW(COMDLG32_hInstance, IDS_SAVE, buf, ARRAY_SIZE(buf));
+-        fdimpl->custom_title = StrDupW(buf);
+-        fdimpl->custom_okbutton = StrDupW(buf);
+     }
+ 
+     list_init(&fdimpl->events_clients);

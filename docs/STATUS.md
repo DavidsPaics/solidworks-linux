@@ -65,6 +65,8 @@ Linux container.
 | The mouse stopped working after a menu was closed, if SOLIDWORKS covered the whole screen | Patch 0093 |
 | SOLIDWORKS could close without a message when a mouse was disconnected | Patch 0101 |
 | The question "Save modified documents" had a button "See details" that showed nothing | Patches 0110 and 0111 |
+| The file dialog of DriveWorksXpress had an empty title bar | Patch 0112 |
+| Part Reviewer lost the pictures of its buttons after the first click | Patch 0113 |
 | Windows without a position, such as File → Share, opened in the corner of the screen | Patch 0094 |
 | The Measure and Add-Ins windows had an old-fashioned title bar instead of the desktop's | Patches 0075 and 0076 |
 | File → Send To: the mail program said that the file does not exist | Patch 0078 |
