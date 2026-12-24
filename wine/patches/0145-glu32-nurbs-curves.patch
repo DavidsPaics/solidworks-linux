@@ -1,0 +1,725 @@
+Subject: glu32: Draw NURBS curves
+
+diff --git a/dlls/glu32/Makefile.in b/dlls/glu32/Makefile.in
+--- a/dlls/glu32/Makefile.in
++++ b/dlls/glu32/Makefile.in
+@@ -9,6 +9,7 @@
+ 	glu.c \
+ 	mesh.c \
+ 	mipmap.c \
++	nurbs.c \
+ 	priorityq.c \
+ 	project.c \
+ 	quad.c \
+diff --git a/dlls/glu32/glu.c b/dlls/glu32/glu.c
+--- a/dlls/glu32/glu.c
++++ b/dlls/glu32/glu.c
+@@ -17,7 +17,6 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
+-#include <assert.h>
+ #include <stdarg.h>
+ 
+ #include "windef.h"
+@@ -25,9 +24,6 @@
+ 
+ #include "wine/wgl.h"
+ #include "wine/glu.h"
+-#include "wine/debug.h"
+-
+-WINE_DEFAULT_DEBUG_CHANNEL(glu);
+ 
+ static const struct { GLuint err; const char *str; } errors[] =
+ {
+@@ -122,131 +118,6 @@
+ }
+ 
+ /***********************************************************************
+- *		gluNewNurbsRenderer (GLU32.@)
+- */
+-GLUnurbs * WINAPI wine_gluNewNurbsRenderer(void)
+-{
+-    ERR( "Nurbs renderer is not supported, please report\n" );
+-    return NULL;
+-}
+-
+-/***********************************************************************
+- *		gluDeleteNurbsRenderer (GLU32.@)
+- */
+-void WINAPI wine_gluDeleteNurbsRenderer( GLUnurbs *nobj )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+- *		gluLoadSamplingMatrices (GLU32.@)
+- */
+-void WINAPI wine_gluLoadSamplingMatrices( GLUnurbs *nobj, const GLfloat modelMatrix[16],
+-                                          const GLfloat projMatrix[16], const GLint viewport[4] )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+- *		gluNurbsProperty (GLU32.@)
+- */
+-void WINAPI wine_gluNurbsProperty( GLUnurbs *nobj, GLenum property, GLfloat value )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+- *		gluGetNurbsProperty (GLU32.@)
+- */
+-void WINAPI wine_gluGetNurbsProperty( GLUnurbs *nobj, GLenum property, GLfloat *value )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+- *		gluBeginCurve (GLU32.@)
+- */
+-void WINAPI wine_gluBeginCurve( GLUnurbs *nobj )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+- *		gluEndCurve (GLU32.@)
+- */
+-void WINAPI wine_gluEndCurve( GLUnurbs *nobj )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+- *		gluNurbsCurve (GLU32.@)
+- */
+-void WINAPI wine_gluNurbsCurve( GLUnurbs *nobj, GLint nknots, GLfloat *knot,
+-                                GLint stride, GLfloat *ctlarray, GLint order, GLenum type )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+- *		gluBeginSurface (GLU32.@)
+- */
+-void WINAPI wine_gluBeginSurface( GLUnurbs *nobj )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+- *		gluEndSurface (GLU32.@)
+- */
+-void WINAPI wine_gluEndSurface( GLUnurbs *nobj )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+- *		gluNurbsSurface (GLU32.@)
+- */
+-void WINAPI wine_gluNurbsSurface( GLUnurbs *nobj, GLint sknot_count, float *sknot, GLint tknot_count,
+-                                  GLfloat *tknot, GLint s_stride, GLint t_stride, GLfloat *ctlarray,
+-                                  GLint sorder, GLint torder, GLenum type )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+- *		gluBeginTrim (GLU32.@)
+- */
+-void WINAPI wine_gluBeginTrim( GLUnurbs *nobj )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+- *		gluEndTrim (GLU32.@)
+- */
+-void WINAPI wine_gluEndTrim( GLUnurbs *nobj )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+- *		gluPwlCurve (GLU32.@)
+- */
+-void WINAPI wine_gluPwlCurve( GLUnurbs *nobj, GLint count, GLfloat *array, GLint stride, GLenum type )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+- *		gluNurbsCallback (GLU32.@)
+- */
+-void WINAPI wine_gluNurbsCallback( GLUnurbs *nobj, GLenum which, void (CALLBACK *fn)(void) )
+-{
+-    assert( 0 );
+-}
+-
+-/***********************************************************************
+  *		gluGetString (GLU32.@)
+  */
+ const GLubyte * WINAPI wine_gluGetString( GLenum name )
+diff --git a/dlls/glu32/nurbs.c b/dlls/glu32/nurbs.c
+new file mode 100644
+--- /dev/null
++++ b/dlls/glu32/nurbs.c
+@@ -0,0 +1,554 @@
++/*
++ * NURBS curves
++ *
++ * Copyright 2026 the solidworks-linux contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <math.h>
++#include <stdarg.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "windef.h"
++#include "winbase.h"
++
++#include "wine/wgl.h"
++#include "wine/glu.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(glu);
++
++#define MAX_ORDER      24
++#define MAX_SEGMENTS   65536
++#define MAX_DEPTH      10
++#define KNOT_TOLERANCE 1.0e-5
++
++/* the evaluator maps GL_MAP1_COLOR_4 to GL_MAP1_VERTEX_4 have consecutive values */
++#define FIRST_MAP      GL_MAP1_COLOR_4
++#define MAP_COUNT      (GL_MAP1_VERTEX_4 - GL_MAP1_COLOR_4 + 1)
++#define MAP(type)      ((type) - FIRST_MAP)
++
++static const int map_size[MAP_COUNT] = { 4, 1, 3, 1, 2, 3, 4, 3, 4 };
++
++struct curve_map
++{
++    int      order;     /* 0 if the map is not used */
++    int      knot_count;
++    GLfloat *knots;     /* followed by the control points, without gaps */
++    GLfloat *points;
++};
++
++struct bezier
++{
++    int    order;
++    int    size;
++    double points[MAX_ORDER][4];
++};
++
++struct GLUnurbs
++{
++    void (CALLBACK *error)( GLenum );
++    BOOL     auto_load_matrix;
++    BOOL     culling;
++    GLenum   display_mode;
++    GLenum   sampling_method;
++    GLfloat  sampling_tolerance;
++    GLfloat  parametric_tolerance;
++    GLfloat  u_step;
++    GLfloat  v_step;
++    GLfloat  modelview[16];
++    GLfloat  projection[16];
++    GLint    viewport[4];
++    BOOL     in_curve;
++    BOOL     invalid;   /* the current curve can't be drawn */
++    struct curve_map maps[MAP_COUNT];
++};
++
++static void report_error( GLUnurbs *nurbs, GLenum error )
++{
++    TRACE( "%p error %u\n", nurbs, error );
++    if (nurbs->error) nurbs->error( error );
++}
++
++static void free_maps( GLUnurbs *nurbs )
++{
++    int i;
++
++    for (i = 0; i < MAP_COUNT; i++) free( nurbs->maps[i].knots );
++    memset( nurbs->maps, 0, sizeof(nurbs->maps) );
++}
++
++static GLenum check_knots( const GLfloat *knots, int count, int order )
++{
++    int i, multiplicity = 1;
++
++    if (order < 1 || order > MAX_ORDER) return GLU_NURBS_ERROR1;
++    if (count < 2 * order) return GLU_NURBS_ERROR2;
++    if (knots[count - order] - knots[order - 1] < KNOT_TOLERANCE) return GLU_NURBS_ERROR3;
++    for (i = 1; i < count; i++) if (knots[i - 1] > knots[i]) return GLU_NURBS_ERROR4;
++    for (i = 1; i < count; i++)
++    {
++        if (knots[i] - knots[i - 1] >= KNOT_TOLERANCE) multiplicity = 1;
++        else if (++multiplicity > order) return GLU_NURBS_ERROR5;
++    }
++    return 0;
++}
++
++/* get the part of the curve between two parameters without a knot in between as a Bezier curve */
++static void get_bezier( const struct curve_map *map, int size, double from, double to, struct bezier *bezier )
++{
++    double points[MAX_ORDER][4], middle = (from + to) / 2;
++    int i, j, k, level, degree = map->order - 1, span = degree;
++
++    while (span < map->knot_count - map->order - 1 && map->knots[span + 1] <= middle) span++;
++
++    bezier->order = map->order;
++    bezier->size = size;
++    for (k = 0; k <= degree; k++)
++    {
++        for (j = 0; j <= degree; j++)
++            for (i = 0; i < size; i++) points[j][i] = map->points[(span - degree + j) * size + i];
++
++        /* control point k is the blossom of the curve for (degree - k) times from, and k times to */
++        for (level = 1; level <= degree; level++)
++        {
++            double param = level <= k ? to : from;
++
++            for (j = degree; j >= level; j--)
++            {
++                double low = map->knots[span - degree + j], high = map->knots[span + 1 + j - level];
++                double pos = (param - low) / (high - low);
++
++                for (i = 0; i < size; i++) points[j][i] = (1 - pos) * points[j - 1][i] + pos * points[j][i];
++            }
++        }
++        memcpy( bezier->points[k], points[degree], sizeof(points[degree]) );
++    }
++}
++
++static void eval_bezier( const struct bezier *bezier, double pos, GLfloat *ret )
++{
++    double points[MAX_ORDER][4];
++    int i, j, level;
++
++    memcpy( points, bezier->points, bezier->order * sizeof(points[0]) );
++    for (level = bezier->order - 1; level > 0; level--)
++        for (j = 0; j < level; j++)
++            for (i = 0; i < bezier->size; i++)
++                points[j][i] = (1 - pos) * points[j][i] + pos * points[j + 1][i];
++    for (i = 0; i < bezier->size; i++) ret[i] = points[0][i];
++}
++
++static void transform( const GLfloat matrix[16], const double in[4], double out[4] )
++{
++    int i;
++
++    for (i = 0; i < 4; i++)
++        out[i] = in[0] * matrix[i] + in[1] * matrix[4 + i] + in[2] * matrix[8 + i] + in[3] * matrix[12 + i];
++}
++
++/* get the control points in window coordinates; fails if the curve may go through infinity */
++static BOOL project_bezier( const GLUnurbs *nurbs, const struct bezier *bezier, double points[MAX_ORDER][2] )
++{
++    int i;
++
++    for (i = 0; i < bezier->order; i++)
++    {
++        double object[4] = { bezier->points[i][0], bezier->points[i][1], bezier->points[i][2], 1 };
++        double eye[4], clip[4];
++
++        if (bezier->size == 4) object[3] = bezier->points[i][3];
++        transform( nurbs->modelview, object, eye );
++        transform( nurbs->projection, eye, clip );
++        if (!(clip[3] > 0)) return FALSE;
++        points[i][0] = clip[0] / clip[3] * nurbs->viewport[2] / 2;
++        points[i][1] = clip[1] / clip[3] * nurbs->viewport[3] / 2;
++    }
++    return TRUE;
++}
++
++/* get the number of lines that a part of the curve needs, and whether they are too many for one strip */
++static double get_line_count( const GLUnurbs *nurbs, const struct bezier *bezier, double length, BOOL *split )
++{
++    double points[MAX_ORDER][2], x, y, max = 0, count;
++    int i, degree = bezier->order - 1;
++
++    *split = FALSE;
++    if (nurbs->sampling_method == GLU_DOMAIN_DISTANCE) return nurbs->u_step * length;
++    if (!project_bezier( nurbs, bezier, points )) return nurbs->u_step;
++
++    if (nurbs->sampling_method == GLU_PARAMETRIC_ERROR)
++    {
++        /* limit of the second derivative */
++        for (i = 0; i < degree - 1; i++)
++        {
++            x = points[i + 2][0] - 2 * points[i + 1][0] + points[i][0];
++            y = points[i + 2][1] - 2 * points[i + 1][1] + points[i][1];
++            max = fmax( max, hypot( x, y ));
++        }
++        /* for curves, Windows uses GLU_SAMPLING_TOLERANCE here as well */
++        count = sqrt( max * degree * (degree - 1) / (8 * nurbs->sampling_tolerance) );
++    }
++    else
++    {
++        /* limit of the first derivative */
++        for (i = 0; i < degree; i++)
++        {
++            x = points[i + 1][0] - points[i][0];
++            y = points[i + 1][1] - points[i][1];
++            max = fmax( max, hypot( x, y ));
++        }
++        count = max * degree / nurbs->sampling_tolerance;
++    }
++    *split = nurbs->u_step > 0 && count > nurbs->u_step;
++    return count + 1.0e-4;  /* the matrices have only float precision */
++}
++
++static void draw_part( const GLUnurbs *nurbs, double from, double to, int depth )
++{
++    struct bezier beziers[MAP_COUNT];
++    GLfloat value[4];
++    BOOL split;
++    double lines;
++    int i, j, count, vertex = nurbs->maps[MAP(GL_MAP1_VERTEX_4)].order ? MAP(GL_MAP1_VERTEX_4) : MAP(GL_MAP1_VERTEX_3);
++
++    get_bezier( &nurbs->maps[vertex], map_size[vertex], from, to, &beziers[vertex] );
++    lines = get_line_count( nurbs, &beziers[vertex], to - from, &split );
++    if (split && depth < MAX_DEPTH)
++    {
++        draw_part( nurbs, from, (from + to) / 2, depth + 1 );
++        draw_part( nurbs, (from + to) / 2, to, depth + 1 );
++        return;
++    }
++    if (lines >= MAX_SEGMENTS) count = MAX_SEGMENTS;
++    else if (lines > 0) count = 1 + (int)lines;
++    else count = 1;
++
++    for (i = 0; i < MAP_COUNT; i++)
++        if (nurbs->maps[i].order && i != vertex)
++            get_bezier( &nurbs->maps[i], map_size[i], from, to, &beziers[i] );
++
++    glBegin( GL_LINE_STRIP );
++    for (j = 0; j <= count; j++)
++    {
++        for (i = 0; i < MAP_COUNT; i++)
++        {
++            if (!nurbs->maps[i].order) continue;
++            eval_bezier( &beziers[i], (double)j / count, value );
++            switch (FIRST_MAP + i)
++            {
++            case GL_MAP1_COLOR_4:         glColor4fv( value ); break;
++            case GL_MAP1_INDEX:           glIndexfv( value ); break;
++            case GL_MAP1_NORMAL:          glNormal3fv( value ); break;
++            case GL_MAP1_TEXTURE_COORD_1: glTexCoord1fv( value ); break;
++            case GL_MAP1_TEXTURE_COORD_2: glTexCoord2fv( value ); break;
++            case GL_MAP1_TEXTURE_COORD_3: glTexCoord3fv( value ); break;
++            case GL_MAP1_TEXTURE_COORD_4: glTexCoord4fv( value ); break;
++            case GL_MAP1_VERTEX_3:        if (i == vertex) glVertex3fv( value ); break;
++            case GL_MAP1_VERTEX_4:        glVertex4fv( value ); break;
++            }
++        }
++    }
++    glEnd();
++}
++
++static void draw_curve( const GLUnurbs *nurbs )
++{
++    double from = -HUGE_VAL, to = HUGE_VAL, start, end;
++    int i, j;
++
++    /* draw where all maps are defined */
++    for (i = 0; i < MAP_COUNT; i++)
++    {
++        const struct curve_map *map = &nurbs->maps[i];
++
++        if (!map->order) continue;
++        from = fmax( from, map->knots[map->order - 1] );
++        to = fmin( to, map->knots[map->knot_count - map->order] );
++    }
++
++    /* evaluators don't change the current values */
++    glPushAttrib( GL_CURRENT_BIT );
++    for (start = from; start < to; start = end)
++    {
++        /* up to the next knot in any map */
++        end = to;
++        for (i = 0; i < MAP_COUNT; i++)
++            for (j = 0; j < nurbs->maps[i].knot_count; j++)
++                if (nurbs->maps[i].knots[j] - start >= KNOT_TOLERANCE) end = fmin( end, nurbs->maps[i].knots[j] );
++        if (to - end < KNOT_TOLERANCE) end = to;
++        draw_part( nurbs, start, end, 0 );
++    }
++    glPopAttrib();
++}
++
++/***********************************************************************
++ *		gluNewNurbsRenderer (GLU32.@)
++ */
++GLUnurbs * WINAPI wine_gluNewNurbsRenderer(void)
++{
++    GLUnurbs *nurbs;
++
++    if (!(nurbs = calloc( 1, sizeof(*nurbs) ))) return NULL;
++    nurbs->auto_load_matrix = TRUE;
++    nurbs->display_mode = GLU_FILL;
++    nurbs->sampling_method = GLU_PATH_LENGTH;
++    nurbs->sampling_tolerance = 50;
++    nurbs->parametric_tolerance = 0.5;
++    nurbs->u_step = nurbs->v_step = 100;
++    TRACE( "created %p\n", nurbs );
++    return nurbs;
++}
++
++/***********************************************************************
++ *		gluDeleteNurbsRenderer (GLU32.@)
++ */
++void WINAPI wine_gluDeleteNurbsRenderer( GLUnurbs *nurbs )
++{
++    TRACE( "%p\n", nurbs );
++
++    free_maps( nurbs );
++    free( nurbs );
++}
++
++/***********************************************************************
++ *		gluLoadSamplingMatrices (GLU32.@)
++ */
++void WINAPI wine_gluLoadSamplingMatrices( GLUnurbs *nurbs, const GLfloat modelview[16],
++                                          const GLfloat projection[16], const GLint viewport[4] )
++{
++    TRACE( "%p %p %p %p\n", nurbs, modelview, projection, viewport );
++
++    memcpy( nurbs->modelview, modelview, sizeof(nurbs->modelview) );
++    memcpy( nurbs->projection, projection, sizeof(nurbs->projection) );
++    memcpy( nurbs->viewport, viewport, sizeof(nurbs->viewport) );
++}
++
++/***********************************************************************
++ *		gluNurbsProperty (GLU32.@)
++ */
++void WINAPI wine_gluNurbsProperty( GLUnurbs *nurbs, GLenum property, GLfloat value )
++{
++    TRACE( "%p %#x %f\n", nurbs, property, value );
++
++    switch (property)
++    {
++    case GLU_AUTO_LOAD_MATRIX:
++        nurbs->auto_load_matrix = value != 0;
++        break;
++    case GLU_CULLING:
++        nurbs->culling = value != 0;
++        break;
++    case GLU_SAMPLING_TOLERANCE:
++        nurbs->sampling_tolerance = value;
++        break;
++    case GLU_PARAMETRIC_TOLERANCE:
++        nurbs->parametric_tolerance = value;
++        break;
++    case GLU_U_STEP:
++        nurbs->u_step = value;
++        break;
++    case GLU_V_STEP:
++        nurbs->v_step = value;
++        break;
++    case GLU_DISPLAY_MODE:
++        if (value == GLU_FILL || value == GLU_OUTLINE_POLYGON || value == GLU_OUTLINE_PATCH)
++            nurbs->display_mode = value;
++        else
++            report_error( nurbs, GLU_INVALID_VALUE );
++        break;
++    case GLU_SAMPLING_METHOD:
++        if (value == GLU_PATH_LENGTH || value == GLU_PARAMETRIC_ERROR || value == GLU_DOMAIN_DISTANCE)
++            nurbs->sampling_method = value;
++        else
++            report_error( nurbs, GLU_INVALID_VALUE );
++        break;
++    default:
++        report_error( nurbs, GLU_INVALID_ENUM );
++        break;
++    }
++}
++
++/***********************************************************************
++ *		gluGetNurbsProperty (GLU32.@)
++ */
++void WINAPI wine_gluGetNurbsProperty( GLUnurbs *nurbs, GLenum property, GLfloat *value )
++{
++    TRACE( "%p %#x %p\n", nurbs, property, value );
++
++    switch (property)
++    {
++    case GLU_AUTO_LOAD_MATRIX:     *value = nurbs->auto_load_matrix; break;
++    case GLU_CULLING:              *value = nurbs->culling; break;
++    case GLU_SAMPLING_TOLERANCE:   *value = nurbs->sampling_tolerance; break;
++    case GLU_PARAMETRIC_TOLERANCE: *value = nurbs->parametric_tolerance; break;
++    case GLU_U_STEP:               *value = nurbs->u_step; break;
++    case GLU_V_STEP:               *value = nurbs->v_step; break;
++    case GLU_DISPLAY_MODE:         *value = nurbs->display_mode; break;
++    case GLU_SAMPLING_METHOD:      *value = nurbs->sampling_method; break;
++    default:                       report_error( nurbs, GLU_INVALID_ENUM ); break;
++    }
++}
++
++/***********************************************************************
++ *		gluNurbsCallback (GLU32.@)
++ */
++void WINAPI wine_gluNurbsCallback( GLUnurbs *nurbs, GLenum which, void (CALLBACK *func)(void) )
++{
++    TRACE( "%p %#x %p\n", nurbs, which, func );
++
++    if (which == GLU_ERROR) nurbs->error = (void (CALLBACK *)( GLenum ))func;
++    else report_error( nurbs, GLU_INVALID_ENUM );
++}
++
++/***********************************************************************
++ *		gluEndCurve (GLU32.@)
++ */
++void WINAPI wine_gluEndCurve( GLUnurbs *nurbs )
++{
++    int i;
++
++    TRACE( "%p\n", nurbs );
++
++    if (!nurbs->in_curve)
++    {
++        report_error( nurbs, GLU_NURBS_ERROR7 );
++        return;
++    }
++    nurbs->in_curve = FALSE;
++    for (i = 0; i < MAP_COUNT; i++) if (nurbs->maps[i].order) break;
++    if (nurbs->invalid) TRACE( "not drawn after an error\n" );
++    else if (i == MAP_COUNT) report_error( nurbs, GLU_NURBS_ERROR9 );
++    else if (nurbs->maps[MAP(GL_MAP1_VERTEX_3)].order || nurbs->maps[MAP(GL_MAP1_VERTEX_4)].order)
++        draw_curve( nurbs );
++    free_maps( nurbs );
++}
++
++/***********************************************************************
++ *		gluBeginCurve (GLU32.@)
++ */
++void WINAPI wine_gluBeginCurve( GLUnurbs *nurbs )
++{
++    TRACE( "%p\n", nurbs );
++
++    if (nurbs->in_curve)
++    {
++        report_error( nurbs, GLU_NURBS_ERROR6 );
++        wine_gluEndCurve( nurbs );
++    }
++    nurbs->in_curve = TRUE;
++    nurbs->invalid = FALSE;
++    if (nurbs->auto_load_matrix)
++    {
++        glGetFloatv( GL_MODELVIEW_MATRIX, nurbs->modelview );
++        glGetFloatv( GL_PROJECTION_MATRIX, nurbs->projection );
++        glGetIntegerv( GL_VIEWPORT, nurbs->viewport );
++    }
++}
++
++/***********************************************************************
++ *		gluNurbsCurve (GLU32.@)
++ */
++void WINAPI wine_gluNurbsCurve( GLUnurbs *nurbs, GLint knot_count, GLfloat *knots, GLint stride,
++                                GLfloat *points, GLint order, GLenum type )
++{
++    BOOL single = !nurbs->in_curve;
++    struct curve_map *map;
++    GLenum error;
++    int i, size, point_count = knot_count - order;
++
++    TRACE( "%p %d %p %d %p %d %#x\n", nurbs, knot_count, knots, stride, points, order, type );
++
++    if (single) wine_gluBeginCurve( nurbs );
++
++    if (type < GL_MAP1_COLOR_4 || type > GL_MAP1_VERTEX_4) error = GLU_NURBS_ERROR35;
++    else if (!points) error = GLU_NURBS_ERROR36;
++    else if (stride < 0) error = GLU_NURBS_ERROR34;
++    else error = 0;
++
++    if (error) nurbs->invalid = TRUE;
++    else if (!(error = check_knots( knots, knot_count, order )))
++    {
++        map = &nurbs->maps[MAP(type)];
++        size = map_size[MAP(type)];
++        free( map->knots );
++        map->order = 0;
++        if ((map->knots = malloc( (knot_count + point_count * size) * sizeof(*map->knots) )))
++        {
++            map->order = order;
++            map->knot_count = knot_count;
++            map->points = map->knots + knot_count;
++            memcpy( map->knots, knots, knot_count * sizeof(*knots) );
++            for (i = 0; i < point_count; i++)
++                memcpy( map->points + i * size, points + i * stride, size * sizeof(*points) );
++        }
++        else error = GLU_OUT_OF_MEMORY;
++    }
++    if (error) report_error( nurbs, error );
++    if (single) wine_gluEndCurve( nurbs );
++}
++
++/***********************************************************************
++ *		gluBeginSurface (GLU32.@)
++ */
++void WINAPI wine_gluBeginSurface( GLUnurbs *nurbs )
++{
++    FIXME( "%p: surfaces are not supported\n", nurbs );
++}
++
++/***********************************************************************
++ *		gluEndSurface (GLU32.@)
++ */
++void WINAPI wine_gluEndSurface( GLUnurbs *nurbs )
++{
++    FIXME( "%p stub\n", nurbs );
++}
++
++/***********************************************************************
++ *		gluNurbsSurface (GLU32.@)
++ */
++void WINAPI wine_gluNurbsSurface( GLUnurbs *nurbs, GLint sknot_count, float *sknot, GLint tknot_count,
++                                  GLfloat *tknot, GLint s_stride, GLint t_stride, GLfloat *points,
++                                  GLint sorder, GLint torder, GLenum type )
++{
++    FIXME( "%p %d %p %d %p %d %d %p %d %d %#x stub\n", nurbs, sknot_count, sknot, tknot_count, tknot,
++           s_stride, t_stride, points, sorder, torder, type );
++}
++
++/***********************************************************************
++ *		gluBeginTrim (GLU32.@)
++ */
++void WINAPI wine_gluBeginTrim( GLUnurbs *nurbs )
++{
++    FIXME( "%p stub\n", nurbs );
++}
++
++/***********************************************************************
++ *		gluEndTrim (GLU32.@)
++ */
++void WINAPI wine_gluEndTrim( GLUnurbs *nurbs )
++{
++    FIXME( "%p stub\n", nurbs );
++}
++
++/***********************************************************************
++ *		gluPwlCurve (GLU32.@)
++ */
++void WINAPI wine_gluPwlCurve( GLUnurbs *nurbs, GLint count, GLfloat *array, GLint stride, GLenum type )
++{
++    FIXME( "%p %d %p %d %#x stub\n", nurbs, count, array, stride, type );
++}

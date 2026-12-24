@@ -102,6 +102,8 @@ elif [[ "$mode" == --x11 ]]; then
         "$repo/tests/native/test_pending_input.c" -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o test_button_capture.exe \
         "$repo/tests/native/test_button_capture.c" -luser32
+    x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o test_nurbs_curves.exe \
+        "$repo/tests/native/test_nurbs_curves.c" -lopengl32 -lglu32 -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o rledibits.exe "$repo/tests/native/rledibits.c" -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o glmemdc.exe "$repo/tests/native/glmemdc.c" -lopengl32 -lgdi32
     x86_64-w64-mingw32-gcc -O2 -Wall -o toolbarsize.exe "$repo/tests/native/toolbarsize.c" -lcomctl32 -luser32
@@ -173,6 +175,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 30s "$1" ./test_pending_input.exe
         timeout --kill-after=3s 30s "$1" ./test_button_capture.exe
         timeout --kill-after=3s 30s "$1" ./test_button_capture.exe v6
+        timeout --kill-after=3s 60s "$1" ./test_nurbs_curves.exe
         timeout --kill-after=3s 30s "$1" ./rledibits.exe
         timeout --kill-after=3s 60s "$1" ./glmemdc.exe
         timeout --kill-after=3s 30s "$1" ./toolbarsize.exe
