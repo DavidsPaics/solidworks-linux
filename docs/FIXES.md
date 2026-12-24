@@ -102,6 +102,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0101 | winex11 | SOLIDWORKS closes without a message when a mouse is disconnected | When another mouse is used, Wine asks the X server for its button mapping. If the device was gone by then, the request failed with `XI_BadDevice`, and Xlib ended the program. Wine now expects this error |
 | 0110 | comctl32 | After the details of a question (task dialog) were opened or closed, a button has a wrong frame | The buttons were moved one after the other, and each took along what the one above had already drawn over it. Wine now draws the dialog again. Test: `tests/native/taskdlg.c` |
 | 0111 | comctl32 | "Save modified documents" has a button "See details" that only opens an empty line | SOLIDWORKS passes empty texts for the details and the footer. Windows treats an empty text like a missing one, Wine didn't. Test: `tests/native/taskdlg.c` |
+| 0134 | server | SOLIDWORKS sometimes ends during its start, without a message | Wine places a window with an owner behind the window right above the owner. If that one was just being destroyed, for instance because another program was closing, the window ended up in the wrong list of the wineserver, which then crashed. Such a neighbour is now ignored. Test: `tests/native/zorderdead.c` |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 
