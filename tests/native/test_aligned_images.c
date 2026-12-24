@@ -14,7 +14,7 @@
 #define RDATA_POS  (TEXT_POS + TEXT_SIZE)
 #define RELOC_POS  (RDATA_POS + RDATA_SIZE)
 #define TEXT_RVA   0x1000
-#define RDATA_RVA  0x30000
+#define RDATA_RVA  0x22000  /* Windows wants no gap after .text */
 #define RELOC_RVA  (RDATA_RVA + RDATA_SIZE)
 #define FILE_SIZE  (RELOC_POS + 0x200)
 #define BASE       0x180000000ull
@@ -154,6 +154,7 @@ int main(int argc, char **argv)
     BYTE *module, *other;
     DWORD old, code = 1;
 
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     GetTempPathW(MAX_PATH - 20, path);
     lstrcatW(path, L"swl-aligned.dll");
     if (argc > 1)  /* second process */
@@ -166,7 +167,12 @@ int main(int argc, char **argv)
     build(1, 1234);
     if (!write_file()) return printf("NOT OK could not write the library\n"), 1;
     module = (BYTE *)LoadLibraryW(path);
-    if (!module) return printf("NOT OK could not load the library: %lu\n", GetLastError()), 1;
+    if (!module)
+    {
+        printf("NOT OK could not load the library: %lu\n", GetLastError());
+        DeleteFileW(path);
+        return 1;
+    }
     check("content after loading", same_content(module));
     check("function runs", call(module) == 1234);
     if (wine) check("an aligned copy exists (Wine)", find_copy(copy));
