@@ -68,6 +68,8 @@ cd -- "$work"
 if [[ "$mode" == --caption ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o test_caption_drag.exe \
         "$repo/tests/native/test_caption_drag.c" -luser32
+    x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o test_frame_position.exe \
+        "$repo/tests/native/test_frame_position.c" -luser32 -lgdi32
     timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
         set -euo pipefail
         openbox > openbox.log 2>&1 &
@@ -91,6 +93,7 @@ if [[ "$mode" == --caption ]]; then
         for scenario in drag click jitter double escape veto cancel cancel-move; do
             timeout --kill-after=3s 15s "$1" ./test_caption_drag.exe "$scenario"
         done
+        timeout --kill-after=3s 60s "$1" ./test_frame_position.exe
     ' bash "$wine"
 elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -o winrecover.exe "$repo/tests/native/winrecover.c" -luser32
