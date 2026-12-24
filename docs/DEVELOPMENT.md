@@ -696,7 +696,7 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
   `ERROR_NOT_SUPPORTED` for unsupported privacy contexts, including third-party policies. The test
   needs unprivileged user namespaces and both MinGW compilers.
 - `tests/run-connector-smoke.sh` checks the Wine functions that the 3DEXPERIENCE connector needs (patches
-  0102 to 0109) in a disposable prefix, without the platform. It needs Python, OpenSSL and both MinGW
+  0102 to 0109, 0130) in a disposable prefix, without the platform. It needs Python, OpenSSL and both MinGW
   compilers.
 - The patched Wine used by the launchers skips automatic Gecko and Mono download dialogs. Wine
   still checks available local packages. Set `WINE_NO_ADDON_PROMPTS=0` for a command that should

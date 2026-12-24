@@ -34,6 +34,17 @@ run() {
     timeout --kill-after=3s 60s "$wine_dir/bin/wine" "$@" < /dev/null 2>/dev/null | tr -d '\r' || failed=1
 }
 
+# is the library loaded somewhere, with a part of it in the memory file that Wine shares between processes?
+is_shared() {
+    local maps
+    for maps in /proc/[0-9]*/maps; do
+        [[ -O "$maps" ]] || continue
+        maps=$(cat -- "$maps" 2>/dev/null) || continue
+        [[ "$maps" != *"/drive_c/large.dll"* || "$maps" != *memfd:wine-mapping* ]] || return 0
+    done
+    return 1
+}
+
 timeout --kill-after=5s 90s "$wine_dir/bin/wine" wineboot -i > "$work/wineboot.log" 2>&1 < /dev/null
 # in the session that creates a prefix, the SamSs service does not start, and TLS waits for it
 timeout --kill-after=2s 20s "$wine_dir/bin/wineserver" -k
@@ -54,6 +65,8 @@ for arch in x86_64 i686; do
     build throw_cpp_error
     build service_admin
     build wininet_websocket -lwininet
+    build large_image
+    "$arch-w64-mingw32-gcc" -O2 -shared -Wl,--file-alignment,512 -o "$drive/large.dll" "$repo/tests/native/large_image_dll.c"
 
     run 'C:\regsetvalue_size.exe'
     run 'C:\test_wininet_samesite_cookie.exe'
@@ -62,6 +75,12 @@ for arch in x86_64 i686; do
     for secure in 0 1; do
         for async in 0 1; do run 'C:\wininet_websocket.exe' "$(< "$work/port$secure")" "$secure" "$async"; done
     done
+    # the second process starts while the first one still has the library, with its own copy of a changed page
+    run 'C:\large_image.exe' 'C:\large.dll' 3 & first=$!
+    sleep 1.5
+    is_shared || { echo 'FAIL: the library is not shared'; failed=1; }
+    run 'C:\large_image.exe' 'C:\large.dll'
+    wait "$first" || failed=1
     if [[ $arch = x86_64 ]]; then  # 64-bit only
         build ndr_supplement -lrpcrt4
         build msi_file_path -lmsi

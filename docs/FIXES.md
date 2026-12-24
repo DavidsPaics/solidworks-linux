@@ -110,6 +110,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0109 | rpcrt4 | SOLIDWORKS crashes while it connects to 3DEXPERIENCE, or reports "not able to connected to IEC/PLMCSA" | The connector's interfaces come from a newer MIDL compiler. They need `NdrStubCall3` and the format type 0xb6, which wraps strings and context handles |
 | 0110 | comctl32 | After the details of a question (task dialog) were opened or closed, a button has a wrong frame | The buttons were moved one after the other, and each took along what the one above had already drawn over it. Wine now draws the dialog again. Test: `tests/native/taskdlg.c` |
 | 0111 | comctl32 | "Save modified documents" has a button "See details" that only opens an empty line | SOLIDWORKS passes empty texts for the details and the footer. Windows treats an empty text like a missing one, Wine didn't. Test: `tests/native/taskdlg.c` |
+| 0130 | server, ntdll | WebView2 and CEF take about 2 GB more memory than necessary with the 3DEXPERIENCE connector, enough to fill 16 GB | The sections of `msedge.dll` and `libcef.dll` are not page-aligned in the file, so Linux can't map them, and Wine read them into private memory for every browser process. For libraries of 128 MB and more, the wineserver now makes one aligned copy that all processes share. Six processes with both libraries: 640 MB instead of 1520 MB. Test: `tests/run-connector-smoke.sh` |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 
