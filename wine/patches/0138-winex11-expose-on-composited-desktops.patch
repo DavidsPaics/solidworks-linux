@@ -1,0 +1,51 @@
+Subject: winex11: Don't take Expose events as a sign of the window order on composited desktops
+
+Wine moves a window to the front of its own order when it gets an Expose event, because only visible parts used to
+get one. With a compositing manager every window has its own complete contents, and covered windows get these events
+too. The launcher keeps a window for each background document behind SOLIDWORKS. Wine moved it to the front, so that
+the next click went to that window and brought the previous document back.
+
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -852,6 +852,22 @@
+ }
+ 
+ 
++/* With a compositing manager every window has its own complete contents. It then also gets Expose events for parts
++ * that are behind other windows. */
++static BOOL is_desktop_composited( Display *display )
++{
++    static Atom atom;
++
++    if (!atom)
++    {
++        char name[32];
++        snprintf( name, sizeof(name), "_NET_WM_CM_S%d", DefaultScreen( display ) );
++        atom = XInternAtom( display, name, False );
++    }
++    return XGetSelectionOwner( display, atom ) != None;
++}
++
++
+ /***********************************************************************
+  *           X11DRV_Expose
+  */
+@@ -885,7 +901,8 @@
+         OffsetRect( &rect, data->rects.visible.left - data->rects.client.left,
+                     data->rects.visible.top - data->rects.client.top );
+ 
+-    if (event->window != root_window)
++    if (event->window == root_window) flags &= ~RDW_ALLCHILDREN;
++    else if (!is_desktop_composited( event->display ))
+     {
+         abs_rect = rect;
+         OffsetRect( &abs_rect, data->rects.client.left, data->rects.client.top );
+@@ -898,7 +915,6 @@
+         }
+         SERVER_END_REQ;
+     }
+-    else flags &= ~RDW_ALLCHILDREN;
+ 
+     release_win_data( data );
+ 
