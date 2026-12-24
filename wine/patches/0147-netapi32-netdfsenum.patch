@@ -1,0 +1,41 @@
+Subject: netapi32: Answer NetDfsEnum with an error
+
+SOLIDWORKS calls it for the server of a network path when it looks for the parts of an assembly. The call to the stub
+raised an exception, and the assembly didn't open.
+
+diff --git a/dlls/netapi32/netapi32.c b/dlls/netapi32/netapi32.c
+--- a/dlls/netapi32/netapi32.c
++++ b/dlls/netapi32/netapi32.c
+@@ -2701,6 +2701,20 @@
+ }
+ 
+ /************************************************************
++ *  NetDfsEnum (NETAPI32.@)
++ *
++ * Programs ask this about the server of a network path. There are no DFS namespaces here.
++ */
++NET_API_STATUS WINAPI NetDfsEnum(LPWSTR name, DWORD level, DWORD maxlen, LPBYTE *buffer, LPDWORD entries, LPDWORD resume)
++{
++    TRACE("(%s, %lu, %lu, %p, %p, %p)\n", debugstr_w(name), level, maxlen, buffer, entries, resume);
++
++    if (buffer) *buffer = NULL;
++    if (entries) *entries = 0;
++    return NERR_DfsNoSuchVolume;
++}
++
++/************************************************************
+  *  NetGetAadJoinInformation (NETAPI32.@)
+  */
+ HRESULT WINAPI NetGetAadJoinInformation(LPCWSTR tenant_id, PDSREG_JOIN_INFO *join_info)
+diff --git a/dlls/netapi32/netapi32.spec b/dlls/netapi32/netapi32.spec
+--- a/dlls/netapi32/netapi32.spec
++++ b/dlls/netapi32/netapi32.spec
+@@ -80,7 +80,7 @@
+ @ stub NetConfigSet
+ @ stub NetConnectionEnum
+ @ stub NetDfsAdd
+-@ stub NetDfsEnum
++@ stdcall NetDfsEnum(wstr long long ptr ptr ptr)
+ @ stub NetDfsGetInfo
+ @ stub NetDfsManagerGetConfigInfo
+ @ stub NetDfsMove
