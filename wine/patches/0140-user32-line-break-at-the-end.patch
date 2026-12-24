@@ -1,0 +1,35 @@
+user32: Count a line break at the end of a text in DrawText.
+
+Windows adds an empty line for it, except with DT_EDITCONTROL and DT_SINGLELINE. SOLIDWORKS reserves room for a second
+line that way in Defeature. As the height was too small, it rearranged the panel from another thread and crashed.
+
+diff --git a/dlls/user32/text.c b/dlls/user32/text.c
+--- a/dlls/user32/text.c
++++ b/dlls/user32/text.c
+@@ -615,7 +615,7 @@
+     int seg_i, seg_count, seg_j;
+     int max_seg_width;
+     int num_fit;
+-    BOOL word_broken, line_fits, ellipsified;
++    BOOL word_broken, line_fits, ellipsified, line_break = FALSE;
+     unsigned int j_in_seg;
+     *pprefix_offset = -1;
+ 
+@@ -794,6 +794,7 @@
+             {
+                 (*count)--, i++;
+             }
++            line_break = TRUE;
+             break;
+         }
+         /* else it was a Tab and we go around again */
+@@ -801,7 +802,8 @@
+ 
+     retsize->cx = plen;
+     *len = j;
+-    if (*count)
++    /* an empty line follows a line break at the end of the text, except in edit controls */
++    if (*count || (line_break && !(format & DT_EDITCONTROL)))
+         return (&str[i]);
+     else
+         return NULL;
