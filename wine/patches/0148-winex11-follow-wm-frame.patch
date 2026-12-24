@@ -1,0 +1,46 @@
+Subject: winex11: Follow the frame of the window manager after a resize
+
+A real ConfigureNotify gives the position in the frame. Openbox resizes a window first and moves its frame afterwards,
+and doesn't send a synthetic ConfigureNotify then. Wine kept the old position, and clicks landed in the wrong place.
+
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -1028,6 +1028,8 @@
+     if (!event->send_event) pos = host_window_map_point( data->parent, event->x, event->y );
+     else if (is_virtual_desktop()) FIXME( "synthetic event mapping not implemented\n" );
+ 
++    data->parent_coords = !event->send_event && data->parent;
++
+     pos = root_to_virtual_screen( pos.x, pos.y );
+     if (size.cx == 1 && size.cy == 1 && IsRectEmpty( &data->rects.window )) size.cx = size.cy = 0;
+     SetRect( &rect, pos.x, pos.y, pos.x + size.cx, pos.y + size.cy );
+@@ -1071,6 +1073,17 @@
+         pos = root_to_virtual_screen( pos.x, pos.y );
+         OffsetRect( &rect, pos.x - rect.left, pos.y - rect.top );
+         window_configure_notify( data, event->serial, &rect );
++    }
++    /* A WM that changes size and position together doesn't have to send a synthetic ConfigureNotify (ICCCM 4.1.5).
++     * Openbox resizes the window first and moves its frame afterwards, then the position from the real event is too old.
++     */
++    else if (data->managed && data->parent_coords && data->parent && !event->send_event)
++    {
++        pos = host_window_map_point( data->parent, event->x, event->y );
++        pos = root_to_virtual_screen( pos.x, pos.y );
++        rect = data->current_state.rect;
++        OffsetRect( &rect, pos.x - rect.left, pos.y - rect.top );
++        if (!EqualRect( &rect, &data->current_state.rect )) window_configure_notify( data, event->serial, &rect );
+     }
+ 
+     release_win_data( data );
+diff --git a/dlls/winex11.drv/x11drv.h b/dlls/winex11.drv/x11drv.h
+--- a/dlls/winex11.drv/x11drv.h
++++ b/dlls/winex11.drv/x11drv.h
+@@ -695,6 +695,7 @@
+     UINT        is_fullscreen : 1; /* is the window visible rect fullscreen */
+     UINT        is_offscreen : 1; /* has been moved offscreen by the window manager */
+     UINT        parent_invalid : 1; /* is the parent host window possibly invalid */
++    UINT        parent_coords : 1; /* the position in current_state.rect was computed from the position of the parent */
+     UINT        reparenting : 1; /* window is being reparented, likely from a decoration change */
+     UINT        is_resizable : 1; /* window is allowed to be resized by the window manager */
+     Window      embedder;       /* window id of embedder */
