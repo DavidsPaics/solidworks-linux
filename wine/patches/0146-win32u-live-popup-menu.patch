@@ -1,0 +1,244 @@
+Subject: win32u: Update a popup menu on the screen when its items change
+
+Windows gives the menu window its new size inside the call that changes the items, and draws it a moment later.
+SOLIDWORKS' command search only changes the items of the open menu while you type, and relies on that.
+
+diff --git a/dlls/win32u/menu.c b/dlls/win32u/menu.c
+--- a/dlls/win32u/menu.c
++++ b/dlls/win32u/menu.c
+@@ -49,6 +49,8 @@
+     RECT      rect;           /* item area (relative to the items_rect), see adjust_menu_item_rect */
+     UINT      xTab;           /* X position of text after Tab */
+     SIZE      bmpsize;        /* size needed for the HBMMENU_CALLBACK bitmap */
++    BOOL      measured;       /* the owner has measured this item since the menu was shown */
++    SIZE      owner_size;     /* its answer to WM_MEASUREITEM */
+ };
+ 
+ /* menu user object */
+@@ -434,6 +436,13 @@
+     return menu;
+ }
+ 
++/* Check if the items of a menu are on the screen in a window of their own, so not in a menu bar */
++static BOOL is_popup_shown( const struct menu *menu )
++{
++    return (menu->wFlags & MF_POPUP) && menu->hWnd &&
++           get_class_long( menu->hWnd, GCW_ATOM, FALSE ) == POPUPMENU_CLASS_ATOM && is_window_visible( menu->hWnd );
++}
++
+ static struct menu *insert_menu_item( HMENU handle, UINT id, UINT flags, UINT *ret_pos )
+ {
+     struct menu_item *new_items;
+@@ -474,6 +483,8 @@
+     }
+     menu->items = new_items;
+     menu->nItems++;
++    if (menu->FocusedItem != NO_SELECTED_ITEM && menu->FocusedItem >= pos && is_popup_shown( menu ))
++        menu->FocusedItem++;
+     memset( &new_items[pos], 0, sizeof(*new_items) );
+     menu->Height = 0; /* force size recalculate */
+ 
+@@ -738,6 +749,9 @@
+     return TRUE;
+ }
+ 
++static void update_shown_popup( HMENU handle, UINT index );
++static void hide_sub_popups( HWND owner, HMENU hmenu, BOOL send_select, UINT flags );
++
+ /*******************************************************************
+  *           NtUserCheckMenuItem    (win32u.@)
+  */
+@@ -767,6 +781,7 @@
+     UINT oldflags, pos;
+     struct menu *menu;
+     struct menu_item *item;
++    BOOL changed;
+ 
+     TRACE( "(%p, %04x, %04x)\n", handle, id, flags );
+ 
+@@ -777,6 +792,8 @@
+     item = &menu->items[pos];
+     oldflags = item->fState & (MF_GRAYED | MF_DISABLED);
+     item->fState ^= (oldflags ^ flags) & (MF_GRAYED | MF_DISABLED);
++    changed = (item->fState & (MF_GRAYED | MF_DISABLED)) != oldflags;
++    handle = menu->handle;
+ 
+     /* If the close item in the system menu change update the close button */
+     if (item->wID == SC_CLOSE && oldflags != flags && menu->hSysMenuOwner)
+@@ -802,6 +819,7 @@
+     else
+         release_menu_ptr( menu );
+ 
++    if (changed) update_shown_popup( handle, pos );
+     return oldflags;
+ }
+ 
+@@ -1306,6 +1324,7 @@
+                                        MENUITEMINFOW *info, UNICODE_STRING *str )
+ {
+     struct menu *menu;
++    HMENU target;
+     UINT i;
+     BOOL ret;
+ 
+@@ -1347,8 +1366,10 @@
+         }
+ 
+         ret = set_menu_item_info( &menu->items[i], info );
++        target = menu->handle;
++        release_menu_ptr(menu);
+         if (!ret) NtUserRemoveMenu( handle, pos, flags );
+-        release_menu_ptr(menu);
++        else update_shown_popup( target, NO_SELECTED_ITEM );
+         break;
+ 
+     case NtUserSetMenuItemInfo:
+@@ -1367,7 +1388,9 @@
+ 
+         ret = set_menu_item_info( &menu->items[i], info );
+         if (ret) menu->Height = 0; /* force size recalculate */
++        target = menu->handle;
+         release_menu_ptr(menu);
++        if (ret) update_shown_popup( target, (info->fMask & ~(MIIM_STATE | MIIM_ID | MIIM_DATA)) ? NO_SELECTED_ITEM : i );
+         break;
+ 
+     case NtUserGetMenuState:
+@@ -1408,6 +1431,24 @@
+     if (!(menu = find_menu_item( handle, id, flags, &pos )))
+         return FALSE;
+ 
++    handle = menu->handle;
++    if (pos == menu->FocusedItem && is_popup_shown( menu ))
++    {
++        HWND owner = menu->hwndOwner;
++
++        /* Close the submenu of the item. This sends messages, so the menu may be a different one afterwards. */
++        release_menu_ptr( menu );
++        hide_sub_popups( owner, handle, FALSE, 0 );
++        if (!(menu = find_menu_item( handle, pos, MF_BYPOSITION, &pos ))) return FALSE;
++    }
++
++    /* The selection stays with its item */
++    if (menu->FocusedItem != NO_SELECTED_ITEM && is_popup_shown( menu ))
++    {
++        if (menu->FocusedItem == pos) menu->FocusedItem = NO_SELECTED_ITEM;
++        else if (menu->FocusedItem > pos) menu->FocusedItem--;
++    }
++
+     /* Remove item */
+     free( menu->items[pos].text );
+ 
+@@ -1429,8 +1470,10 @@
+         new_items = realloc( menu->items, menu->nItems * sizeof(*item) );
+         if (new_items) menu->items = new_items;
+     }
++    if (menu->FocusedItem >= menu->nItems) menu->FocusedItem = NO_SELECTED_ITEM;
+ 
+     release_menu_ptr(menu);
++    update_shown_popup( handle, NO_SELECTED_ITEM );
+     return TRUE;
+ }
+ 
+@@ -1448,8 +1491,9 @@
+     if (menu->items[pos].fType & MF_POPUP)
+         NtUserDestroyMenu( menu->items[pos].hSubMenu );
+ 
+-    NtUserRemoveMenu( menu->handle, pos, flags | MF_BYPOSITION );
++    handle = menu->handle;
+     release_menu_ptr( menu );
++    NtUserRemoveMenu( handle, pos, flags | MF_BYPOSITION );
+     return TRUE;
+ }
+ 
+@@ -2058,7 +2102,18 @@
+         mis.itemData   = item->dwItemData;
+         mis.itemHeight = od_item_height;
+         mis.itemWidth  = 0;
+-        send_message( owner, WM_MEASUREITEM, 0, (LPARAM)&mis );
++        if (menu_bar || !item->measured)
++        {
++            send_message( owner, WM_MEASUREITEM, 0, (LPARAM)&mis );
++            item->owner_size.cx = mis.itemWidth;
++            item->owner_size.cy = mis.itemHeight;
++            item->measured = !menu_bar;
++        }
++        else
++        {
++            mis.itemWidth = item->owner_size.cx;
++            mis.itemHeight = item->owner_size.cy;
++        }
+         /* Tests reveal that Windows ( Win95 through WinXP) adds twice the average
+          * width of a menufont character to the width of an owner-drawn menu. */
+         item->rect.right += mis.itemWidth + 2 * menucharsize.cx;
+@@ -3088,12 +3143,54 @@
+     NtUserReleaseDC( 0, hdc );
+ }
+ 
++/* Show a change of the items of a menu that is already on the screen. The window gets its new size at once, and its
++ * top left corner stays where it is, however the menu was aligned. With an index, only that item looks different.
++ * The caller must not hold the menu, because new owner-drawn items are measured here. */
++static void update_shown_popup( HMENU handle, UINT index )
++{
++    struct menu *menu = unsafe_menu_ptr( handle );
++    UINT max_height, visible;
++    MONITORINFO info;
++    RECT rect;
++
++    if (!menu || !is_popup_shown( menu )) return;
++
++    TRACE( "hmenu %p items %u index %#x\n", handle, menu->nItems, index );
++
++    if (index < menu->nItems)
++    {
++        rect = menu->items[index].rect;
++        adjust_menu_item_rect( menu, &rect );
++        NtUserInvalidateRect( menu->hWnd, &rect, FALSE );
++        return;
++    }
++
++    info = monitor_info_from_window( menu->hWnd, MONITOR_DEFAULTTONEAREST );
++    max_height = info.rcWork.bottom - info.rcWork.top;
++    if (menu->cyMax) max_height = min( max_height, menu->cyMax );
++    calc_popup_menu_size( menu, max_height );
++    if (!menu->nItems) menu->Width = menu->Height = 2 * MENU_MARGIN;
++
++    visible = menu->items_rect.bottom - menu->items_rect.top;
++    if (!menu->bScrolling || menu->nTotalHeight <= visible) menu->nScrollPos = 0;
++    else menu->nScrollPos = min( menu->nScrollPos, menu->nTotalHeight - visible );
++
++    /* Move it only if it has become too large for its place, so that all items can be reached */
++    get_window_rect( menu->hWnd, &rect, get_thread_dpi() );
++    if (rect.left + menu->Width > info.rcWork.right) rect.left = max( info.rcWork.left, info.rcWork.right - menu->Width );
++    if (rect.top + menu->Height > info.rcWork.bottom) rect.top = max( info.rcWork.top, info.rcWork.bottom - menu->Height );
++
++    NtUserSetWindowPos( menu->hWnd, 0, rect.left, rect.top, menu->Width, menu->Height,
++                        SWP_NOZORDER | SWP_NOACTIVATE );
++    NtUserInvalidateRect( menu->hWnd, NULL, FALSE );
++}
++
+ static BOOL show_popup( HWND owner, HMENU hmenu, UINT id, UINT flags,
+                         int x, int y, INT xanchor, INT yanchor )
+ {
+     struct menu *menu;
+     MONITORINFO info;
+-    UINT max_height;
++    UINT max_height, i;
+     RECT rect;
+ 
+     TRACE( "owner=%p hmenu=%p id=0x%04x x=0x%04x y=0x%04x xa=0x%04x ya=0x%04x\n",
+@@ -3107,6 +3204,7 @@
+     }
+ 
+     menu->nScrollPos = 0;
++    for (i = 0; i < menu->nItems; i++) menu->items[i].measured = FALSE;
+ 
+     /* FIXME: should use item rect */
+     SetRect( &rect, x, y, x, y );
+@@ -3413,6 +3511,7 @@
+        send_message( owner, WM_INITMENUPOPUP, (WPARAM)item->hSubMenu,
+                      MAKELPARAM( menu->FocusedItem, IS_SYSTEM_MENU( menu )));
+ 
++    if (menu->FocusedItem >= menu->nItems) return hmenu;  /* the program has removed the item */
+     item = &menu->items[menu->FocusedItem];
+     rect = item->rect;
+ 
