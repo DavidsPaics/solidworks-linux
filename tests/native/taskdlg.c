@@ -1,6 +1,7 @@
 /* Task dialogs with command links, as SOLIDWORKS' question "Save modified documents":
  * - Empty texts count as missing: no details button, and the same size as without them.
- * - Opening and closing the details leaves no wrong pixels, compared with a complete redraw. */
+ * - Opening and closing the details leaves no wrong pixels, compared with a complete redraw.
+ * Notices with an OK button: Escape closes them if the program allows it or if there is a Cancel button. */
 #include <windows.h>
 #include <commctrl.h>
 #include <stdio.h>
@@ -79,6 +80,19 @@ static HRESULT CALLBACK callback(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
     return S_OK;
 }
 
+/* Presses Escape twice. lParam: number of times that the program refuses to close. */
+static int cancels;
+static HRESULT CALLBACK escape_callback(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, LONG_PTR refuse)
+{
+    static int presses;
+    if (msg == TDN_CREATED) presses = cancels = 0;
+    if (msg == TDN_BUTTON_CLICKED && wparam == IDCANCEL) return cancels++ < refuse ? S_FALSE : S_OK;
+    if (msg != TDN_TIMER || wparam < 300 * (presses + 1)) return S_OK;
+    if (presses++ < 2) PostMessageW(GetFocus(), WM_KEYDOWN, VK_ESCAPE, 0);
+    else EndDialog(hwnd, 99);
+    return S_OK;
+}
+
 /* Task dialogs exist only in version 6 of the common controls. */
 static BOOL use_version_6(void)
 {
@@ -104,6 +118,17 @@ int main(void)
 {
     static const TASKDIALOG_BUTTON buttons[] = {{100, L"&Save all\nAll modified documents will be saved."},
                                                 {101, L"Do&n't Save\nAll changes to unsaved documents will be lost."}};
+    static const struct
+    {
+        const char *name; TASKDIALOG_FLAGS flags; TASKDIALOG_COMMON_BUTTON_FLAGS buttons; int refuse, result, cancels;
+    }
+    escape[] =
+    {
+        {"OK", 0, TDCBF_OK_BUTTON, 0, 99, 0},
+        {"OK, may be cancelled", TDF_ALLOW_DIALOG_CANCELLATION, TDCBF_OK_BUTTON, 0, IDCANCEL, 1},
+        {"OK, may be cancelled, refused once", TDF_ALLOW_DIALOG_CANCELLATION, TDCBF_OK_BUTTON, 1, IDCANCEL, 2},
+        {"OK and Cancel", 0, TDCBF_OK_BUTTON | TDCBF_CANCEL_BUTTON, 0, IDCANCEL, 1},
+    };
     static const WCHAR *details[] = {NULL, L"", L"First document\nSecond document\nThird document"};
     TASKDIALOGCONFIG config = {sizeof(config)};
     HRESULT (WINAPI *task_dialog)(const TASKDIALOGCONFIG *, int *, int *, BOOL *);
@@ -124,6 +149,17 @@ int main(void)
         config.pszExpandedControlText = L"Hide details"; config.pszCollapsedControlText = L"See details";
         config.pfCallback = callback; config.lpCallbackData = i;
         if (!task_dialog || FAILED(task_dialog(&config, NULL, NULL, NULL))) { printf("no task dialog\n"); return 1; }
+    }
+    for (int i = 0; i < ARRAYSIZE(escape); i++)
+    {
+        TASKDIALOGCONFIG notice = {sizeof(notice)}; int result = 0;
+        notice.dwFlags = TDF_CALLBACK_TIMER | escape[i].flags;
+        notice.dwCommonButtons = escape[i].buttons;
+        notice.pszWindowTitle = L"Task dialog"; notice.pszContent = L"Press Escape.";
+        notice.pfCallback = escape_callback; notice.lpCallbackData = escape[i].refuse;
+        task_dialog(&notice, &result, NULL, NULL);
+        printf("Escape, %s: result %d, asked %d times\n", escape[i].name, result, cancels);
+        wrong += result != escape[i].result || cancels != escape[i].cancels;
     }
     printf(wrong ? "FAIL\n" : "pass\n");
     return wrong != 0;
