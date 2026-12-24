@@ -1,0 +1,23 @@
+services: Run services with full administrator rights.
+
+The service manager had the limited token of a normal program, and the services inherited it. So did the
+programs that they start: the service of the 3DEXPERIENCE Launcher could not install the connector, because
+Windows Installer refused to do it without administrator rights.
+
+diff --git a/programs/services/services.c b/programs/services/services.c
+--- a/programs/services/services.c
++++ b/programs/services/services.c
+@@ -1313,8 +1313,13 @@
+     JOBOBJECT_EXTENDED_LIMIT_INFORMATION job_limit;
+     JOBOBJECT_ASSOCIATE_COMPLETION_PORT port_info;
+     HANDLE started_event, process_monitor_thread;
++    NTSTATUS status;
+     DWORD err;
+ 
++    /* services have full administrator rights, and so do the programs that they start */
++    status = NtSetInformationProcess(GetCurrentProcess(), ProcessWineGrantAdminToken, NULL, 0);
++    if (status) WINE_WARN("couldn't set admin token, error %#lx\n", status);
++
+     job_object = CreateJobObjectW(NULL, NULL);
+     job_limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+     if (!SetInformationJobObject(job_object, JobObjectExtendedLimitInformation, &job_limit, sizeof(job_limit)))

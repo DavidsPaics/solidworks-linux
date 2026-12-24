@@ -33,7 +33,8 @@ work. All 59 scripted feature checks pass (`tests/run-api-sweep.sh`).
 
 Known problems (details in [docs/STATUS.md](docs/STATUS.md)):
 
-- The 3DEXPERIENCE sign-in page opens, but signing in and the PDM connector haven't been tested.
+- The 3DEXPERIENCE connector opens assemblies from the platform, but it is not part of `install.sh` yet. Saving to the
+  platform hasn't been tested.
 - On the Arch Linux computer, very short clicks on ribbon buttons were sometimes ignored. A cause was fixed
   on the Fedora laptop; the fix has not been checked on Arch yet.
 

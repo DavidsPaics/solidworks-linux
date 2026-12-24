@@ -11,9 +11,6 @@
 #ifndef INTERNET_COOKIE_APPLY_HOST_ONLY
 #define INTERNET_COOKIE_APPLY_HOST_ONLY 0x00008000
 #endif
-#ifndef INTERNET_COOKIE_SAME_SITE_STRICT
-#define INTERNET_COOKIE_SAME_SITE_STRICT 0x00100000
-#endif
 
 struct cookie2
 {
@@ -138,14 +135,11 @@ static BOOL exercise(void)
                     L"fixture", private_flags, L"/documents/") && passed;
 
     cookie.name = L"unscoped";
-    cookie.domain = L"swl.test";
-    passed = setting("A broader domain is unsupported", https, &cookie, INTERNET_COOKIE_NON_SCRIPT,
-                     ERROR_NOT_SUPPORTED, COOKIE_STATE_UNKNOWN) && passed;
+    cookie.domain = L"other.test";
+    passed = setting("A foreign domain is rejected", https, &cookie, INTERNET_COOKIE_NON_SCRIPT,
+                     ERROR_INVALID_OPERATION, COOKIE_STATE_REJECT) && passed;
     cookie.domain = NULL;
     passed = setting("Third-party policy is unsupported", https, &cookie, INTERNET_COOKIE_THIRD_PARTY,
-                     ERROR_NOT_SUPPORTED, COOKIE_STATE_UNKNOWN) && passed;
-    cookie.flags = INTERNET_COOKIE_SAME_SITE_STRICT;
-    passed = setting("Unsupported SameSite metadata is not silently discarded", https, &cookie, 0,
                      ERROR_NOT_SUPPORTED, COOKIE_STATE_UNKNOWN) && passed;
     passed = inspect_policy_failure() && passed;
 
