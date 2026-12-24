@@ -68,6 +68,7 @@ Linux container.
 | Windows without a position, such as File → Share, opened in the corner of the screen | Patch 0094 |
 | The Measure and Add-Ins windows had an old-fashioned title bar instead of the desktop's | Patches 0075 and 0076 |
 | File → Send To: the mail program said that the file does not exist | Patch 0078 |
+| Draft Analysis left the part grey, and SOLIDWORKS could stop responding after it (Mesa drivers) | A Mesa option in `lib/common.sh` |
 | Esc answered "Yes, No" questions with an answer that applications don't expect | Patch 0079 |
 | SOLIDWORKS often ignored Esc and other keys after switching to another window and back | Patches 0095 and 0096 |
 | The Modify box lost the keyboard after switching to another program and back | Patch 0099 |
