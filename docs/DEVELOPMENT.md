@@ -125,10 +125,9 @@ renderer the test exercised.
 2. Core functions: the UI and the everyday modelling tools without bugs, and every sketch and feature
    tool in `tests/api/feature_sweep.vbs`.
 3. 3DEXPERIENCE: connecting SOLIDWORKS to the platform (versioning). Signing in, connecting and opening an
-   assembly work. Still to do: installing the connector with `install.sh`, and saving to the platform. The
-   connector is not on the SP5.4 media: the platform installs it through the 3DEXPERIENCE Launcher. The
-   Launcher's service has to be marked interactive (service `Type` 0x110), or its confirmation box stays
-   on a hidden desktop.
+   assembly work. Still to do: saving to the platform. The connector is not on the SP5.4 media: the platform
+   installs it through the 3DEXPERIENCE Launcher (`lib/3dexperience.sh`). The Launcher's service has to be
+   marked interactive (service `Type` 0x110), or its confirmation box stays on a hidden desktop.
 4. Everything else: add-ins, per-document windows, a broad bug check.
 
 ## Open investigations

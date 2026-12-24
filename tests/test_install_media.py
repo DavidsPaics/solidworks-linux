@@ -182,7 +182,7 @@ printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
                 os.write(keyboard, typed.encode())
                 self.trace.write_text("")
                 result = subprocess.run(
-                    [self.install, "--no-deps", self.setup], cwd=self.root, env=self.env,
+                    [self.install, "--no-deps", "--no-3dexperience", self.setup], cwd=self.root, env=self.env,
                     stdin=terminal, capture_output=True, text=True, timeout=10,
                 )
                 os.close(terminal)
@@ -190,6 +190,32 @@ printf 'i2\ti4\tL64\tS255\nMedia\tDiskId\n1\t1\t\t%s\n' "$cab"
                 self.assertEqual(self.trace.read_text().splitlines(), ["download", str(expected)])
                 if "nowhere" in typed:
                     self.assertIn(f"installation files found in: {self.home}/nowhere", result.stderr)
+
+    def test_3dexperience_is_asked_for_and_can_be_chosen_or_added_later(self):
+        folder = self.root / "Downloaded media"
+        self.media(folder, "swwi/data/solidworks.msi")
+        marker = self.root / "prefix/.swl-3dexperience"
+        for typed, options, chosen in (("y\n", (), True), ("\n", (), False), ("n\n", (), False),
+                                       ("", ("--3dexperience",), True), ("", ("--no-3dexperience",), False)):
+            with self.subTest(typed=typed, options=options):
+                marker.unlink(missing_ok=True)
+                keyboard, terminal = pty.openpty()
+                self.addCleanup(os.close, keyboard)
+                os.write(keyboard, typed.encode())
+                result = subprocess.run([self.install, "--no-deps", *options, "--media", folder], cwd=self.root,
+                                        env=self.env, stdin=terminal, capture_output=True, text=True, timeout=10)
+                os.close(terminal)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("Do you also want to use 3DEXPERIENCE" in result.stderr, not options)
+                self.assertEqual((marker.exists(), "--3dexperience ADDRESS" in result.stderr), (chosen, chosen))
+        # Later, for an installed SOLIDWORKS. Without one, the option alone is not enough.
+        self.assertIn("Usage", self.run_install("--3dexperience", status=1)[1])
+        program = self.root / "prefix/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS/SLDWORKS.exe"
+        program.parent.mkdir(parents=True)
+        program.touch()
+        marker.unlink(missing_ok=True)
+        self.assertEqual(self.run_install("--3dexperience")[0], [])
+        self.assertTrue(marker.exists())
 
     def test_problems_are_reported_before_the_long_steps(self):
         self.setup_file("2027 SP0")

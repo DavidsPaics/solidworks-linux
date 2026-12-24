@@ -9,6 +9,7 @@
 #   SWL_THEME=...   light or dark Open and Save dialogs (default: the desktop's setting)
 #   solidworks --install-desktop   add a menu entry and open SOLIDWORKS files with this launcher
 #   solidworks --edrawings [file]  open the standalone eDrawings Viewer
+#   solidworks --3dexperience [address]  open a 3DEXPERIENCE platform in Firefox; it starts SOLIDWORKS from there
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/../lib/common.sh"
 
@@ -40,6 +41,18 @@ Categories=Graphics;Engineering;3DGraphics;
 MimeType=application/x-sldprt;application/x-sldasm;application/x-slddrw;
 StartupWMClass=sldworks.exe
 DESKTOP
+    if [[ -f "$WINEPREFIX/.swl-3dexperience" ]]; then   # chosen in install.sh
+        cat > "$apps/solidworks-linux-3dexperience.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=3DEXPERIENCE for SOLIDWORKS
+Comment=Open your 3DEXPERIENCE platform and start SOLIDWORKS from there
+Exec=$desktop_command "$desktop_exec" --3dexperience
+Icon=$icon
+Categories=Graphics;Engineering;Network;
+DESKTOP
+        swl_log "menu entry: $apps/solidworks-linux-3dexperience.desktop"
+    fi
     mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/mime/packages"
     cat > "${XDG_DATA_HOME:-$HOME/.local/share}/mime/packages/solidworks-linux.xml" <<'MIME'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -71,6 +84,13 @@ if [[ "${1:-}" == --edrawings ]]; then
     fi
     [[ -f "$drive_c/$app_exe" ]] || swl_die "eDrawings not found in the prefix (install the edrawings product from media)"
 else
+    if [[ "${1:-}" == --3dexperience ]]; then
+        shift
+        app=3dexperience
+        source "$SWL_REPO/lib/3dexperience.sh"
+        # Already open: another window of that browser.
+        ! swl_claimed "$app" || exec firefox --profile "$SWL_3DX_BROWSER" "$@"
+    fi
     [[ -f "$drive_c/$app_exe" ]] || swl_die "SOLIDWORKS not found in the prefix (run scripts/04-populate-prefix.sh)"
 fi
 
@@ -132,7 +152,7 @@ if [[ $app == solidworks ]]; then
         if use_open_session "$@"; then exit 0; fi
     done
 else
-    swl_claim_prefix edrawings
+    swl_claim_prefix "$app"
 fi
 
 # A session that crashed while exiting can leave threads behind without any window; end it.
@@ -152,7 +172,7 @@ windows_args "$@"
 args=("C:\\${app_exe//\//\\}" "${args[@]}")
 
 swl_gst_registry
-if [[ $app == solidworks ]]; then
+if [[ $app != edrawings ]]; then
     swl_check_wine_build
     swl_gl_identity
     swl_realview
@@ -177,15 +197,23 @@ document_windows="${SWL_DOCUMENT_WINDOWS:-auto}"
 if [[ "$document_windows" == auto ]]; then
     [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:KDE:* ]] && document_windows=1 || document_windows=0
 fi
-if [[ $app == solidworks && "$document_windows" == 1 ]]; then
+if [[ $app != edrawings && "$document_windows" == 1 ]]; then
     if helper=$(build_helper document-windows -luser32 -lgdi32 -lshell32 2>>"$log"); then
         # It waits for the SOLIDWORKS window and ends with it.
-        ( trap '' HUP; exec wine "$helper" >>"$log" 2>&1 </dev/null ) &
+        if [[ $app == solidworks ]]; then
+            ( trap '' HUP; exec wine "$helper" >>"$log" 2>&1 </dev/null ) &
+        else   # the platform may start SOLIDWORKS late, or again
+            ( trap '' HUP; while swl_claimed "$app"; do wine "$helper" || sleep 5; done >>"$log" 2>&1 </dev/null ) &
+        fi
     else
         swl_warn "could not build the helper for document windows (requires x86_64-w64-mingw32-gcc)"
     fi
 fi
 # In a detached process, so that it outlives SOLIDWORKS and a terminal that is closed.
 ( trap '' HUP; swl_end_background_when_closed >>"$log" 2>&1 </dev/null & )
+if [[ $app == 3dexperience ]]; then
+    swl_run_3dx "$@" 2>>"$log"
+    exit 0
+fi
 cd -- "$drive_c/${app_exe%/*}"
 exec wine "${args[@]}" >>"$log" 2>&1

@@ -235,12 +235,15 @@ swl_sync_theme
         launcher = (REPO / "bin/solidworks").read_text()
         start = launcher.index('document_windows="${SWL_DOCUMENT_WINDOWS:-auto}"')
         block = launcher[start:launcher.index("# In a detached process, so that it outlives", start)]
+        # The platform can start SOLIDWORKS again, so there the helper runs as long as the browser is open: once here.
         script = ('set -euo pipefail; app=$1; log=/dev/null; build_helper() { echo "$1.exe"; }\n'
+                  'n=0; swl_claimed() { ((n++ < 1)); }\n'
                   'wine() { echo "wine $*" >&3; }; swl_warn() { echo "$*" >&3; }; exec 3>&1\n'
                   + block.replace("exec wine", "wine") + "wait\n")
         for app, desktop, choice, expected in (
                 ("solidworks", "KDE", None, True), ("solidworks", "GNOME", None, False), ("solidworks", None, None, False),
-                ("solidworks", "sway", "1", True), ("solidworks", "KDE", "0", False), ("edrawings", "KDE", "1", False)):
+                ("solidworks", "sway", "1", True), ("solidworks", "KDE", "0", False), ("edrawings", "KDE", "1", False),
+                ("3dexperience", "KDE", None, True)):
             with self.subTest(app=app, desktop=desktop, choice=choice):
                 env = {"PATH": os.environ["PATH"]}
                 if desktop: env["XDG_CURRENT_DESKTOP"] = desktop
@@ -248,6 +251,55 @@ swl_sync_theme
                 result = subprocess.run(["bash", "-c", script, "launcher", app], env=env, check=True,
                                         capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.stdout, "wine document-windows.exe\n" if expected else "")
+
+    def test_3dexperience_launcher_is_installed_when_the_browser_has_downloaded_it(self):
+        # Firefox downloads a file while the script waits. Only the complete 3DEXPERIENCE Launcher is installed.
+        script = r"""
+source lib/common.sh; source lib/3dexperience.sh
+sleep() { command sleep 0.05; }
+swl_notify() { echo "notify $2"; }
+winepath() { echo "WIN:${2##*/}"; }
+msiinfo() { printf 'Property\tValue\r\nProductName\t%s\r\n' "$(cat "$2")"; }
+wine() { echo "wine $*"
+    [[ "$*" != msiexec* ]] || { mkdir -p "${SWL_3DX_LAUNCHER%/*}"; touch "$SWL_3DX_LAUNCHER"; }; }
+swl_run_3dx "$@"
+"""
+        firefox = r"""#!/usr/bin/env bash
+[[ "$1" != --version ]] || { echo "Mozilla Firefox 162.0.1"; exit; }
+echo "firefox $*" >&2
+for i in "$@"; do [[ ! -d "$i" ]] || d="$i/downloads"; done
+[[ "$PARTIAL" == 0 ]] || touch "$d/a file.msi.part"
+printf '%s' "$NAME" > "$d/a file.msi"
+sleep 0.6
+"""
+        for product, partial, installed, expected in (
+                ("3DEXPERIENCE Launcher", 0, False, True), ("3DEXPERIENCE Launcher", 1, False, False),
+                ("Another program", 0, False, False), ("3DEXPERIENCE Launcher", 0, True, False)):
+            with self.subTest(product=product, partial=partial, installed=installed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "bin").mkdir()
+                (root / "bin/firefox").write_text(firefox)
+                (root / "bin/firefox").chmod(0o755)
+                launcher = root / ("prefix/drive_c/Program Files/Dassault Systemes/3DEXPERIENCE Launcher/"
+                                   "3DEXPERIENCELauncherSysTray.exe")
+                if installed:
+                    launcher.parent.mkdir(parents=True)
+                    launcher.touch()
+                result = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", script, "launcher", "https://platform.example"], cwd=REPO,
+                    env=os.environ | {"PATH": f"{root}/bin:{os.environ['PATH']}", "WINEPREFIX": str(root / "prefix"),
+                                      "SWL_DATA": str(root / "data"), "SWL_LOGS": str(root / "logs"), "SWL_GPU": "all",
+                                      "NAME": product, "PARTIAL": str(partial)},
+                    capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                log = root / "logs/3dexperience-launcher.log"
+                calls = log.read_text() if log.exists() else ""
+                self.assertEqual("msiexec /i WIN:a file.msi /qn" in calls, expected)
+                self.assertEqual("Go on in the browser" in result.stdout, expected)
+                profile = root / "data/3dexperience-browser"
+                self.assertEqual(profile.stat().st_mode & 0o777, 0o700)
+                self.assertIn("Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0",
+                              (profile / "user.js").read_text())
 
     def test_winepath_failure_stops_launch_and_success_preserves_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
