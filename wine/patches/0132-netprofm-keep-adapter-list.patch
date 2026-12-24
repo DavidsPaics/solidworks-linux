@@ -1,0 +1,152 @@
+Subject: netprofm: Keep the list of network adapters for a second
+
+Every INetworkListManager read all network adapters with their addresses and gateways when it was created.
+On Windows a service keeps the list, so programs can ask at any time.
+
+Once the mouse has been over the model, SOLIDWORKS creates about five list managers for every message to its
+main window. That took 13 ms each time.
+
+Keep the list for a second, for all list managers of the process.
+
+diff --git a/dlls/netprofm/list.c b/dlls/netprofm/list.c
+--- a/dlls/netprofm/list.c
++++ b/dlls/netprofm/list.c
+@@ -1841,56 +1841,108 @@
+     return FALSE;
+ }
+ 
+-static void init_networks( struct list_manager *mgr )
++struct adapter
+ {
+-    BOOL has_local, has_global;
+-    IP_ADAPTER_ADDRESSES *buf, *aa;
+     GUID id;
++    BOOL has_local_v6;
++    BOOL has_global_v6;
++    BOOL has_address_v4;
++    BOOL has_gateway_v4;
++};
++
++static CRITICAL_SECTION adapters_cs;
++static CRITICAL_SECTION_DEBUG adapters_cs_debug =
++{
++    0, 0, &adapters_cs,
++    { &adapters_cs_debug.ProcessLocksList, &adapters_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": adapters_cs") }
++};
++static CRITICAL_SECTION adapters_cs = { &adapters_cs_debug, -1, 0, 0, 0, 0 };
++
++static struct adapter *adapters;
++static unsigned int adapters_count;
++static ULONGLONG adapters_time;
++
++/* On Windows a service always has the list ready. SOLIDWORKS creates a list manager for every window
++ * message, so keep the list for a second. The caller must hold adapters_cs. */
++static void update_adapters(void)
++{
++    IP_ADAPTER_ADDRESSES *buf, *aa;
++    unsigned int count = 0;
++    NET_LUID luid;
++
++    if (adapters_time && GetTickCount64() - adapters_time < 1000) return;
++
++    free( adapters );
++    adapters = NULL;
++    adapters_count = 0;
++
++    if ((buf = get_network_adapters()))
++    {
++        for (aa = buf; aa; aa = aa->Next) count++;
++        if ((adapters = calloc( count, sizeof(*adapters) )))
++        {
++            for (aa = buf; aa; aa = aa->Next)
++            {
++                struct adapter *adapter = &adapters[adapters_count];
++
++                if (!wcscmp( aa->FriendlyName, L"lo" )) continue;
++
++                ConvertInterfaceIndexToLuid( aa->IfIndex, &luid );
++                ConvertInterfaceLuidToGuid( &luid, &adapter->id );
++                has_ipv6_address( aa, &adapter->has_local_v6, &adapter->has_global_v6 );
++                adapter->has_address_v4 = has_ipv4_address( aa );
++                adapter->has_gateway_v4 = has_ipv4_gateway_address( aa );
++                adapters_count++;
++            }
++        }
++        free( buf );
++    }
++    adapters_time = GetTickCount64();
++}
++
++static void init_networks( struct list_manager *mgr )
++{
++    unsigned int i;
+ 
+     FIXME( "no support for detecting network changes\n" );
+ 
+     list_init( &mgr->networks );
+     list_init( &mgr->connections );
+ 
+-    if (!(buf = get_network_adapters())) return;
++    EnterCriticalSection( &adapters_cs );
++    update_adapters();
+ 
+-    memset( &id, 0, sizeof(id) );
+-    for (aa = buf; aa; aa = aa->Next)
++    for (i = 0; i < adapters_count; i++)
+     {
++        const struct adapter *adapter = &adapters[i];
+         struct network *network;
+         struct connection *connection;
+-        NET_LUID luid;
+-
+-        if (!wcscmp( aa->FriendlyName, L"lo" )) continue;
+-
+-        ConvertInterfaceIndexToLuid(aa->IfIndex, &luid);
+-        ConvertInterfaceLuidToGuid(&luid, &id);
+ 
+         /* assume a one-to-one mapping between networks and connections */
+-        if (!(network = create_network( &id ))) goto done;
+-        if (!(connection = create_connection( &id )))
++        if (!(network = create_network( &adapter->id ))) break;
++        if (!(connection = create_connection( &adapter->id )))
+         {
+             INetwork_Release( &network->INetwork_iface );
+-            goto done;
++            break;
+         }
+ 
+-        has_ipv6_address( aa, &has_local, &has_global );
+-        if (has_local || has_global)
++        if (adapter->has_local_v6 || adapter->has_global_v6)
+         {
+             network->connected_v6 = VARIANT_TRUE;
+             connection->connected_v6 = VARIANT_TRUE;
+         }
+-        if (has_global)
++        if (adapter->has_global_v6)
+         {
+             network->connected_to_internet_v6 = VARIANT_TRUE;
+             connection->connected_to_internet_v6 = VARIANT_TRUE;
+         }
+-        if (has_ipv4_address( aa ))
++        if (adapter->has_address_v4)
+         {
+             network->connected_v4 = VARIANT_TRUE;
+             connection->connected_v4 = VARIANT_TRUE;
+         }
+-        if (has_ipv4_gateway_address( aa ))
++        if (adapter->has_gateway_v4)
+         {
+             network->connected_to_internet_v4 = VARIANT_TRUE;
+             connection->connected_to_internet_v4 = VARIANT_TRUE;
+@@ -1905,8 +1957,7 @@
+         list_add_tail( &mgr->connections, &connection->entry );
+     }
+ 
+-done:
+-    free( buf );
++    LeaveCriticalSection( &adapters_cs );
+ }
+ 
+ HRESULT list_manager_create( void **obj )

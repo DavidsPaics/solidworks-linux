@@ -103,6 +103,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0110 | comctl32 | After the details of a question (task dialog) were opened or closed, a button has a wrong frame | The buttons were moved one after the other, and each took along what the one above had already drawn over it. Wine now draws the dialog again. Test: `tests/native/taskdlg.c` |
 | 0111 | comctl32 | "Save modified documents" has a button "See details" that only opens an empty line | SOLIDWORKS passes empty texts for the details and the footer. Windows treats an empty text like a missing one, Wine didn't. Test: `tests/native/taskdlg.c` |
 | 0131 | server, win32u | SOLIDWORKS reacts slowly while the 3DEXPERIENCE connector is loaded | The connector sets a window hook (`WH_CALLWNDPROC`) for SOLIDWORKS's main thread. Wine then asked its server three times for every message, and SOLIDWORKS sends itself hundreds each time the mouse moves. A hook that is the only one of its kind is now called directly: 0.6 µs instead of 54 µs per message. Test: `tests/native/winhooks.c` |
+| 0132 | netprofm | The same, once the mouse has been over the model | SOLIDWORKS then asks about five times for every message whether it is online (`INetworkListManager`). Wine read all network adapters again each time, which took 2.6 ms. It now keeps the list for a second. Test: `tests/native/netlist.c` |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 

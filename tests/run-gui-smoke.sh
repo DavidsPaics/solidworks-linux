@@ -125,6 +125,7 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o poolcancel.exe "$repo/tests/native/poolcancel.c"
     x86_64-w64-mingw32-gcc -O2 -Wall -o wintree.exe "$repo/tests/native/wintree.c" -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o winhooks.exe "$repo/tests/native/winhooks.c" -luser32
+    x86_64-w64-mingw32-gcc -O2 -Wall -o netlist.exe "$repo/tests/native/netlist.c" -lole32 -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o comdetach.exe "$repo/tests/native/comdetach.c" -lole32 -luuid -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o textwidth.exe "$repo/tests/native/textwidth.c" -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o shapemask.exe "$repo/tests/native/shapemask.c" -lgdi32 -luser32
@@ -178,6 +179,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 60s "$1" ./poolcancel.exe
         timeout --kill-after=3s 60s "$1" ./wintree.exe
         timeout --kill-after=3s 60s "$1" ./winhooks.exe
+        timeout --kill-after=3s 60s "$1" ./netlist.exe
         timeout --kill-after=3s 60s "$1" ./comdetach.exe
         timeout --kill-after=3s 60s "$1" ./textwidth.exe
         timeout --kill-after=3s 60s "$1" ./shapemask.exe
