@@ -102,6 +102,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0101 | winex11 | SOLIDWORKS closes without a message when a mouse is disconnected | When another mouse is used, Wine asks the X server for its button mapping. If the device was gone by then, the request failed with `XI_BadDevice`, and Xlib ended the program. Wine now expects this error |
 | 0110 | comctl32 | After the details of a question (task dialog) were opened or closed, a button has a wrong frame | The buttons were moved one after the other, and each took along what the one above had already drawn over it. Wine now draws the dialog again. Test: `tests/native/taskdlg.c` |
 | 0111 | comctl32 | "Save modified documents" has a button "See details" that only opens an empty line | SOLIDWORKS passes empty texts for the details and the footer. Windows treats an empty text like a missing one, Wine didn't. Test: `tests/native/taskdlg.c` |
+| 0133 | wbemprox, actxprxy | When the 3DEXPERIENCE sign-in has expired, SOLIDWORKS shows a .NET error "Specified cast is not valid" in front of the sign-in window | The connector then looks for left-over processes with WMI. .NET connects to WMI in another thread and passes the objects on, but Wine had no proxies for them. `scripts/04-populate-prefix.sh` registers the new proxies in older prefixes. Test: `tests/native/wmithread.c` |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 

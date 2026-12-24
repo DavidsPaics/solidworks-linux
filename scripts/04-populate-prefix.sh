@@ -184,6 +184,10 @@ if wine reg query "$dialogs" /v WFShareDialog 2>/dev/null | grep -qE 'REG_SZ[[:s
     swl_log "File > Share: forgetting the position in the corner"
     wine reg delete "$dialogs" /v WFShareDialog /f >/dev/null
 fi
+# 6. Proxies for the WMI interfaces (patch 0133). A new prefix has them; an older one doesn't get them by itself.
+for r in regsvr32 'C:\windows\syswow64\regsvr32.exe'; do
+    wine "$r" /s actxprxy.dll >/dev/null || swl_warn "could not register actxprxy.dll with $r"
+done
 swl_install_aero2   # missing in installations from before 10 December 2026
 swl_install_gecko
 wineserver -k 2>/dev/null || true   # services (FlexNet) keep running, so -w would never return
