@@ -165,7 +165,7 @@ use a new output folder if you run the script directly.
 Passing:
 
 - sketch: line, centerline, corner/center/3-point rectangle, parallelogram, circle, center arc, 3-point
-  arc, ellipse, polygon, slot, point, text, sketch fillet, sketch chamfer
+  arc, ellipse, spline, polygon, slot, point, text, sketch fillet, sketch chamfer, trim
 - features: extruded boss, extruded cut, cut through all, fillet, chamfer, simple hole, shell, draft,
   dome, revolved boss, revolved cut, mirror, reference axis, circular pattern, linear pattern, sweep,
   offset plane, loft, helix, extruded sketch text, sheet-metal base flange
