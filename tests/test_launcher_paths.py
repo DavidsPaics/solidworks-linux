@@ -260,9 +260,13 @@ sleep() { command sleep 0.05; }
 swl_notify() { echo "notify $2"; }
 winepath() { echo "WIN:${2##*/}"; }
 msiinfo() { printf 'Property\tValue\r\nProductName\t%s\r\n' "$(cat "$2")"; }
-wine() { echo "wine $*"
-    [[ "$*" != msiexec* ]] || { mkdir -p "${SWL_3DX_LAUNCHER%/*}"; touch "$SWL_3DX_LAUNCHER"; }; }
+export SWL_3DX_LAUNCHER
 swl_run_3dx "$@"
+"""
+        # A program and not a function: the script also uses `exec wine`, which would start the real one.
+        wine = r"""#!/usr/bin/env bash
+echo "wine $*"
+[[ "$*" != msiexec* ]] || { mkdir -p "${SWL_3DX_LAUNCHER%/*}"; touch "$SWL_3DX_LAUNCHER"; }
 """
         firefox = r"""#!/usr/bin/env bash
 [[ "$1" != --version ]] || { echo "Mozilla Firefox 162.0.1"; exit; }
@@ -278,8 +282,9 @@ sleep 0.6
             with self.subTest(product=product, partial=partial, installed=installed), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / "bin").mkdir()
-                (root / "bin/firefox").write_text(firefox)
-                (root / "bin/firefox").chmod(0o755)
+                for name, text in (("firefox", firefox), ("wine", wine)):
+                    (root / "bin" / name).write_text(text)
+                    (root / "bin" / name).chmod(0o755)
                 launcher = root / ("prefix/drive_c/Program Files/Dassault Systemes/3DEXPERIENCE Launcher/"
                                    "3DEXPERIENCELauncherSysTray.exe")
                 if installed:
