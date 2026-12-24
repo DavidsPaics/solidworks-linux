@@ -1,0 +1,107 @@
+combase: Find objects of threads with an ID above 65535.
+
+An IPID has 16 bits for the thread ID, but they were compared with the whole ID. Such objects could not be reached.
+
+When an object of another process was gone, CoUnmarshalInterface() returned S_FALSE without an object, and
+CoCreateInstance() crashed. It returns an error now.
+
+diff --git a/dlls/combase/apartment.c b/dlls/combase/apartment.c
+--- a/dlls/combase/apartment.c
++++ b/dlls/combase/apartment.c
+@@ -651,17 +651,17 @@
+     return result;
+ }
+ 
+-/* gets the apartment which has a given creator thread ID. The caller must
+- * release the reference from the apartment as soon as the apartment pointer
+- * is no longer required. */
+-struct apartment * apartment_findfromtid(DWORD tid)
++/* gets the apartment whose creator thread ID gives this value in an IPID, see
++ * apartment_ipid_tid(). The caller must release the reference from the
++ * apartment as soon as the apartment pointer is no longer required. */
++struct apartment * apartment_findfromtid(USHORT tid)
+ {
+     struct apartment *result = NULL, *apt;
+ 
+     EnterCriticalSection(&apt_cs);
+     LIST_FOR_EACH_ENTRY(apt, &apts, struct apartment, entry)
+     {
+-        if (apt != mta && apt->tid == tid)
++        if (apt != mta && apartment_ipid_tid(apt->tid) == tid)
+         {
+             result = apt;
+             apartment_addref(result);
+@@ -669,7 +669,7 @@
+         }
+     }
+ 
+-    if (!result && mta && mta->tid == tid)
++    if (!result && mta && apartment_ipid_tid(mta->tid) == tid)
+     {
+         result = mta;
+         apartment_addref(result);
+diff --git a/dlls/combase/combase_private.h b/dlls/combase/combase_private.h
+--- a/dlls/combase/combase_private.h
++++ b/dlls/combase/combase_private.h
+@@ -183,7 +183,13 @@
+         DWORD clscontext);
+ void apartment_revoke_all_classes(const struct apartment *apt);
+ struct apartment * apartment_findfromoxid(OXID oxid);
+-struct apartment * apartment_findfromtid(DWORD tid);
++struct apartment * apartment_findfromtid(USHORT tid);
++
++/* The part of a thread ID that goes into an IPID. 0 stands for the MTA there, and 1 is never the end of a thread ID. */
++static inline USHORT apartment_ipid_tid(DWORD tid)
++{
++    return (USHORT)tid ? (USHORT)tid : 1;
++}
+ 
+ /* private flag indicating that the caller does not want to notify the stub
+  * when the proxy disconnects or is destroyed */
+diff --git a/dlls/combase/marshal.c b/dlls/combase/marshal.c
+--- a/dlls/combase/marshal.c
++++ b/dlls/combase/marshal.c
+@@ -1200,7 +1200,10 @@
+                         stdobjref.cPublicRefs = rif.cPublicRefs;
+                 }
+                 else
++                {
+                     ERR("IRemUnknown_RemAddRef returned with %#lx, hrref = %#lx\n", hr, hrref);
++                    if (SUCCEEDED(hr)) hr = FAILED(hrref) ? hrref : CO_E_OBJNOTCONNECTED;
++                }
+             }
+         }
+ 
+@@ -1444,7 +1447,11 @@
+             if (hr == S_OK && hrref == S_OK)
+                 InterlockedExchangeAdd((LONG *)&This->refs, NORMALEXTREFS);
+             else
++            {
+                 ERR("IRemUnknown_RemAddRef returned with %#lx, hrref = %#lx\n", hr, hrref);
++                /* S_FALSE means that the object is gone, and callers must not take it for a success */
++                if (SUCCEEDED(hr)) hr = FAILED(hrref) ? hrref : CO_E_OBJNOTCONNECTED;
++            }
+         }
+     }
+     ReleaseMutex(This->parent->remoting_mutex);
+diff --git a/dlls/combase/stubmanager.c b/dlls/combase/stubmanager.c
+--- a/dlls/combase/stubmanager.c
++++ b/dlls/combase/stubmanager.c
+@@ -48,7 +48,7 @@
+ 
+ /* generates an ipid in the following format (similar to native version):
+  * Data1 = apartment-local ipid counter
+- * Data2 = apartment creator thread ID, or 0 for an MTA.
++ * Data2 = lower half of the apartment creator thread ID, or 0 for an MTA.
+  * Data3 = process ID
+  * Data4 = random value
+  */
+@@ -64,7 +64,7 @@
+     }
+ 
+     ipid->Data1 = InterlockedIncrement(&m->apt->ipidc);
+-    ipid->Data2 = !m->apt->multi_threaded ? (USHORT)m->apt->tid : 0;
++    ipid->Data2 = !m->apt->multi_threaded ? apartment_ipid_tid(m->apt->tid) : 0;
+     ipid->Data3 = (USHORT)GetCurrentProcessId();
+     return S_OK;
+ }
