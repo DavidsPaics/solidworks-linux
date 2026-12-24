@@ -80,8 +80,9 @@ swl_select_gpu() {
 swl_select_gpu
 
 # SOLIDWORKS' shader for Draft Analysis mixes whole and decimal numbers in a way that its old version of
-# the shader language doesn't allow. The Windows drivers accept it, Mesa only with this option.
-export allow_glsl_120_subset_in_110="${allow_glsl_120_subset_in_110:-true}"
+# the shader language doesn't allow. The Windows drivers accept it, Mesa only with this option. Mesa would
+# print "ATTENTION" about it for every program.
+export allow_glsl_120_subset_in_110="${allow_glsl_120_subset_in_110:-true}" MESA_DEBUG="${MESA_DEBUG:-silent}"
 
 # GStreamer plugin cache. winegstreamer starts GStreamer inside the Wine process with the
 # registry fork disabled, so when the cache is out of date every plugin is loaded into that
