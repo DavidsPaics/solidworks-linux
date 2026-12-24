@@ -1,0 +1,259 @@
+Subject: server, win32u: Call a thread's only window hook without asking the server
+
+For every message to a window whose thread has a hook, Wine sent three requests to the wineserver: to start
+the hook chain, to look for the next hook in CallNextHookEx() and to finish the chain. A message to a window
+of the same thread needs no request at all otherwise.
+
+The 3DEXPERIENCE connector sets a WH_CALLWNDPROC hook for SOLIDWORKS's main thread, and SOLIDWORKS sends
+itself hundreds of messages each time the mouse moves. Hooks caused 96 % of its wineserver requests then.
+
+If a hook is the only one of its kind for a thread, publish it in the shared memory of the message queue. The
+thread can then call it directly and knows that there is no next one. Hooks with a module, several hooks of
+the same kind and global hooks still use the server.
+
+diff --git a/dlls/win32u/hook.c b/dlls/win32u/hook.c
+--- a/dlls/win32u/hook.c
++++ b/dlls/win32u/hook.c
+@@ -72,6 +72,45 @@
+     return ret;
+ }
+ 
++/* get the hook if it is the only one of its kind, so that the server doesn't have to walk the chain */
++static BOOL get_single_hook( INT id, struct win_hook_params *info )
++{
++    struct object_lock lock = OBJECT_LOCK_INIT;
++    const queue_shm_t *queue_shm;
++    struct shared_hook hook = {0};
++    UINT status;
++
++    while ((status = get_shared_queue( &lock, &queue_shm )) == STATUS_PENDING)
++    {
++        hook = queue_shm->single_hooks[id - WH_MINHOOK];
++        if (queue_shm->hooks_count[id - WH_MINHOOK] != 1) hook.proc = 0;  /* there are global ones */
++    }
++    if (status || !hook.proc) return FALSE;
++
++    info->handle       = wine_server_ptr_handle( hook.handle );
++    info->proc         = wine_server_get_ptr( hook.proc );
++    info->next_unicode = hook.unicode;
++    return TRUE;
++}
++
++/* check if a hook is the only one of its kind */
++static BOOL is_single_hook( HHOOK handle )
++{
++    struct object_lock lock = OBJECT_LOCK_INIT;
++    const queue_shm_t *queue_shm;
++    BOOL ret = FALSE;
++    UINT status, i;
++
++    if (!handle) return FALSE;
++    while ((status = get_shared_queue( &lock, &queue_shm )) == STATUS_PENDING)
++    {
++        for (i = 0, ret = FALSE; i < NB_HOOKS && !ret; i++)
++            ret = queue_shm->hooks_count[i] == 1 && queue_shm->single_hooks[i].proc &&
++                  queue_shm->single_hooks[i].handle == wine_server_user_handle( handle );
++    }
++    return !status && ret;
++}
++
+ /***********************************************************************
+  *           NtUserSetWindowsHookEx   (win32u.@)
+  */
+@@ -365,6 +404,8 @@
+     struct win_hook_params info;
+     WCHAR module[MAX_PATH];
+ 
++    if (is_single_hook( thread_info->hook )) return 0;  /* there is no next one */
++
+     memset( &info, 0, sizeof(info) );
+ 
+     SERVER_START_REQ( get_hook_info )
+@@ -432,6 +473,7 @@
+     struct win_hook_params info;
+     WCHAR module[MAX_PATH];
+     DWORD_PTR ret;
++    BOOL single;
+ 
+     user_check_not_lock();
+ 
+@@ -445,7 +487,8 @@
+     info.prev_unicode = TRUE;
+     info.id = id;
+ 
+-    SERVER_START_REQ( start_hook_chain )
++    if ((single = get_single_hook( id, &info ))) module[0] = 0;
++    else SERVER_START_REQ( start_hook_chain )
+     {
+         req->id = info.id;
+         req->event = EVENT_MIN;
+@@ -468,7 +511,7 @@
+     info.lparam = lparam;
+     ret = call_hook( &info, module, lparam_size, message_size, ansi );
+ 
+-    SERVER_START_REQ( finish_hook_chain )
++    if (!single) SERVER_START_REQ( finish_hook_chain )
+     {
+         req->id = id;
+         wine_server_call( req );
+diff --git a/include/wine/server_protocol.h b/include/wine/server_protocol.h
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -1016,6 +1016,13 @@
+     unsigned __int64     keystate_serial;
+ } desktop_shm_t;
+ 
++struct shared_hook
++{
++    client_ptr_t         proc;
++    user_handle_t        handle;
++    int                  unicode;
++};
++
+ typedef volatile struct
+ {
+     timeout_t            access_time;
+@@ -1025,6 +1032,7 @@
+     unsigned int         changed_bits;
+     unsigned int         internal_bits;
+     int                  hooks_count[NB_HOOKS];
++    struct shared_hook   single_hooks[NB_HOOKS];
+ } queue_shm_t;
+ 
+ typedef volatile struct
+@@ -7229,6 +7237,6 @@
+     struct alpc_create_port_reply alpc_create_port_reply;
+ };
+ 
+-#define SERVER_PROTOCOL_VERSION 989
++#define SERVER_PROTOCOL_VERSION 990
+ 
+ #endif /* __WINE_WINE_SERVER_PROTOCOL_H */
+diff --git a/server/hook.c b/server/hook.c
+--- a/server/hook.c
++++ b/server/hook.c
+@@ -115,6 +115,31 @@
+     return 1;
+ }
+ 
++/* tell the thread about a hook that it can call without asking the server */
++static void update_single_hook( struct thread *thread, int index )
++{
++    struct hook_table *table = get_queue_hooks( thread );
++    struct hook *hook, *single = NULL;
++
++    if (index == WH_WINEVENT - WH_MINHOOK) return;  /* these depend on the event */
++
++    if (table)
++    {
++        LIST_FOR_EACH_ENTRY( hook, &table->hooks[index], struct hook, chain )
++        {
++            if (!hook->proc) continue;  /* deleted */
++            if (single || hook->module)
++            {
++                single = NULL;
++                break;
++            }
++            single = hook;
++        }
++    }
++    if (single) set_queue_single_hook( thread, index, single->proc, single->handle, single->unicode );
++    else set_queue_single_hook( thread, index, 0, 0, 0 );
++}
++
+ /* create a new hook and add it to the specified table */
+ static struct hook *add_hook( struct desktop *desktop, struct process *process, struct thread *thread, int index, int global,
+                               int event_min, int event_max, int flags, client_ptr_t proc, int unicode,
+@@ -153,7 +178,10 @@
+     if (thread) thread->desktop_users++;
+ 
+     if (!global)
++    {
+         add_queue_hook_count( hook->thread, index, 1 );
++        update_single_hook( hook->thread, index );
++    }
+     else LIST_FOR_EACH_ENTRY( thread, &desktop->threads, struct thread, desktop_entry )
+     {
+         if (!run_hook_in_thread( hook, thread )) continue;
+@@ -294,7 +322,11 @@
+     struct thread *thread;
+ 
+     if (!global)
++    {
+         add_queue_hook_count( hook->thread, hook->index, -1 );
++        hook->proc = 0;
++        update_single_hook( hook->thread, hook->index );
++    }
+     else LIST_FOR_EACH_ENTRY( thread, &desktop->threads, struct thread, desktop_entry )
+     {
+         if (!run_hook_in_thread( hook, thread )) continue;
+diff --git a/server/protocol.def b/server/protocol.def
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -1032,6 +1032,13 @@
+     unsigned __int64     keystate_serial;  /* keystate update counter */
+ } desktop_shm_t;
+ 
++struct shared_hook
++{
++    client_ptr_t         proc;             /* hook function, 0 if the server has to be asked */
++    user_handle_t        handle;           /* handle to the hook */
++    int                  unicode;          /* is it a unicode hook? */
++};
++
+ typedef volatile struct
+ {
+     timeout_t            access_time;      /* last time the queue was accessed */
+@@ -1041,6 +1048,7 @@
+     unsigned int         changed_bits;     /* changed wakeup bits */
+     unsigned int         internal_bits;    /* internal queue bits */
+     int                  hooks_count[NB_HOOKS];  /* active hooks count */
++    struct shared_hook   single_hooks[NB_HOOKS]; /* thread hooks that are the only one of their kind */
+ } queue_shm_t;
+ 
+ typedef volatile struct
+diff --git a/server/queue.c b/server/queue.c
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -306,6 +306,7 @@
+         SHARED_WRITE_BEGIN( queue->shared, queue_shm_t )
+         {
+             memset( (void *)shared->hooks_count, 0, sizeof(shared->hooks_count) );
++            memset( (void *)shared->single_hooks, 0, sizeof(shared->single_hooks) );
+             shared->access_time = monotonic_time;
+             shared->wake_mask = 0;
+             shared->wake_bits = 0;
+@@ -742,6 +743,21 @@
+     assert( thread->queue->shared->hooks_count[index] >= 0 );
+ }
+ 
++/* publish a hook that the thread can call without asking the server, or none if proc is 0 */
++void set_queue_single_hook( struct thread *thread, unsigned int index, client_ptr_t proc,
++                            user_handle_t handle, int unicode )
++{
++    if (!thread->queue) return;
++
++    SHARED_WRITE_BEGIN( thread->queue->shared, queue_shm_t )
++    {
++        shared->single_hooks[index].proc    = proc;
++        shared->single_hooks[index].handle  = handle;
++        shared->single_hooks[index].unicode = unicode;
++    }
++    SHARED_WRITE_END;
++}
++
+ /* check the queue status */
+ static inline int get_queue_status( struct msg_queue *queue )
+ {
+diff --git a/server/user.h b/server/user.h
+--- a/server/user.h
++++ b/server/user.h
+@@ -116,6 +116,8 @@
+ extern struct hook_table *get_queue_hooks( struct thread *thread );
+ extern void set_queue_hooks( struct thread *thread, struct hook_table *hooks );
+ extern void add_queue_hook_count( struct thread *thread, unsigned int index, int count );
++extern void set_queue_single_hook( struct thread *thread, unsigned int index, client_ptr_t proc,
++                                   user_handle_t handle, int unicode );
+ extern void inc_queue_paint_count( struct thread *thread, int incr );
+ extern void queue_cleanup_window( struct thread *thread, user_handle_t win );
+ extern int init_thread_queue( struct thread *thread );
