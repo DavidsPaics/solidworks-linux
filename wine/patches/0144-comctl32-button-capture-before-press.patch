@@ -1,0 +1,18 @@
+Subject: comctl32: Take the capture before a button counts as pressed
+
+diff --git a/dlls/comctl32_v6/button.c b/dlls/comctl32_v6/button.c
+--- a/dlls/comctl32_v6/button.c
++++ b/dlls/comctl32_v6/button.c
+@@ -611,7 +611,12 @@
+             break;
+         }
+ 
++        /* Like Windows, take the capture before the button counts as pressed. If the window has the
++         * capture already, it gets WM_CAPTURECHANGED, and a program that releases the capture there
++         * must not cancel the click. */
++        infoPtr->state &= ~BUTTON_BTNPRESSED;
+         SetCapture( hWnd );
++        infoPtr->state |= BUTTON_BTNPRESSED;
+         SendMessageW( hWnd, BM_SETSTATE, TRUE, 0 );
+         break;
+ 
