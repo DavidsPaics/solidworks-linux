@@ -1,0 +1,32 @@
+Subject: comctl32/toolbar: Pass the client area with CDDS_PREPAINT
+
+diff --git a/dlls/comctl32/toolbar.c b/dlls/comctl32/toolbar.c
+--- a/dlls/comctl32/toolbar.c
++++ b/dlls/comctl32/toolbar.c
+@@ -1215,11 +1215,15 @@
+     ZeroMemory (&tbcd, sizeof(NMTBCUSTOMDRAW));
+     tbcd.nmcd.dwDrawStage = CDDS_PREPAINT;
+     tbcd.nmcd.hdc = hdc;
+-    tbcd.nmcd.rc = ps->rcPaint;
++    /* Programs paint their background in this rectangle. Windows passes the client area; only
++     * version 6 passes the update rectangle, and only if it called BeginPaint itself. */
++    GetClientRect(infoPtr->hwndSelf, &rcClient);
++    tbcd.nmcd.rc = rcClient;
++#if __WINE_COMCTL32_VERSION == 6
++    if (ps->hdc) tbcd.nmcd.rc = ps->rcPaint;
++#endif
+     ntfret = TOOLBAR_SendNotify(&tbcd.nmcd.hdr, infoPtr, NM_CUSTOMDRAW);
+     dwBaseCustDraw = ntfret & 0xffff;
+-
+-    GetClientRect(infoPtr->hwndSelf, &rcClient);
+ 
+     /* redraw necessary buttons */
+     btnPtr = infoPtr->buttons;
+@@ -6486,6 +6490,7 @@
+     PAINTSTRUCT ps;
+ 
+     /* fill ps.rcPaint with a default rect */
++    ps.hdc = 0;
+     ps.rcPaint = infoPtr->rcBound;
+ 
+     hdc = wParam==0 ? BeginPaint(infoPtr->hwndSelf, &ps) : (HDC)wParam;
