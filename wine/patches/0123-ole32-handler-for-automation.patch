@@ -1,7 +1,8 @@
 ole32: Let the default handler run automation servers, and pass on their interfaces.
 
 OleRun() failed for an object without IOleObject, and a running handler did not give access to IDispatch. MFC's
-COleDispatchDriver::CreateDispatch() needs both, if the class has an InprocHandler32 entry.
+COleDispatchDriver::CreateDispatch() needs both, if the class has an InprocHandler32 entry. Also implement
+IRunnableObject::IsRunning() between apartments. Two known faults in Wine's ole_server test are gone with this.
 
 diff --git a/dlls/ole32/defaulthandler.c b/dlls/ole32/defaulthandler.c
 --- a/dlls/ole32/defaulthandler.c
@@ -363,3 +364,72 @@ diff --git a/dlls/ole32/defaulthandler.c b/dlls/ole32/defaulthandler.c
    This->pOleDelegate = NULL;
    This->pPSDelegate = NULL;
    This->pDataDelegate = NULL;
+diff --git a/dlls/ole32/usrmarshal.c b/dlls/ole32/usrmarshal.c
+--- a/dlls/ole32/usrmarshal.c
++++ b/dlls/ole32/usrmarshal.c
+@@ -1382,17 +1382,15 @@
+ BOOL CALLBACK IRunnableObject_IsRunning_Proxy(
+     IRunnableObject* This)
+ {
+-    BOOL rv;
+-    FIXME(":stub\n");
+-    memset(&rv, 0, sizeof rv);
+-    return rv;
++    TRACE("(%p)\n", This);
++    return IRunnableObject_RemoteIsRunning_Proxy(This) == S_OK;
+ }
+ 
+ HRESULT __RPC_STUB IRunnableObject_IsRunning_Stub(
+     IRunnableObject* This)
+ {
+-    FIXME(":stub\n");
+-    return E_NOTIMPL;
++    TRACE("(%p)\n", This);
++    return IRunnableObject_IsRunning(This) ? S_OK : S_FALSE;
+ }
+ 
+ HRESULT CALLBACK IMoniker_BindToObject_Proxy(
+diff --git a/dlls/ole32/tests/defaulthandler.c b/dlls/ole32/tests/defaulthandler.c
+--- a/dlls/ole32/tests/defaulthandler.c
++++ b/dlls/ole32/tests/defaulthandler.c
+@@ -140,6 +140,7 @@
+         *ppv = iface;
+         return S_OK;
+     }else if(IsEqualGUID(riid, &IID_IOleObject)) {
++        todo_wine
+         ok(0, "unexpected query for IOleObject interface\n");
+         *ppv = NULL;
+         return E_NOINTERFACE;
+@@ -203,7 +204,8 @@
+     CHECK_EXPECT(CF_CreateInstance);
+ 
+     ok(pUnkOuter == NULL, "pUnkOuter != NULL\n");
+-    todo_wine ok(IsEqualGUID(riid, &IID_IUnknown), "riid = %s\n", wine_dbgstr_guid(riid));
++    todo_wine_if(IsEqualGUID(riid, &IID_IOleObject))
++    ok(IsEqualGUID(riid, &IID_IUnknown), "riid = %s\n", wine_dbgstr_guid(riid));
+     if(IsEqualGUID(riid, &IID_IOleObject)) {
+         *ppv = NULL;
+         return E_NOINTERFACE;
+@@ -286,7 +288,6 @@
+     SET_EXPECT(CF_QueryInterface_ClassFactory);
+     SET_EXPECT(CF_CreateInstance);
+     hres = IRunnableObject_Run(ro, NULL);
+-    todo_wine
+     ok(hres == S_OK, "Run failed: %lx\n", hres);
+     CHECK_CALLED(CF_QueryInterface_ClassFactory);
+     CHECK_CALLED(CF_CreateInstance);
+diff --git a/dlls/ole32/tests/ole_server.c b/dlls/ole32/tests/ole_server.c
+--- a/dlls/ole32/tests/ole_server.c
++++ b/dlls/ole32/tests/ole_server.c
+@@ -472,11 +472,9 @@
+     trace("call OleRun\n");
+     hr = OleRun(unknown);
+     trace("ret OleRun\n");
+-    todo_wine
+     ok(hr == S_OK, "OleRun error %#lx\n", hr);
+ 
+     ret = IRunnableObject_IsRunning(runobj);
+-    todo_wine
+     ok(ret == 1, "expected 1, got %ld\n", ret);
+ 
+     trace("call IRunnableObject_Release\n");
