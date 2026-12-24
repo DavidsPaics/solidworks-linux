@@ -7,8 +7,9 @@ source "$REPO/lib/common.sh"
 usage() {
     cat <<'EOF'
 Usage
-  ./install.sh SETUP.exe [--accept-eula] [--no-addins] [--no-deps]
-  ./install.sh --media DIR [SETUP.exe] [--no-addins] [--no-deps]
+  ./install.sh SETUP.exe [--accept-eula] [--no-addins] [--[no-]3dexperience] [--no-deps]
+  ./install.sh --media DIR [SETUP.exe] [--no-addins] [--[no-]3dexperience] [--no-deps]
+  ./install.sh --3dexperience
   ./install.sh --serial
 
   --media DIR    Install from existing media. Pass SETUP.exe as well to
@@ -16,6 +17,10 @@ Usage
   --accept-eula  Accept the SOLIDWORKS licence agreement for the download.
   --no-addins    Leave out Flow Simulation, Plastics, CAM (6.6 GB) and the
                  3DEXPERIENCE Marketplace.
+  --3dexperience, --no-3dexperience
+                 Answer the question whether you also want to use a
+                 3DEXPERIENCE platform (PDM). Without other options, add it to
+                 an installed SOLIDWORKS.
   --no-deps      Skip installing the required system packages with sudo.
   --serial       Enter the serial number again for an installed SOLIDWORKS,
                  for example after a typing mistake. Changes nothing else.
@@ -25,12 +30,14 @@ noninteractive install from existing media.
 EOF
 }
 
-SETUP="" MEDIA="" EULA=() DEPS=1 NEW_SERIAL=0
+SETUP="" MEDIA="" EULA=() DEPS=1 NEW_SERIAL=0 USE_3DX=""
 while (($#)); do
     case "$1" in
         --accept-eula) EULA=(--accept-eula) ;;
         --no-addins) export SWL_ADDINS=0 ;;
         --no-deps) DEPS=0 ;;
+        --3dexperience) USE_3DX=1 ;;
+        --no-3dexperience) USE_3DX=0 ;;
         --serial) NEW_SERIAL=1 ;;
         --media)
             [[ $# -ge 2 && -n "$2" ]] || swl_die "--media requires a directory"
@@ -69,7 +76,26 @@ if [[ $NEW_SERIAL == 1 ]]; then
     swl_log "the serial number is saved. SOLIDWORKS checks it at the next start"
     exit 0
 fi
+marker_3dx="$WINEPREFIX/.swl-3dexperience"
+note_3dx() {
+    command -v firefox >/dev/null || swl_warn "3DEXPERIENCE needs Firefox. Install it before the first start."
+    cat >&2 <<EOF
+
+Start "3DEXPERIENCE for SOLIDWORKS" from the application menu, or
+    $REPO/bin/solidworks --3dexperience ADDRESS_OF_YOUR_PLATFORM
+Sign in and start "Design with SOLIDWORKS" there. The first time, the platform offers the 3DEXPERIENCE
+Launcher: download it, and it is installed by itself. It then installs the connector for SOLIDWORKS.
+After that, SOLIDWORKS connects by itself when you start it as usual.
+EOF
+}
 if [[ -z "$SETUP" && -z "$MEDIA" ]]; then
+    if [[ "$USE_3DX" == 1 && -f "$SW_EXE" && ! -f "$install_pending" ]]; then
+        [[ $EUID != 0 ]] || swl_die "run as your normal user, not root"
+        touch -- "$marker_3dx"
+        "$REPO/bin/solidworks" --install-desktop
+        note_3dx
+        exit 0
+    fi
     if [[ -f "$SW_EXE" && ! -f "$install_pending" ]]; then
         swl_die "SOLIDWORKS is already installed. To update this project and its Wine, run ./update.sh"
     fi
@@ -161,6 +187,11 @@ if [[ $needs_install == 1 ]]; then
         export SW_SERIAL_FILE="$tmp_serial" SWL_SERIAL_ASKED=1
     fi
     check_serial_length
+fi
+
+if [[ -z "$USE_3DX" && $needs_install == 1 && -t 0 ]]; then
+    read -rp "Do you also want to use 3DEXPERIENCE with its PDM connector? You need an account for a platform. [y/N] " answer || answer=""
+    [[ "$answer" != [yY]* ]] || USE_3DX=1
 fi
 
 # The last steps end every program in the prefix.
@@ -281,6 +312,7 @@ check_closed
 "$REPO/scripts/04-populate-prefix.sh" --no-copy
 
 step "7/7 menu entry"
+[[ "$USE_3DX" != 1 ]] || touch -- "$marker_3dx"
 "$REPO/bin/solidworks" --install-desktop
 
 cat >&2 <<EOF
@@ -295,4 +327,5 @@ If it says that the serial number is incorrect, enter it again with
 The selected installation files can be deleted once you no longer need to reinstall.
 Media directory: ${MEDIA:-not selected in this run}
 EOF
+[[ "$USE_3DX" != 1 ]] || note_3dx
 [[ $DEPS == 0 ]] || swl_note_restart   # the first note is far above by now
