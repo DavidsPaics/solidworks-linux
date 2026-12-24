@@ -27,7 +27,7 @@ Linux container.
 | Measure tool | Works: the expand button shows the selection list and results (patches 0041, 0042). Minimizing it with the title bar button no longer hides it for good (0039, 0040) |
 | Large assemblies | Works (tested with the ShellEco car assembly, copy route) |
 | Drawings | Works |
-| Graphics | Works with SOLIDWORKS' newer renderer ("Use Performance Pipeline 2020") on Intel since patch 0062, and with the older one. RealView works; it needs the GPU identity the launcher sets, see [FIXES.md](FIXES.md) |
+| Graphics | Works with SOLIDWORKS' newer renderer ("Use Performance Pipeline 2020") since patch 0062 (checked on Intel and on an AMD Ryzen 5 5625U), and with the older one. RealView works; it needs the GPU identity the launcher sets, see [FIXES.md](FIXES.md) |
 | Simulation, Toolbox, Flow Simulation, Plastics | Work or load, see [Add-ins](#add-ins-installer-route-2026-12-09) |
 | 3DEXPERIENCE | Signing in works (Arch/AMD, 2026-12-23), and SOLIDWORKS starts afterwards since patch 0090. With patches 0102 to 0109, the PDM connector (Design with SOLIDWORKS, installed by the 3DEXPERIENCE Launcher) connects, MySession shows the structure, revisions and locks, and an assembly with 44 files opened from the platform twice in a row (Arch/AMD, 2026-12-24). `install.sh` offers to set it up; afterwards SOLIDWORKS connects by itself at a normal start. Saving to the platform, locking and new revisions are not tested |
 | Several open documents | Each has its own entry in Alt+Tab and the taskbar on KDE Plasma, with a preview picture. On Windows, SOLIDWORKS has one entry for all. `SWL_DOCUMENT_WINDOWS=0` or `1` turns this off or on; other desktops are not tested ([#63](https://github.com/DavidsPaics/solidworks-linux/issues/63)) |
@@ -104,7 +104,7 @@ Linux container.
 | SOLIDWORKS sometimes froze for good while opening a document | Patch 0065 |
 | Moving the mouse over a model kept one processor core busy | Patch 0064 more than halves the processor time |
 | Threads and file descriptors piled up in a long session | Patch 0063 |
-| "Use Performance Pipeline 2020" showed an empty graphics area | Patch 0062, checked on Intel. The view was black on AMD, probably for the same reason, but the fix has not been tried there. `SWL_PERF_PIPELINE=0` turns the renderer off |
+| "Use Performance Pipeline 2020" showed an empty graphics area | Patch 0062, checked on Intel and on an AMD Ryzen 5 5625U. `SWL_PERF_PIPELINE=0` turns the renderer off |
 | Cylinders were shaded in light and dark streaks | The newer renderer (patch 0062). The older one still shows them |
 | Windows vanished, landed off-screen or stayed black after the monitors slept or were disconnected | Patches 0013 and 0034. `bin/sw-recover` brings windows back, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | Simulation: New Study crashed SOLIDWORKS (`mshtml:00053f15`) | Patch 0044 |
