@@ -33,7 +33,8 @@ work. All 59 scripted feature checks pass (`tests/run-api-sweep.sh`).
 
 Known problems (details in [docs/STATUS.md](docs/STATUS.md)):
 
-- The 3DEXPERIENCE sign-in page opens, but signing in and the PDM connector haven't been tested.
+- The [3DEXPERIENCE](#3dexperience) connector opens assemblies from the platform. Saving to the platform hasn't been
+  tested.
 - On the Arch Linux computer, very short clicks on ribbon buttons were sometimes ignored. A cause was fixed
   on the Fedora laptop; the fix has not been checked on Arch yet.
 
@@ -140,6 +141,22 @@ If you installed before one of them was included, update with `./update.sh` and 
 scripts/03b-install-from-media.sh ~/Downloads/"SOLIDWORKS Downloads"/"SOLIDWORKS 2026 SP05.4" flow plastics cam marketplace
 ```
 
+### 3DEXPERIENCE
+
+`install.sh` asks whether you want to use a 3DEXPERIENCE platform. To add it later, run
+`./install.sh --3dexperience`. Compared with Windows:
+
+- Set it up once with the menu entry "3DEXPERIENCE for SOLIDWORKS", not in your usual browser: it starts Firefox with
+  a profile of its own, because the platform offers its programs only to browsers on Windows. Enter the address of
+  your platform, sign in and start "Design with SOLIDWORKS". Download the 3DEXPERIENCE Launcher when the platform asks
+  for it. It is installed by itself, and then installs the connector (700 MB); keep the folders it suggests.
+- After that, SOLIDWORKS connects by itself when you start it as usual, and MySession is in the Task Pane.
+- The connector's local files are in `drive_c/3DEXPERIENCE` in the Wine prefix.
+- Plan for 16 GB of memory.
+
+Opening works, with revisions and locks in MySession. Saving, locking and new revisions haven't been tested on Linux:
+try them with a file that doesn't matter first.
+
 ### View a part or drawing in eDrawings
 
 The eDrawings Viewer is installed with SOLIDWORKS and has its own command:
@@ -194,7 +211,7 @@ The previous Wine takes up to 2 GB. You can delete it: `~/.local/share/solidwork
 Deactivate the licence first (*Help > Licenses > Deactivate*), then:
 
 ```bash
-rm -rf ~/.local/share/solidworks-linux ~/.local/share/applications/solidworks-linux.desktop \
+rm -rf ~/.local/share/solidworks-linux ~/.local/share/applications/solidworks-linux*.desktop \
        ~/.local/share/mime/packages/solidworks-linux.xml \
        ~/.local/share/icons/hicolor/*/apps/solidworks-linux.png
 ```
@@ -222,7 +239,7 @@ Problems and fixes: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 |---|---|
 | `install.sh` | the whole installation from the SOLIDWORKS installer |
 | `update.sh` | updates the project, Wine and the settings of an existing installation |
-| `bin/solidworks` | launcher; converts Linux paths to Windows paths, logs to `$SWL_DATA/logs` |
+| `bin/solidworks` | launcher, also for 3DEXPERIENCE; converts Linux paths to Windows paths, logs to `$SWL_DATA/logs` |
 | `bin/sw-wine` | runs a command in the SOLIDWORKS Wine environment (`bin/sw-wine winecfg`) |
 | `bin/sw-recover` | brings SOLIDWORKS windows back after a display change hid them |
 | `scripts/` | the installation steps, numbered in order; `01` is the Windows-copy route |

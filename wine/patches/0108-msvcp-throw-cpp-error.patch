@@ -1,0 +1,124 @@
+msvcp: Implement std::_Throw_Cpp_error.
+
+The C++ runtime calls it for errors of threads, mutexes and condition variables, and expects a
+std::system_error. Wine ended the program instead. About 70 programs and libraries of the 3DEXPERIENCE
+connector import it.
+
+diff --git a/dlls/msvcp110/msvcp110.spec b/dlls/msvcp110/msvcp110.spec
+--- a/dlls/msvcp110/msvcp110.spec
++++ b/dlls/msvcp110/msvcp110.spec
+@@ -1779,7 +1779,7 @@
+ @ cdecl -arch=win32 ?_Syserror_map@std@@YAPBDH@Z(long) _Syserror_map
+ @ cdecl -arch=win64 ?_Syserror_map@std@@YAPEBDH@Z(long) _Syserror_map
+ @ cdecl ?_Throw_C_error@std@@YAXH@Z(long) _Throw_C_error
+-@ stub ?_Throw_Cpp_error@std@@YAXH@Z
++@ cdecl ?_Throw_Cpp_error@std@@YAXH@Z(long) _Throw_Cpp_error
+ @ cdecl -arch=win32 ?_Throw_future_error@std@@YAXABVerror_code@1@@Z(ptr) _Throw_future_error
+ @ cdecl -arch=win64 ?_Throw_future_error@std@@YAXAEBVerror_code@1@@Z(ptr) _Throw_future_error
+ @ stub ?_Throw_lock_error@threads@stdext@@YAXXZ
+diff --git a/dlls/msvcp120/msvcp120.spec b/dlls/msvcp120/msvcp120.spec
+--- a/dlls/msvcp120/msvcp120.spec
++++ b/dlls/msvcp120/msvcp120.spec
+@@ -1740,7 +1740,7 @@
+ @ cdecl -arch=win32 ?_Syserror_map@std@@YAPBDH@Z(long) _Syserror_map
+ @ cdecl -arch=win64 ?_Syserror_map@std@@YAPEBDH@Z(long) _Syserror_map
+ @ cdecl ?_Throw_C_error@std@@YAXH@Z(long) _Throw_C_error
+-@ stub ?_Throw_Cpp_error@std@@YAXH@Z
++@ cdecl ?_Throw_Cpp_error@std@@YAXH@Z(long) _Throw_Cpp_error
+ @ cdecl -arch=win32 ?_Throw_future_error@std@@YAXABVerror_code@1@@Z(ptr) _Throw_future_error
+ @ cdecl -arch=win64 ?_Throw_future_error@std@@YAXAEBVerror_code@1@@Z(ptr) _Throw_future_error
+ @ stub ?_Throw_lock_error@threads@stdext@@YAXXZ
+diff --git a/dlls/msvcp120_app/msvcp120_app.spec b/dlls/msvcp120_app/msvcp120_app.spec
+--- a/dlls/msvcp120_app/msvcp120_app.spec
++++ b/dlls/msvcp120_app/msvcp120_app.spec
+@@ -1740,7 +1740,7 @@
+ @ cdecl -arch=win32 ?_Syserror_map@std@@YAPBDH@Z(long) msvcp120.?_Syserror_map@std@@YAPBDH@Z
+ @ cdecl -arch=win64 ?_Syserror_map@std@@YAPEBDH@Z(long) msvcp120.?_Syserror_map@std@@YAPEBDH@Z
+ @ cdecl ?_Throw_C_error@std@@YAXH@Z(long) msvcp120.?_Throw_C_error@std@@YAXH@Z
+-@ stub ?_Throw_Cpp_error@std@@YAXH@Z
++@ cdecl ?_Throw_Cpp_error@std@@YAXH@Z(long) msvcp120.?_Throw_Cpp_error@std@@YAXH@Z
+ @ cdecl -arch=win32 ?_Throw_future_error@std@@YAXABVerror_code@1@@Z(ptr) msvcp120.?_Throw_future_error@std@@YAXABVerror_code@1@@Z
+ @ cdecl -arch=win64 ?_Throw_future_error@std@@YAXAEBVerror_code@1@@Z(ptr) msvcp120.?_Throw_future_error@std@@YAXAEBVerror_code@1@@Z
+ @ stub ?_Throw_lock_error@threads@stdext@@YAXXZ
+diff --git a/dlls/msvcp140/msvcp140.spec b/dlls/msvcp140/msvcp140.spec
+--- a/dlls/msvcp140/msvcp140.spec
++++ b/dlls/msvcp140/msvcp140.spec
+@@ -1625,7 +1625,7 @@
+ @ cdecl -arch=win32 ?_Syserror_map@std@@YAPBDH@Z(long) _Syserror_map
+ @ cdecl -arch=win64 ?_Syserror_map@std@@YAPEBDH@Z(long) _Syserror_map
+ @ cdecl ?_Throw_C_error@std@@YAXH@Z(long) _Throw_C_error
+-@ stub ?_Throw_Cpp_error@std@@YAXH@Z
++@ cdecl ?_Throw_Cpp_error@std@@YAXH@Z(long) _Throw_Cpp_error
+ @ cdecl -arch=win32 ?_Throw_future_error@std@@YAXABVerror_code@1@@Z(ptr) _Throw_future_error
+ @ cdecl -arch=win64 ?_Throw_future_error@std@@YAXAEBVerror_code@1@@Z(ptr) _Throw_future_error
+ @ cdecl -arch=arm ?_Tidy@?$_Yarn@D@std@@AAAXXZ(ptr) _Yarn_char__Tidy
+diff --git a/dlls/msvcp90/exception.c b/dlls/msvcp90/exception.c
+--- a/dlls/msvcp90/exception.c
++++ b/dlls/msvcp90/exception.c
+@@ -1204,11 +1204,37 @@
+     exception_ptr_rethrow(&ep);
+ }
+ 
++static void throw_system_error(errno_t err)
++{
++    system_error se;
++    const char *msg = strerror(err);
++
++    MSVCP_runtime_error_ctor(&se.base, &msg);
++    se.code.code = err;
++    se.code.category = std_generic_category();
++    se.base.e.vtable = &system_error_vtable;
++
++    _CxxThrowException(&se, &system_error_exception_type);
++}
++
++/* ?_Throw_Cpp_error@std@@YAXH@Z */
++void __cdecl _Throw_Cpp_error(int code)
++{
++    static const errno_t errors[] = { EBUSY, EINVAL, ESRCH, ENOMEM, EPERM, EDEADLK, EAGAIN };
++
++    TRACE("(%d)\n", code);
++
++    if (code < 0 || code >= ARRAY_SIZE(errors))
++    {
++        FIXME("unknown error %d\n", code);
++        abort();
++    }
++    throw_system_error(errors[code]);
++}
++
+ /* ?_Throw_C_error@std@@YAXH@Z */
+ void __cdecl _Throw_C_error(int code)
+ {
+-    system_error se;
+-    const char *msg;
+     errno_t err;
+ 
+     TRACE("(%d)\n", code);
+@@ -1233,13 +1259,7 @@
+ #endif
+     }
+ 
+-    msg = strerror(err);
+-    MSVCP_runtime_error_ctor(&se.base, &msg);
+-    se.code.code = err;
+-    se.code.category = std_generic_category();
+-    se.base.e.vtable = &system_error_vtable;
+-
+-    _CxxThrowException(&se, &system_error_exception_type);
++    throw_system_error(err);
+ }
+ 
+ /* compute the this pointer for a base class of a given type */
+diff --git a/dlls/msvcp_win/msvcp_win.spec b/dlls/msvcp_win/msvcp_win.spec
+--- a/dlls/msvcp_win/msvcp_win.spec
++++ b/dlls/msvcp_win/msvcp_win.spec
+@@ -1624,7 +1624,7 @@
+ @ cdecl -arch=win32 ?_Syserror_map@std@@YAPBDH@Z(long) msvcp140.?_Syserror_map@std@@YAPBDH@Z
+ @ cdecl -arch=win64 ?_Syserror_map@std@@YAPEBDH@Z(long) msvcp140.?_Syserror_map@std@@YAPEBDH@Z
+ @ cdecl ?_Throw_C_error@std@@YAXH@Z(long) msvcp140.?_Throw_C_error@std@@YAXH@Z
+-@ stub ?_Throw_Cpp_error@std@@YAXH@Z
++@ cdecl ?_Throw_Cpp_error@std@@YAXH@Z(long) msvcp140.?_Throw_Cpp_error@std@@YAXH@Z
+ @ cdecl -arch=win32 ?_Throw_future_error@std@@YAXABVerror_code@1@@Z(ptr) msvcp140.?_Throw_future_error@std@@YAXABVerror_code@1@@Z
+ @ cdecl -arch=win64 ?_Throw_future_error@std@@YAXAEBVerror_code@1@@Z(ptr) msvcp140.?_Throw_future_error@std@@YAXAEBVerror_code@1@@Z
+ @ cdecl -arch=arm ?_Tidy@?$_Yarn@D@std@@AAAXXZ(ptr) msvcp140.?_Tidy@?$_Yarn@D@std@@AAAXXZ

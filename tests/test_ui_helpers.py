@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -169,11 +170,13 @@ sleep() { command sleep 0.05; }
 
     def test_services_end_only_after_the_last_program(self):
         solidworks, notepad = self.program("SLDWORKS.exe"), self.program("notepad.exe")
-        services = [self.program("remotesolverdispatcherservice.exe"), self.program("MicrosoftEdgeUpdate.exe")]
+        services = [self.program(name) for name in (
+            "remotesolverdispatcherservice.exe", "MicrosoftEdgeUpdate.exe", "3DEXPERIENCELauncherSysTray.exe",
+            "3DEXPERIENCELauncherBackbone.exe", "EdmServerV6.exe")]
         watcher = self.watcher()
         for proc in (solidworks, notepad):
             time.sleep(0.5)
-            self.assertEqual([p.poll() for p in services], [None, None])
+            self.assertEqual({p.poll() for p in services}, {None})
             proc.kill()
             proc.wait()
         for proc in services:
@@ -181,6 +184,30 @@ sleep() { command sleep 0.05; }
         output, _ = watcher.communicate(timeout=5)
         self.assertEqual(watcher.returncode, 0, output)
         self.assertEqual((Path(self.prefix.name) / "wine-calls").read_text(), "net stop RemoteSolverDispatcher\n")
+
+    def test_program_path_that_is_split_at_its_spaces(self):
+        # The 3DEXPERIENCE connector starts EdmServerV6.exe without quotes around the path.
+        os.mkfifo(Path(self.prefix.name) / "Files\\EdmServerV6.exe")
+        server = subprocess.Popen(["C:\\Program", "Files\\EdmServerV6.exe"], executable=shutil.which("cat"),
+                                  cwd=self.prefix.name, env=self.env)   # waits for the other end of the pipe
+        self.programs.append(server)
+        output, _ = self.watcher().communicate(timeout=5)
+        self.assertIn("ending the background services", output)
+        self.assertNotIn("still running", output)
+        self.assertEqual(server.wait(timeout=5), -signal.SIGTERM)
+
+    def test_connector_program_without_a_name_gets_more_time(self):
+        # The 3DEXPERIENCE connector starts ENOPLMCSAClient.exe with an empty name. It may be transferring something.
+        client = Path(self.prefix.name) / "ENOPLMCSAClient.exe"
+        shutil.copy2(shutil.which("sleep"), client)
+        nameless = subprocess.Popen(["bash", "-c", 'exec -a "" "$0" 60', client], env=self.env)
+        self.programs.append(nameless)
+        watcher = self.watcher("swl_end_background() { :; }; sleep() { command sleep 0.02; echo tick; }; "
+                               "swl_end_background_when_closed")
+        output, _ = watcher.communicate(timeout=60)
+        self.assertEqual(nameless.wait(timeout=5), -signal.SIGKILL)
+        before = output[:output.index("ending what SOLIDWORKS left running")]
+        self.assertEqual(before.count("tick"), 60)   # checks every two seconds
 
     def test_helpers_of_a_crashed_session_are_ended(self):
         helper = self.program("sldProcMon.exe")

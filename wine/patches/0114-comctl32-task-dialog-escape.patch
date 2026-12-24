@@ -1,0 +1,20 @@
+comctl32: Close a task dialog with Escape when it may be cancelled.
+
+With TDF_ALLOW_DIALOG_CANCELLATION, Escape closes a task dialog even if it has no Cancel button. Wine looked for
+the button and ignored the key. SOLIDWORKS shows its notices with an OK button this way.
+
+diff --git a/dlls/comctl32_v6/taskdialog.c b/dlls/comctl32_v6/taskdialog.c
+--- a/dlls/comctl32_v6/taskdialog.c
++++ b/dlls/comctl32_v6/taskdialog.c
+@@ -339,7 +339,10 @@
+         command_id = GetWindowLongW(button, GWLP_ID);
+     }
+ 
+-    if (button && taskdialog_notify(dialog_info, TDN_BUTTON_CLICKED, command_id, 0) == S_OK)
++    /* Escape also cancels a dialog that allows it without having a Cancel button. */
++    if (!button && !(command_id == IDCANCEL && dialog_info->has_cancel)) return;
++
++    if (taskdialog_notify(dialog_info, TDN_BUTTON_CLICKED, command_id, 0) == S_OK)
+         EndDialog(dialog_info->hwnd, command_id);
+ }
+ 

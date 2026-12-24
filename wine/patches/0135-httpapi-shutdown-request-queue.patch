@@ -1,0 +1,50 @@
+Subject: httpapi: Implement HttpShutdownRequestQueue
+
+The service of the 3DEXPERIENCE Launcher calls it when it is stopped, and crashed.
+
+diff --git a/dlls/httpapi/httpapi.spec b/dlls/httpapi/httpapi.spec
+--- a/dlls/httpapi/httpapi.spec
++++ b/dlls/httpapi/httpapi.spec
+@@ -30,7 +30,7 @@
+ @ stdcall HttpSetServerSessionProperty(int64 long ptr long)
+ @ stdcall HttpSetServiceConfiguration(ptr long ptr long ptr)
+ @ stdcall HttpSetUrlGroupProperty(int64 long ptr long)
+-@ stub HttpShutdownRequestQueue
++@ stdcall HttpShutdownRequestQueue(ptr)
+ @ stdcall HttpTerminate(long ptr)
+ @ stub HttpWaitForDemandStart
+ @ stub HttpWaitForDisconnect
+diff --git a/dlls/httpapi/httpapi_main.c b/dlls/httpapi/httpapi_main.c
+--- a/dlls/httpapi/httpapi_main.c
++++ b/dlls/httpapi/httpapi_main.c
+@@ -859,6 +859,19 @@
+ }
+ 
+ /***********************************************************************
++ *        HttpShutdownRequestQueue     (HTTPAPI.@)
++ */
++ULONG WINAPI HttpShutdownRequestQueue(HANDLE queue)
++{
++    TRACE("queue %p.\n", queue);
++
++    /* cancel all calls that are waiting for a request */
++    if (!CancelIoEx(queue, NULL) && GetLastError() != ERROR_NOT_FOUND)
++        return GetLastError();
++    return ERROR_SUCCESS;
++}
++
++/***********************************************************************
+  *        HttpSetRequestQueueProperty     (HTTPAPI.@)
+  */
+ ULONG WINAPI HttpSetRequestQueueProperty(HANDLE queue, HTTP_SERVER_PROPERTY property,
+diff --git a/include/http.h b/include/http.h
+--- a/include/http.h
++++ b/include/http.h
+@@ -469,6 +469,7 @@
+ HTTPAPI_LINKAGE ULONG WINAPI HttpAddUrl(HANDLE,PCWSTR,PVOID);
+ HTTPAPI_LINKAGE ULONG WINAPI HttpAddUrlToUrlGroup(HTTP_URL_GROUP_ID id, const WCHAR *url, HTTP_URL_CONTEXT context, ULONG reserved);
+ HTTPAPI_LINKAGE ULONG WINAPI HttpCloseRequestQueue(HANDLE handle);
++HTTPAPI_LINKAGE ULONG WINAPI HttpShutdownRequestQueue(HANDLE queue);
+ HTTPAPI_LINKAGE ULONG WINAPI HttpCloseServerSession(HTTP_SERVER_SESSION_ID id);
+ HTTPAPI_LINKAGE ULONG WINAPI HttpCloseUrlGroup(HTTP_URL_GROUP_ID id);
+ HTTPAPI_LINKAGE ULONG WINAPI HttpCreateHttpHandle(PHANDLE,ULONG);

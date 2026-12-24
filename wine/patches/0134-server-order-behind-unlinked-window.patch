@@ -1,0 +1,25 @@
+Subject: server: Don't place a window behind one that is not in the Z-order
+
+Children that are being created or destroyed are in their parent's unlinked list. SetWindowPos with such a
+window as hWndInsertAfter put the other window into that list too. get_next_window() then took the head of
+the list for a window. Since patch 0064 the server reads the neighbours of every window that it places, and
+crashed.
+
+This also happens without a program asking for it: win32u places a window with an owner behind the window
+that is right above the owner, which can belong to any other program. SOLIDWORKS ended during its start when
+the IME window of a program that was closing was there.
+
+Leave the order as it is in this case.
+
+diff --git a/server/window.c b/server/window.c
+--- a/server/window.c
++++ b/server/window.c
+@@ -2938,6 +2938,8 @@
+                 set_error( STATUS_INVALID_PARAMETER );
+                 return;
+             }
++            /* a window that is being created or destroyed has no place among its siblings */
++            if (!previous->is_linked) flags |= SWP_NOZORDER;
+             break;
+         }
+         if (previous == win) flags |= SWP_NOZORDER;  /* nothing to do */

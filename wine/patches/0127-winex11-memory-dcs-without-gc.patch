@@ -1,0 +1,170 @@
+winex11: Create memory DCs without X11 resources.
+
+The dib driver does all the drawing in them. They still got a GC, which was sent to the X server at once, and every
+selected font got an entry in the glyph cache. SOLIDWORKS creates almost 500,000 of them while it starts, most of
+them through icon functions. The font smoothing settings of the display are now read only once.
+
+diff --git a/dlls/winex11.drv/init.c b/dlls/winex11.drv/init.c
+--- a/dlls/winex11.drv/init.c
++++ b/dlls/winex11.drv/init.c
+@@ -119,11 +119,15 @@
+  */
+ static BOOL X11DRV_CreateCompatibleDC( PHYSDEV orig, PHYSDEV *pdev )
+ {
+-    X11DRV_PDEVICE *physDev = create_x11_physdev( stock_bitmap_pixmap );
+-
+-    if (!physDev) return FALSE;
+-
+-    physDev->depth  = 1;
++    X11DRV_PDEVICE *physDev;
++
++    pthread_once( &init_once, device_init );
++
++    if (!(physDev = calloc( 1, sizeof(*physDev) ))) return FALSE;
++
++    /* no GC: the dib driver does all the drawing in memory DCs */
++    physDev->drawable = stock_bitmap_pixmap;
++    physDev->depth    = 1;
+     SetRect( &physDev->dc_rect, 0, 0, 1, 1 );
+     push_dc_driver( pdev, &physDev->dev, &x11drv_funcs.dc_funcs );
+     if (orig) return TRUE;  /* we already went through Xrender if we have an orig device */
+@@ -139,7 +143,7 @@
+ {
+     X11DRV_PDEVICE *physDev = get_x11drv_dev( dev );
+ 
+-    XFreeGC( gdi_display, physDev->gc );
++    if (physDev->gc) XFreeGC( gdi_display, physDev->gc );
+     free( physDev );
+     return TRUE;
+ }
+@@ -487,7 +491,7 @@
+                     const struct x11drv_escape_set_drawable *data = in_data;
+                     physDev->dc_rect = data->dc_rect;
+                     physDev->drawable = data->drawable;
+-                    XFreeGC( gdi_display, physDev->gc );
++                    if (physDev->gc) XFreeGC( gdi_display, physDev->gc );
+                     physDev->gc = XCreateGC( gdi_display, physDev->drawable, 0, NULL );
+                     XSetGraphicsExposures( gdi_display, physDev->gc, False );
+                     XSetSubwindowMode( gdi_display, physDev->gc, data->mode );
+@@ -506,7 +510,7 @@
+                 }
+                 break;
+             case X11DRV_START_EXPOSURES:
+-                XSetGraphicsExposures( gdi_display, physDev->gc, True );
++                if (physDev->gc) XSetGraphicsExposures( gdi_display, physDev->gc, True );
+                 physDev->exposures = 0;
+                 return TRUE;
+             case X11DRV_END_EXPOSURES:
+@@ -514,7 +518,7 @@
+                 {
+                     HRGN hrgn = 0, tmp = 0;
+ 
+-                    XSetGraphicsExposures( gdi_display, physDev->gc, False );
++                    if (physDev->gc) XSetGraphicsExposures( gdi_display, physDev->gc, False );
+                     if (physDev->exposures)
+                     {
+                         for (;;)
+diff --git a/dlls/winex11.drv/xrender.c b/dlls/winex11.drv/xrender.c
+--- a/dlls/winex11.drv/xrender.c
++++ b/dlls/winex11.drv/xrender.c
+@@ -318,6 +318,8 @@
+  * Let's see if our XServer has the extension available
+  *
+  */
++static void init_xft_aa_flags(void);
++
+ const struct gdi_dc_funcs *X11DRV_XRender_Init(void)
+ {
+     int event_base, i;
+@@ -367,6 +369,8 @@
+         return NULL;
+     }
+ 
++    init_xft_aa_flags();
++
+     glyphsetCache = calloc( sizeof(*glyphsetCache), INIT_CACHE_SIZE );
+ 
+     glyphsetCacheSize = INIT_CACHE_SIZE;
+@@ -777,39 +781,48 @@
+     }
+ }
+ 
+-static UINT get_xft_aa_flags( const LOGFONTW *lf )
++/* the settings are read once, like the resources of the display */
++static UINT xft_default_aa_flags, xft_cleartype_aa_flags;
++
++static void init_xft_aa_flags(void)
+ {
+     char *value, *p;
+-    UINT ret = 0;
+-
+-    switch (lf->lfQuality)
+-    {
+-    case NONANTIALIASED_QUALITY:
+-    case ANTIALIASED_QUALITY:
+-        break;
+-    default:
+-        if (!(value = XGetDefault( gdi_display, "Xft", "antialias" ))) break;
++
++    if ((value = XGetDefault( gdi_display, "Xft", "antialias" )))
++    {
+         TRACE( "got antialias '%s'\n", value );
+         for (p = value; *p; p++) if ('A' <= *p && *p <= 'Z') *p += 'a' - 'A'; /* to lower */
+         if (value[0] == 'f' || value[0] == 'n' || value[0] == '0' || !strcmp( value, "off" ))
+-        {
+-            ret = GGO_BITMAP;
+-            break;
+-        }
+-        ret = GGO_GRAY4_BITMAP;
+-        /* fall through */
++            xft_default_aa_flags = GGO_BITMAP;
++        else
++            xft_default_aa_flags = GGO_GRAY4_BITMAP;
++    }
++    if ((value = XGetDefault( gdi_display, "Xft", "rgba" )))
++    {
++        TRACE( "got rgba '%s'\n", value );
++        if (!strcmp( value, "rgb" )) xft_cleartype_aa_flags = WINE_GGO_HRGB_BITMAP;
++        else if (!strcmp( value, "bgr" )) xft_cleartype_aa_flags = WINE_GGO_HBGR_BITMAP;
++        else if (!strcmp( value, "vrgb" )) xft_cleartype_aa_flags = WINE_GGO_VRGB_BITMAP;
++        else if (!strcmp( value, "vbgr" )) xft_cleartype_aa_flags = WINE_GGO_VBGR_BITMAP;
++        else if (!strcmp( value, "none" )) xft_cleartype_aa_flags = GGO_GRAY4_BITMAP;
++    }
++    if (xft_default_aa_flags == GGO_GRAY4_BITMAP && xft_cleartype_aa_flags)
++        xft_default_aa_flags = xft_cleartype_aa_flags;
++}
++
++static UINT get_xft_aa_flags( const LOGFONTW *lf )
++{
++    switch (lf->lfQuality)
++    {
++    case NONANTIALIASED_QUALITY:
++    case ANTIALIASED_QUALITY:
++        return 0;
+     case CLEARTYPE_QUALITY:
+     case CLEARTYPE_NATURAL_QUALITY:
+-        if (!(value = XGetDefault( gdi_display, "Xft", "rgba" ))) break;
+-        TRACE( "got rgba '%s'\n", value );
+-        if (!strcmp( value, "rgb" )) ret = WINE_GGO_HRGB_BITMAP;
+-        else if (!strcmp( value, "bgr" )) ret = WINE_GGO_HBGR_BITMAP;
+-        else if (!strcmp( value, "vrgb" )) ret = WINE_GGO_VRGB_BITMAP;
+-        else if (!strcmp( value, "vbgr" )) ret = WINE_GGO_VBGR_BITMAP;
+-        else if (!strcmp( value, "none" )) ret = GGO_GRAY4_BITMAP;
+-        break;
+-    }
+-    return ret;
++        return xft_cleartype_aa_flags;
++    default:
++        return xft_default_aa_flags;
++    }
+ }
+ 
+ /**********************************************************************
+@@ -828,6 +841,7 @@
+ 
+     ret = next->funcs->pSelectFont( next, hfont, aa_flags );
+     if (!ret) return 0;
++    if (!physdev->x11dev->gc) return ret;  /* the dib driver draws the text in memory DCs */
+ 
+     switch (*aa_flags)
+     {

@@ -1,0 +1,72 @@
+gdi32: Don't draw tabs and line breaks that the font has no glyph for.
+
+They came out as boxes, for example in the hints in SOLIDWORKS' status bar. Windows draws nothing for them and
+takes no space, although GetTextExtentPoint32() counts them there too. Measured on Windows 11. Other control
+characters do get a mark.
+
+diff --git a/dlls/gdi32/text.c b/dlls/gdi32/text.c
+--- a/dlls/gdi32/text.c
++++ b/dlls/gdi32/text.c
+@@ -950,6 +950,36 @@
+     return CreateFontIndirectW( &logfont );
+ }
+ 
++/* Windows draws nothing for tabs and line breaks unless the font has a glyph for them, although they count when
++ * the text is measured. Returns a copy of the text without them, or NULL if it has none. */
++static WCHAR *remove_blank_controls( HDC hdc, const WCHAR *str, UINT *count )
++{
++    static const WCHAR controls[] = { '\t', '\n', '\r' };
++    WORD glyphs[ARRAY_SIZE(controls)];
++    WCHAR *ret = NULL;
++    UINT i, j, len = 0;
++
++    for (i = 0; i < *count; i++)
++    {
++        for (j = 0; j < ARRAY_SIZE(controls); j++) if (str[i] == controls[j]) break;
++        if (j < ARRAY_SIZE(controls))
++        {
++            if (!ret)
++            {
++                if (NtGdiGetGlyphIndicesW( hdc, controls, ARRAY_SIZE(controls), glyphs,
++                                           GGI_MARK_NONEXISTING_GLYPHS ) == GDI_ERROR) return NULL;
++                if (!(ret = HeapAlloc( GetProcessHeap(), 0, *count * sizeof(WCHAR) ))) return NULL;
++                memcpy( ret, str, i * sizeof(WCHAR) );
++            }
++            if (glyphs[j] == 0xffff) continue;
++        }
++        if (ret) ret[len] = str[i];
++        len++;
++    }
++    if (ret) *count = len;
++    return ret;
++}
++
+ /***********************************************************************
+  *           ExtTextOutW    (GDI32.@)
+  */
+@@ -957,6 +987,7 @@
+                          const WCHAR *str, UINT count, const INT *dx )
+ {
+     WORD *glyphs = NULL;
++    WCHAR *visible = NULL;
+     DC_ATTR *dc_attr;
+     BOOL ret;
+ 
+@@ -967,6 +998,9 @@
+     if (dc_attr->emf && !EMFDC_ExtTextOut( dc_attr, x, y, flags, rect, str, count, dx ))
+         return FALSE;
+ 
++    if (!(flags & (ETO_GLYPH_INDEX | ETO_IGNORELANGUAGE)) && count > 0 && !dx)
++        if ((visible = remove_blank_controls( hdc, str, &count ))) str = visible;
++
+     if (!(flags & (ETO_GLYPH_INDEX | ETO_IGNORELANGUAGE)) && count > 0)
+     {
+         UINT bidi_flags;
+@@ -992,6 +1026,7 @@
+ 
+     ret = NtGdiExtTextOutW( hdc, x, y, flags, rect, str, count, dx, 0 );
+ 
++    HeapFree( GetProcessHeap(), 0, visible );
+     HeapFree( GetProcessHeap(), 0, glyphs );
+     return ret;
+ }

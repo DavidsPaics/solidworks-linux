@@ -1,0 +1,236 @@
+Subject: wbemprox, actxprxy: Let other threads use the objects of WMI
+
+.NET connects to WMI in a thread of its own if the program's thread is a window thread, and then passes the
+objects on. IWbemServices had no proxy, so that only worked as long as nothing else in the process kept the
+multithreaded apartment alive. Otherwise the query failed with "Specified cast is not valid" (E_NOINTERFACE).
+
+actxprxy: Add the proxies for the interfaces in wbemcli.idl.
+
+wbemprox: Pass the objects on directly within the process. IWbemClassObject and IWbemContext are local
+interfaces without proxies, and .NET sets the security of the results, which proxies don't implement yet.
+
+diff --git a/dlls/actxprxy/Makefile.in b/dlls/actxprxy/Makefile.in
+--- a/dlls/actxprxy/Makefile.in
++++ b/dlls/actxprxy/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = actxprxy.dll
+-IMPORTS   = uuid oleaut32 ole32 rpcrt4
++IMPORTS   = wbemuuid uuid oleaut32 ole32 rpcrt4
+ 
+ SOURCES = \
+ 	actxprxy_activscp.idl \
+@@ -14,6 +14,7 @@
+ 	actxprxy_shldisp.idl \
+ 	actxprxy_shobjidl.idl \
+ 	actxprxy_urlhist.idl \
++	actxprxy_wbemcli.idl \
+ 	usrmarshal.c
+ 
+ dlldata_EXTRADEFS = -DWINE_REGISTER_DLL -DPROXY_DELEGATION
+diff --git a/dlls/actxprxy/actxprxy_wbemcli.idl b/dlls/actxprxy/actxprxy_wbemcli.idl
+new file mode 100644
+--- /dev/null
++++ b/dlls/actxprxy/actxprxy_wbemcli.idl
+@@ -0,0 +1,30 @@
++/*
++ * Copyright 2009 Alexandre Julliard
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* just a wrapper for wbemcli.idl */
++
++#pragma makedep proxy
++#pragma makedep register
++
++#include "wbemcli.idl"
++
++[
++    threading(both),
++    uuid(b8da6310-e19b-11d0-933c-00a0c90dcaa9)  /* IActiveScriptStats */
++]
++coclass PSFactoryBuffer { interface IPSFactoryBuffer; }
+diff --git a/dlls/wbemprox/class.c b/dlls/wbemprox/class.c
+--- a/dlls/wbemprox/class.c
++++ b/dlls/wbemprox/class.c
+@@ -34,6 +34,7 @@
+ {
+     IEnumWbemClassObject IEnumWbemClassObject_iface;
+     LONG refs;
++    IUnknown *marshal;
+     struct query *query;
+     UINT index;
+     enum wbm_namespace ns;
+@@ -61,6 +62,7 @@
+     {
+         TRACE("destroying %p\n", ec);
+         release_query( ec->query );
++        if (ec->marshal) IUnknown_Release( ec->marshal );
+         free( ec );
+     }
+     return refs;
+@@ -80,6 +82,10 @@
+     {
+         *ppvObject = &ec->IEnumWbemClassObject_iface;
+     }
++    else if ( IsEqualGUID( riid, &IID_IMarshal ) )
++    {
++        return query_marshal( (IUnknown *)iface, &ec->marshal, ppvObject );
++    }
+     else if ( IsEqualGUID( riid, &IID_IClientSecurity ) )
+     {
+         *ppvObject = &client_security;
+@@ -209,6 +215,7 @@
+ 
+     ec->IEnumWbemClassObject_iface.lpVtbl = &enum_class_object_vtbl;
+     ec->refs  = 1;
++    ec->marshal = NULL;
+     ec->query = addref_query( query );
+     ec->index = 0;
+     ec->ns = query->ns;
+@@ -274,6 +281,7 @@
+ {
+     IWbemClassObject IWbemClassObject_iface;
+     LONG refs;
++    IUnknown *marshal;
+     WCHAR *name;
+     IEnumWbemClassObject *iter;
+     LONG flags;
+@@ -308,6 +316,7 @@
+         if (co->iter) IEnumWbemClassObject_Release( co->iter );
+         destroy_record( co->record );
+         free( co->name );
++        if (co->marshal) IUnknown_Release( co->marshal );
+         free( co );
+     }
+     return refs;
+@@ -327,6 +336,10 @@
+     {
+         *ppvObject = &co->IWbemClassObject_iface;
+     }
++    else if ( IsEqualGUID( riid, &IID_IMarshal ) )
++    {
++        return query_marshal( (IUnknown *)iface, &co->marshal, ppvObject );
++    }
+     else if (IsEqualGUID( riid, &IID_IClientSecurity ))
+     {
+         *ppvObject = &client_security;
+@@ -1095,6 +1108,7 @@
+ 
+     co->IWbemClassObject_iface.lpVtbl = &class_object_vtbl;
+     co->refs  = 1;
++    co->marshal = NULL;
+     if (!name) co->name = NULL;
+     else if (!(co->name = wcsdup( name )))
+     {
+diff --git a/dlls/wbemprox/services.c b/dlls/wbemprox/services.c
+--- a/dlls/wbemprox/services.c
++++ b/dlls/wbemprox/services.c
+@@ -149,6 +149,21 @@
+ 
+ IClientSecurity client_security = { &client_security_vtbl };
+ 
++/* The objects can be used in any thread. Pass them on directly: some of the interfaces have no proxies, and
++ * the security of a proxy can't be set yet, which .NET does with the results of a query. */
++HRESULT query_marshal( IUnknown *outer, IUnknown **marshal, void **obj )
++{
++    IUnknown *unk;
++    HRESULT hr;
++
++    if (!*marshal)
++    {
++        if (FAILED(hr = CoCreateFreeThreadedMarshaler( outer, &unk ))) return hr;
++        if (InterlockedCompareExchangePointer( (void **)marshal, unk, NULL )) IUnknown_Release( unk );
++    }
++    return IUnknown_QueryInterface( *marshal, &IID_IMarshal, obj );
++}
++
+ struct async_header
+ {
+     IWbemObjectSink *sink;
+@@ -209,6 +224,7 @@
+ {
+     IWbemServices IWbemServices_iface;
+     LONG refs;
++    IUnknown *marshal;
+     CRITICAL_SECTION cs;
+     enum wbm_namespace ns;
+     struct async_header *async;
+@@ -248,6 +264,7 @@
+         DeleteCriticalSection( &ws->cs );
+         if (ws->context)
+             IWbemContext_Release( ws->context );
++        if (ws->marshal) IUnknown_Release( ws->marshal );
+         free( ws );
+     }
+     return refs;
+@@ -267,6 +284,10 @@
+     {
+         *ppvObject = &ws->IWbemServices_iface;
+     }
++    else if ( IsEqualGUID( riid, &IID_IMarshal ) )
++    {
++        return query_marshal( (IUnknown *)iface, &ws->marshal, ppvObject );
++    }
+     else if ( IsEqualGUID( riid, &IID_IClientSecurity ) )
+     {
+         *ppvObject = &client_security;
+@@ -1016,6 +1037,7 @@
+ {
+     IWbemContext IWbemContext_iface;
+     LONG refs;
++    IUnknown *marshal;
+     struct list values;
+ };
+ 
+@@ -1049,6 +1071,10 @@
+     {
+         *obj = iface;
+     }
++    else if ( IsEqualGUID( riid, &IID_IMarshal ) )
++    {
++        return query_marshal( (IUnknown *)iface, &impl_from_IWbemContext( iface )->marshal, obj );
++    }
+     else
+     {
+         FIXME("interface %s not implemented\n", debugstr_guid(riid));
+@@ -1076,6 +1102,7 @@
+     {
+         TRACE("destroying %p\n", context);
+         wbem_context_delete_values( context );
++        if (context->marshal) IUnknown_Release( context->marshal );
+         free( context );
+     }
+     return refs;
+@@ -1273,6 +1300,7 @@
+ 
+     context->IWbemContext_iface.lpVtbl = &wbem_context_vtbl;
+     context->refs = 1;
++    context->marshal = NULL;
+     list_init(&context->values);
+ 
+     *obj = &context->IWbemContext_iface;
+diff --git a/dlls/wbemprox/wbemprox_private.h b/dlls/wbemprox/wbemprox_private.h
+--- a/dlls/wbemprox/wbemprox_private.h
++++ b/dlls/wbemprox/wbemprox_private.h
+@@ -29,6 +29,8 @@
+     WBEMPROX_NAMESPACE_LAST,
+ };
+ 
++HRESULT query_marshal( IUnknown *outer, IUnknown **marshal, void **obj );
++
+ extern IClientSecurity client_security;
+ extern struct list *table_list[WBEMPROX_NAMESPACE_LAST];
+ 

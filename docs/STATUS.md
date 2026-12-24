@@ -29,7 +29,7 @@ Linux container.
 | Drawings | Works |
 | Graphics | Works with SOLIDWORKS' newer renderer ("Use Performance Pipeline 2020") on Intel since patch 0062, and with the older one. RealView works; it needs the GPU identity the launcher sets, see [FIXES.md](FIXES.md) |
 | Simulation, Toolbox, Flow Simulation, Plastics | Work or load, see [Add-ins](#add-ins-installer-route-2026-12-09) |
-| 3DEXPERIENCE | Signing in works (Arch/AMD, 2026-12-23), and SOLIDWORKS starts afterwards since patch 0090. The PDM connector is not tested (it needs the 3DEXPERIENCE Launcher) |
+| 3DEXPERIENCE | Signing in works (Arch/AMD, 2026-12-23), and SOLIDWORKS starts afterwards since patch 0090. With patches 0102 to 0109, the PDM connector (Design with SOLIDWORKS, installed by the 3DEXPERIENCE Launcher) connects, MySession shows the structure, revisions and locks, and an assembly with 44 files opened from the platform twice in a row (Arch/AMD, 2026-12-24). `install.sh` offers to set it up; afterwards SOLIDWORKS connects by itself at a normal start. Saving to the platform, locking and new revisions are not tested |
 | Several open documents | Each has its own entry in Alt+Tab and the taskbar on KDE Plasma, with a preview picture. On Windows, SOLIDWORKS has one entry for all. `SWL_DOCUMENT_WINDOWS=0` or `1` turns this off or on; other desktops are not tested ([#63](https://github.com/DavidsPaics/solidworks-linux/issues/63)) |
 
 ## Known problems
@@ -65,11 +65,23 @@ Linux container.
 | The mouse stopped working after a menu was closed, if SOLIDWORKS covered the whole screen | Patch 0093 |
 | SOLIDWORKS could close without a message when a mouse was disconnected | Patch 0101 |
 | The question "Save modified documents" had a button "See details" that showed nothing | Patches 0110 and 0111 |
+| Escape did not close notices that only have an OK button | Patch 0114 |
+| Notices were narrow and tall, and a long path made them wider than the screen | Patch 0116 |
+| Hints in the status bar contained small boxes | Patch 0118 |
+| The welcome window of the Design Checker had no links | Patch 0117 |
+| The Learn Checks Wizard of the Design Checker did not learn any checks | Patch 0123 |
+| A tooltip covered the menu of the unit system in the status bar | Patch 0124 |
+| Crash in long sessions when SOLIDWORKS started the Design Checker | Patch 0122 |
+| Compare Documents showed the document properties, but not the pages for features and geometry | Patch 0121 |
+| Open and Save did not accept Linux paths such as `/home/user/part.sldprt` | Patch 0120 |
 | The file dialog of DriveWorksXpress had an empty title bar | Patch 0112 |
 | Part Reviewer lost the pictures of its buttons after the first click | Patch 0113 |
+| SOLIDWORKS took 1.5 GB more memory than it needs | Patch 0125 keeps copies of the large libraries on the disk (about 1.7 GB) |
+| Starting SOLIDWORKS took 44 seconds, now 29 | Patches 0126 to 0129; the launcher removes the icons of crashed sessions sooner |
 | Windows without a position, such as File → Share, opened in the corner of the screen | Patch 0094 |
 | The Measure and Add-Ins windows had an old-fashioned title bar instead of the desktop's | Patches 0075 and 0076 |
 | File → Send To: the mail program said that the file does not exist | Patch 0078 |
+| Draft Analysis left the part grey, and SOLIDWORKS could stop responding after it (Mesa drivers) | A Mesa option in `lib/common.sh` |
 | Esc answered "Yes, No" questions with an answer that applications don't expect | Patch 0079 |
 | SOLIDWORKS often ignored Esc and other keys after switching to another window and back | Patches 0095 and 0096 |
 | The Modify box lost the keyboard after switching to another program and back | Patch 0099 |

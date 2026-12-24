@@ -1,0 +1,67 @@
+wininet: Accept SameSite and domain cookies in InternetSetCookieEx2.
+
+Cookies with a SameSite attribute, and cookies for a whole domain, were refused with
+ERROR_NOT_SUPPORTED. The sign-in window of the 3DEXPERIENCE connector hands over its session this way. The
+session was lost, and the window asked for the sign-in again and again.
+
+The attribute is stored and returned, but not enforced. A domain has to be valid for the host.
+
+diff --git a/dlls/wininet/cookie.c b/dlls/wininet/cookie.c
+--- a/dlls/wininet/cookie.c
++++ b/dlls/wininet/cookie.c
+@@ -1153,8 +1153,10 @@
+     const DWORD supported_flags = INTERNET_COOKIE_NON_SCRIPT | INTERNET_COOKIE_APPLY_HOST_ONLY;
+     const DWORD supported_attributes = INTERNET_COOKIE_IS_SECURE | INTERNET_COOKIE_IS_SESSION |
+                                        INTERNET_COOKIE_HTTPONLY | INTERNET_COOKIE_HOST_ONLY |
+-                                       INTERNET_COOKIE_HOST_ONLY_APPLIED;
++                                       INTERNET_COOKIE_HOST_ONLY_APPLIED | INTERNET_COOKIE_SAME_SITE_STRICT |
++                                       INTERNET_COOKIE_SAME_SITE_LAX;
+     struct cookie_update update = {0};
++    BOOL host_only = TRUE;
+     INTERNET_SCHEME scheme;
+     DWORD result, cookie_state;
+     BOOL non_script = flags & INTERNET_COOKIE_NON_SCRIPT;
+@@ -1175,14 +1177,25 @@
+         (scheme != INTERNET_SCHEME_HTTP && scheme != INTERNET_SCHEME_HTTPS))
+         return ERROR_INTERNET_INVALID_URL;
+ 
+-    /* Only origin-scoped storage is implemented for this interface. */
+     if (cookie->pwszDomain && *cookie->pwszDomain)
+     {
+-        const WCHAR *domain = cookie->pwszDomain + (*cookie->pwszDomain == '.');
++        substr_t domain = substrz(cookie->pwszDomain + (*cookie->pwszDomain == '.'));
+ 
+-        if (!(cookie->dwFlags & INTERNET_COOKIE_HOST_ONLY) || lstrlenW(domain) != update.domain.len ||
+-            wcsnicmp(domain, update.domain.str, update.domain.len))
+-            return ERROR_NOT_SUPPORTED;
++        host_only = !!(cookie->dwFlags & INTERNET_COOKIE_HOST_ONLY);
++        if (host_only)
++        {
++            if (domain.len != update.domain.len || wcsnicmp(domain.str, update.domain.str, domain.len))
++                return ERROR_NOT_SUPPORTED;
++        }
++        else
++        {
++            if (!is_domain_legal_for_cookie(domain, update.domain))
++            {
++                if (state) *state = COOKIE_STATE_REJECT;
++                return ERROR_INVALID_OPERATION;
++            }
++            update.domain = domain;
++        }
+     }
+ 
+     if (cookie->pwszPath && *cookie->pwszPath)
+@@ -1200,8 +1213,10 @@
+         return ERROR_INVALID_OPERATION;
+     }
+ 
+-    update.flags = (cookie->dwFlags & (INTERNET_COOKIE_IS_SECURE | INTERNET_COOKIE_HTTPONLY)) |
+-                   INTERNET_COOKIE_HOST_ONLY | INTERNET_COOKIE_HOST_ONLY_APPLIED;
++    /* The SameSite attribute is stored and returned, but not enforced. */
++    update.flags = cookie->dwFlags & (INTERNET_COOKIE_IS_SECURE | INTERNET_COOKIE_HTTPONLY |
++                                      INTERNET_COOKIE_SAME_SITE_STRICT | INTERNET_COOKIE_SAME_SITE_LAX);
++    if (host_only) update.flags |= INTERNET_COOKIE_HOST_ONLY | INTERNET_COOKIE_HOST_ONLY_APPLIED;
+     GetSystemTimeAsFileTime(&update.create);
+     if (cookie->fExpiresSet && !(cookie->dwFlags & INTERNET_COOKIE_IS_SESSION))
+     {

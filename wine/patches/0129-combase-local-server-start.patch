@@ -1,0 +1,83 @@
+combase: Notice sooner that a local server is ready.
+
+After starting a program for its class, Wine looked only once per second whether it had registered it. Creating the
+first object took at least two seconds.
+
+diff --git a/dlls/combase/rpc.c b/dlls/combase/rpc.c
+--- a/dlls/combase/rpc.c
++++ b/dlls/combase/rpc.c
+@@ -629,45 +629,51 @@
+     IStream *stream = NULL;
+     ULARGE_INTEGER newpos;
+     LARGE_INTEGER seekto;
+-    int tries = 0;
++    static const DWORD timeout = 30000;
++    DWORD start_ticks = GetTickCount(), delay = 10;
++    BOOL started = FALSE;
++    HANDLE process = 0;
+     ULONG length;
+     HRESULT hr;
+-    static const int MAXTRIES = 30; /* 30 seconds */
+ 
+     TRACE("clsid %s, riid %s\n", debugstr_guid(rclsid), debugstr_guid(riid));
+ 
+-    while (tries++ < MAXTRIES)
+-    {
+-        DWORD index, start_ticks;
+-        HANDLE process = 0;
+-
+-        if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, &objref)))
+-            break;
+-
+-        if (tries == 1)
++    while (FAILED(hr = rpcss_get_class_object(rclsid, &objref)))
++    {
++        DWORD index, wait_ticks;
++
++        if (!started)
+         {
+             if ((hr = create_local_service(rclsid)) && (hr = create_server(rclsid, &process)) &&
+                 (hr = create_surrogate_server(rclsid, &process)) )
+                 return hr;
+-        }
+-
+-        /* Wait for one second, even if messages arrive. */
+-        start_ticks = GetTickCount();
++            started = TRUE;
++        }
++
++        /* Wait for the server to register its class, even if messages arrive. */
++        wait_ticks = GetTickCount();
+         do
+         {
+-            if (SUCCEEDED(CoWaitForMultipleHandles(0, 1000, (process != 0), &process, &index)) && process && !index)
++            if (SUCCEEDED(CoWaitForMultipleHandles(0, delay, (process != 0), &process, &index)) && process && !index)
+             {
+                 WARN("Server for %s failed to start.\n", debugstr_guid(rclsid));
+                 CloseHandle(process);
+                 return E_NOINTERFACE;
+             }
+-        } while (GetTickCount() - start_ticks < 1000);
+-
+-        if (process) CloseHandle(process);
+-    }
+-
+-    if (!objref || tries >= MAXTRIES)
+-        return E_NOINTERFACE;
++        } while (GetTickCount() - wait_ticks < delay);
++        delay = min(delay * 2, 100);
++
++        /* a program that ends later may have started the actual server */
++        if (process && GetTickCount() - start_ticks >= 1000)
++        {
++            CloseHandle(process);
++            process = 0;
++        }
++        if (GetTickCount() - start_ticks >= timeout) return E_NOINTERFACE;
++    }
++
++    if (process) CloseHandle(process);
++    if (!objref) return E_NOINTERFACE;
+ 
+     if (SUCCEEDED(hr = CreateStreamOnHGlobal(0, TRUE, &stream)))
+         hr = IStream_Write(stream, objref->abData, objref->ulCntData, &length);

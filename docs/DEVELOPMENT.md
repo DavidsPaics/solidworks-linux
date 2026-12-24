@@ -124,11 +124,10 @@ renderer the test exercised.
    and the Wine build were checked, in a container).
 2. Core functions: the UI and the everyday modelling tools without bugs, and every sketch and feature
    tool in `tests/api/feature_sweep.vbs`.
-3. 3DEXPERIENCE: connecting SOLIDWORKS to the platform (versioning). The sign-in page opens in
-   SOLIDWORKS; signing in is not tested. The connector (Collaborative Designer for SOLIDWORKS) is not on
-   the SP5.4 media: the platform installs it through the 3DEXPERIENCE Launcher, so this needs a tester with
-   a platform. ezeren76neptune/solidworks-wine runs the Launcher under Wine; its service has to be marked
-   interactive (service `Type` 0x110), or its confirmation box stays on a hidden desktop.
+3. 3DEXPERIENCE: connecting SOLIDWORKS to the platform (versioning). Signing in, connecting and opening an
+   assembly work. Still to do: saving to the platform. The connector is not on the SP5.4 media: the platform
+   installs it through the 3DEXPERIENCE Launcher (`lib/3dexperience.sh`). The Launcher's service has to be
+   marked interactive (service `Type` 0x110), or its confirmation box stays on a hidden desktop.
 4. Everything else: add-ins, per-document windows, a broad bug check.
 
 ## Open investigations
@@ -665,9 +664,8 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
 - The desktop's own file dialogs for Open/Save (`IFileDialog`) and the folder picker
   (`SHBrowseForFolderW`), folders opening in the Linux file manager, "Show in Folder"
   (`swfiledlg.c`, `swopenfolder.c`, `shell32_openfolder.c`, `shell32_browse.c`).
-- 3DEXPERIENCE sign-in (needed for the 3DEXPERIENCE goal): `InternetSetCookieEx2`, `LdrpHandleTlsData`,
-  `RtlIsNameInExpression`, interactive launcher service, admin token for services, and typing into
-  WebView2 pages (implicit `AttachThreadInput` between a parent window and a cross-thread child).
+- 3DEXPERIENCE sign-in: `LdrpHandleTlsData`, and typing into WebView2 pages (implicit `AttachThreadInput`
+  between a parent window and a cross-thread child).
 - Fonts: `gasp` tables of the old core fonts (jagged text in WebView2 pages); Segoe UI Symbol.
 - NVIDIA PRIME offload rendering (front-buffer drawing without SwapBuffers, `GL_KTX_buffer_region`,
   memory-DC pbuffer format) for `SWL_GPU=nvidia`.
@@ -694,9 +692,11 @@ fixes these as patched binaries or helper DLLs; they are candidates for Wine sou
 - `tests/run-structured-cookie-smoke.sh` checks the host-only support in `InternetSetCookieEx2`,
   `InternetGetCookieEx2`, and `InternetFreeCookies`. It covers Secure and HttpOnly filtering,
   path and subdomain isolation, and persistence across Wine restarts. The setter returns
-  `ERROR_NOT_SUPPORTED` for broader cookie domains and unsupported privacy contexts, including
-  third-party policies and explicit SameSite attributes. The test needs unprivileged user
-  namespaces and both MinGW compilers. 3DEXPERIENCE sign-in still needs a live check.
+  `ERROR_NOT_SUPPORTED` for unsupported privacy contexts, including third-party policies. The test
+  needs unprivileged user namespaces and both MinGW compilers.
+- `tests/run-connector-smoke.sh` checks the Wine functions that the 3DEXPERIENCE connector needs (patches
+  0102 to 0109) in a disposable prefix, without the platform. It needs Python, OpenSSL and both MinGW
+  compilers.
 - The patched Wine used by the launchers skips automatic Gecko and Mono download dialogs. Wine
   still checks available local packages. Set `WINE_NO_ADDON_PROMPTS=0` for a command that should
   allow those prompts. `tests/run-addon-prompt-smoke.sh` checks both settings for each Wine

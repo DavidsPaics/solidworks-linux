@@ -1,0 +1,408 @@
+rpcrt4: Implement NdrStubCall3 and format type 0xb6.
+
+Interfaces from newer MIDL compilers use both. NdrStubCall3 is the server side of proxies that support
+NDR and NDR64. Wine only negotiates NDR, so it uses the format strings of that syntax. Type 0xb6 wraps a
+string or a context handle and adds attributes to it, such as length limits. The data that is sent is that
+of the wrapped type.
+
+Without them, SOLIDWORKS crashed when it connected to the session process of the 3DEXPERIENCE connector,
+or reported "SOLIDWORKS not able to connected to IEC/PLMCSA".
+
+diff --git a/dlls/rpcrt4/ndr_marshall.c b/dlls/rpcrt4/ndr_marshall.c
+--- a/dlls/rpcrt4/ndr_marshall.c
++++ b/dlls/rpcrt4/ndr_marshall.c
+@@ -145,6 +145,12 @@
+ static ULONG WINAPI NdrRangeMemorySize(PMIDL_STUB_MESSAGE, PFORMAT_STRING);
+ static void WINAPI NdrRangeFree(PMIDL_STUB_MESSAGE, unsigned char *, PFORMAT_STRING);
+ 
++static unsigned char *WINAPI NdrSupplementMarshall(PMIDL_STUB_MESSAGE, unsigned char *, PFORMAT_STRING);
++static unsigned char *WINAPI NdrSupplementUnmarshall(PMIDL_STUB_MESSAGE, unsigned char **, PFORMAT_STRING, unsigned char);
++static void WINAPI NdrSupplementBufferSize(PMIDL_STUB_MESSAGE, unsigned char *, PFORMAT_STRING);
++static ULONG WINAPI NdrSupplementMemorySize(PMIDL_STUB_MESSAGE, PFORMAT_STRING);
++static void WINAPI NdrSupplementFree(PMIDL_STUB_MESSAGE, unsigned char *, PFORMAT_STRING);
++
+ static ULONG WINAPI NdrByteCountPointerMemorySize(PMIDL_STUB_MESSAGE, PFORMAT_STRING);
+ 
+ static unsigned char * ComplexBufferSize(PMIDL_STUB_MESSAGE pStubMsg,
+@@ -206,7 +212,9 @@
+   /* 0xb1 */
+   0, 0, 0,
+   NdrUserMarshalMarshall,
+-  0, 0,
++  0,
++  /* 0xb6 */
++  NdrSupplementMarshall,
+   /* 0xb7 */
+   NdrRangeMarshall,
+   NdrBaseTypeMarshall,
+@@ -250,7 +258,9 @@
+   /* 0xb1 */
+   0, 0, 0,
+   NdrUserMarshalUnmarshall,
+-  0, 0,
++  0,
++  /* 0xb6 */
++  NdrSupplementUnmarshall,
+   /* 0xb7 */
+   NdrRangeUnmarshall,
+   NdrBaseTypeUnmarshall,
+@@ -294,7 +304,9 @@
+   /* 0xb1 */
+   0, 0, 0,
+   NdrUserMarshalBufferSize,
+-  0, 0,
++  0,
++  /* 0xb6 */
++  NdrSupplementBufferSize,
+   /* 0xb7 */
+   NdrRangeBufferSize,
+   NdrBaseTypeBufferSize,
+@@ -338,7 +350,9 @@
+   /* 0xb1 */
+   0, 0, 0,
+   NdrUserMarshalMemorySize,
+-  0, 0,
++  0,
++  /* 0xb6 */
++  NdrSupplementMemorySize,
+   /* 0xb7 */
+   NdrRangeMemorySize,
+   NdrBaseTypeMemorySize,
+@@ -381,7 +395,9 @@
+   /* 0xb1 */
+   0, 0, 0,
+   NdrUserMarshalFree,
+-  0, 0,
++  0,
++  /* 0xb6 */
++  NdrSupplementFree,
+   /* 0xb7 */
+   NdrRangeFree,
+   NdrBaseTypeFree,
+@@ -6940,6 +6956,84 @@
+    /* nothing to do */
+ }
+ 
++/***********************************************************************
++ *           NdrSupplementMarshall [internal]
++ */
++static unsigned char *WINAPI NdrSupplementMarshall(PMIDL_STUB_MESSAGE pStubMsg, unsigned char *pMemory,
++                                                   PFORMAT_STRING pFormat)
++{
++    NDR_MARSHALL m;
++
++    pFormat = skip_supplement(pFormat);
++    m = NdrMarshaller[*pFormat & NDR_TABLE_MASK];
++    if (m) return m(pStubMsg, pMemory, pFormat);
++    FIXME("format type 0x%x not implemented\n", *pFormat);
++    RpcRaiseException(RPC_X_BAD_STUB_DATA);
++    return 0;
++}
++
++/***********************************************************************
++ *           NdrSupplementUnmarshall [internal]
++ */
++static unsigned char *WINAPI NdrSupplementUnmarshall(PMIDL_STUB_MESSAGE pStubMsg, unsigned char **ppMemory,
++                                                     PFORMAT_STRING pFormat, unsigned char fMustAlloc)
++{
++    NDR_UNMARSHALL m;
++
++    pFormat = skip_supplement(pFormat);
++    m = NdrUnmarshaller[*pFormat & NDR_TABLE_MASK];
++    if (m) return m(pStubMsg, ppMemory, pFormat, fMustAlloc);
++    FIXME("format type 0x%x not implemented\n", *pFormat);
++    RpcRaiseException(RPC_X_BAD_STUB_DATA);
++    return 0;
++}
++
++/***********************************************************************
++ *           NdrSupplementBufferSize [internal]
++ */
++static void WINAPI NdrSupplementBufferSize(PMIDL_STUB_MESSAGE pStubMsg, unsigned char *pMemory,
++                                           PFORMAT_STRING pFormat)
++{
++    NDR_BUFFERSIZE m;
++
++    pFormat = skip_supplement(pFormat);
++    m = NdrBufferSizer[*pFormat & NDR_TABLE_MASK];
++    if (m)
++    {
++        m(pStubMsg, pMemory, pFormat);
++        return;
++    }
++    FIXME("format type 0x%x not implemented\n", *pFormat);
++    RpcRaiseException(RPC_X_BAD_STUB_DATA);
++}
++
++/***********************************************************************
++ *           NdrSupplementMemorySize [internal]
++ */
++static ULONG WINAPI NdrSupplementMemorySize(PMIDL_STUB_MESSAGE pStubMsg, PFORMAT_STRING pFormat)
++{
++    NDR_MEMORYSIZE m;
++
++    pFormat = skip_supplement(pFormat);
++    m = NdrMemorySizer[*pFormat & NDR_TABLE_MASK];
++    if (m) return m(pStubMsg, pFormat);
++    FIXME("format type 0x%x not implemented\n", *pFormat);
++    RpcRaiseException(RPC_X_BAD_STUB_DATA);
++    return 0;
++}
++
++/***********************************************************************
++ *           NdrSupplementFree [internal]
++ */
++static void WINAPI NdrSupplementFree(PMIDL_STUB_MESSAGE pStubMsg, unsigned char *pMemory, PFORMAT_STRING pFormat)
++{
++    NDR_FREE m;
++
++    pFormat = skip_supplement(pFormat);
++    m = NdrFreer[*pFormat & NDR_TABLE_MASK];
++    if (m) m(pStubMsg, pMemory, pFormat);
++}
++
+ /***********************************************************************
+  *           NdrContextHandleBufferSize [internal]
+  */
+diff --git a/dlls/rpcrt4/ndr_misc.h b/dlls/rpcrt4/ndr_misc.h
+--- a/dlls/rpcrt4/ndr_misc.h
++++ b/dlls/rpcrt4/ndr_misc.h
+@@ -27,6 +27,7 @@
+ #include "winbase.h"
+ #include "rpc.h"
+ #include "rpcndr.h"
++#include "ndrtypes.h"
+ 
+ struct IPSFactoryBuffer;
+ 
+@@ -64,4 +65,13 @@
+ 
+ ULONG ComplexStructSize(PMIDL_STUB_MESSAGE pStubMsg, PFORMAT_STRING pFormat);
+ 
++/* A supplemented type is stored as FC_SUPPLEMENT, base type, offset of the actual
++ * type and two attributes (length limits of a string; flags and type id of a
++ * context handle). The attributes don't change the data that is sent. */
++static inline PFORMAT_STRING skip_supplement( PFORMAT_STRING format )
++{
++    while (*format == FC_SUPPLEMENT) format += 2 + *(const SHORT *)(format + 2);
++    return format;
++}
++
+ #endif  /* __WINE_NDR_MISC_H */
+diff --git a/dlls/rpcrt4/ndr_stubless.c b/dlls/rpcrt4/ndr_stubless.c
+--- a/dlls/rpcrt4/ndr_stubless.c
++++ b/dlls/rpcrt4/ndr_stubless.c
+@@ -52,6 +52,12 @@
+     return pStubDesc->Version >= 0x20000;
+ }
+ 
++static inline PFORMAT_STRING get_param_type(const MIDL_STUB_MESSAGE *pStubMsg, const NDR_PARAM_OIF *param)
++{
++    if (param->attr.IsBasetype) return &param->u.type_format_char;
++    return skip_supplement(&pStubMsg->StubDesc->pFormatTypes[param->u.type_offset]);
++}
++
+ static inline void call_buffer_sizer(PMIDL_STUB_MESSAGE pStubMsg, unsigned char *pMemory,
+                                      const NDR_PARAM_OIF *param)
+ {
+@@ -65,7 +71,7 @@
+     }
+     else
+     {
+-        pFormat = &pStubMsg->StubDesc->pFormatTypes[param->u.type_offset];
++        pFormat = get_param_type(pStubMsg, param);
+         if (!param->attr.IsByValue) pMemory = *(unsigned char **)pMemory;
+     }
+ 
+@@ -91,7 +97,7 @@
+     }
+     else
+     {
+-        pFormat = &pStubMsg->StubDesc->pFormatTypes[param->u.type_offset];
++        pFormat = get_param_type(pStubMsg, param);
+         if (!param->attr.IsByValue) pMemory = *(unsigned char **)pMemory;
+     }
+ 
+@@ -118,7 +124,7 @@
+     }
+     else
+     {
+-        pFormat = &pStubMsg->StubDesc->pFormatTypes[param->u.type_offset];
++        pFormat = get_param_type(pStubMsg, param);
+         if (!param->attr.IsByValue) ppMemory = (unsigned char **)*ppMemory;
+     }
+ 
+@@ -139,7 +145,7 @@
+     NDR_FREE m;
+ 
+     if (param->attr.IsBasetype) return;  /* nothing to do */
+-    pFormat = &pStubMsg->StubDesc->pFormatTypes[param->u.type_offset];
++    pFormat = get_param_type(pStubMsg, param);
+     if (!param->attr.IsByValue) pMemory = *(unsigned char **)pMemory;
+ 
+     m = NdrFreer[pFormat[0] & NDR_TABLE_MASK];
+@@ -486,7 +492,7 @@
+     for (i = 0; i < number_of_params; i++)
+     {
+         unsigned char *pArg = pStubMsg->StackTop + params[i].stack_offset;
+-        PFORMAT_STRING pTypeFormat = (PFORMAT_STRING)&pStubMsg->StubDesc->pFormatTypes[params[i].u.type_offset];
++        PFORMAT_STRING pTypeFormat = get_param_type(pStubMsg, &params[i]);
+ 
+ #ifndef __i386__  /* floats are passed as doubles through varargs functions */
+         float f;
+@@ -1143,7 +1149,7 @@
+     for (i = 0; i < number_of_params; i++)
+     {
+         unsigned char *pArg = pStubMsg->StackTop + params[i].stack_offset;
+-        const unsigned char *pTypeFormat = &pStubMsg->StubDesc->pFormatTypes[params[i].u.type_offset];
++        PFORMAT_STRING pTypeFormat = get_param_type(pStubMsg, &params[i]);
+ 
+         TRACE("param[%d]: %p -> %p type %02x %s\n", i,
+               pArg, *(unsigned char **)pArg,
+@@ -1213,24 +1219,10 @@
+     return retval_ptr;
+ }
+ 
+-/***********************************************************************
+- *            NdrStubCall2 [RPCRT4.@]
+- *
+- * Unmarshals [in] parameters, calls either a method in an object or a server
+- * function, marshals any [out] parameters and frees any allocated data.
+- *
+- * NOTES
+- *  Used by stubless MIDL-generated code.
+- */
+-LONG WINAPI NdrStubCall2(
+-    struct IRpcStubBuffer * pThis,
+-    struct IRpcChannelBuffer * pChannel,
+-    PRPC_MESSAGE pRpcMsg,
+-    DWORD * pdwStubPhase)
++static LONG ndr_stub_call( struct IRpcStubBuffer *pThis, struct IRpcChannelBuffer *pChannel,
++                           PRPC_MESSAGE pRpcMsg, const MIDL_SERVER_INFO *pServerInfo, PFORMAT_STRING pFormat )
+ {
+-    const MIDL_SERVER_INFO *pServerInfo;
+-    const MIDL_STUB_DESC *pStubDesc;
+-    PFORMAT_STRING pFormat;
++    const MIDL_STUB_DESC *pStubDesc = pServerInfo->pStubDesc;
+     MIDL_STUB_MESSAGE stubMsg;
+     /* pointer to start of stack to pass into stub implementation */
+     unsigned char * args;
+@@ -1252,15 +1244,6 @@
+     /* correlation cache */
+     ULONG_PTR NdrCorrCache[256];
+ 
+-    TRACE("pThis %p, pChannel %p, pRpcMsg %p, pdwStubPhase %p\n", pThis, pChannel, pRpcMsg, pdwStubPhase);
+-
+-    if (pThis)
+-        pServerInfo = CStdStubBuffer_GetServerInfo(pThis);
+-    else
+-        pServerInfo = ((RPC_SERVER_INTERFACE *)pRpcMsg->RpcInterfaceInformation)->InterpreterInfo;
+-
+-    pStubDesc = pServerInfo->pStubDesc;
+-    pFormat = pServerInfo->ProcString + pServerInfo->FmtStringOffset[pRpcMsg->ProcNum];
+     pProcHeader = (const NDR_PROC_HEADER *)&pFormat[0];
+ 
+     if (pProcHeader->Oi_flags & Oi_OBJECT_PROC)
+@@ -1476,6 +1459,31 @@
+     return S_OK;
+ }
+ 
++static const MIDL_SERVER_INFO *get_stub_server_info( struct IRpcStubBuffer *This, const RPC_MESSAGE *msg )
++{
++    if (This) return CStdStubBuffer_GetServerInfo( This );
++    return ((RPC_SERVER_INTERFACE *)msg->RpcInterfaceInformation)->InterpreterInfo;
++}
++
++/***********************************************************************
++ *            NdrStubCall2 [RPCRT4.@]
++ *
++ * Unmarshals [in] parameters, calls either a method in an object or a server
++ * function, marshals any [out] parameters and frees any allocated data.
++ *
++ * NOTES
++ *  Used by stubless MIDL-generated code.
++ */
++LONG WINAPI NdrStubCall2( struct IRpcStubBuffer *This, struct IRpcChannelBuffer *channel,
++                          PRPC_MESSAGE msg, DWORD *phase )
++{
++    const MIDL_SERVER_INFO *info = get_stub_server_info( This, msg );
++
++    TRACE( "This %p, channel %p, msg %p, phase %p\n", This, channel, msg, phase );
++
++    return ndr_stub_call( This, channel, msg, info, info->ProcString + info->FmtStringOffset[msg->ProcNum] );
++}
++
+ /***********************************************************************
+  *            NdrServerCall2 [RPCRT4.@]
+  */
+@@ -2171,6 +2179,36 @@
+ static const RPC_SYNTAX_IDENTIFIER ndr_syntax_id =
+     {{0x8a885d04, 0x1ceb, 0x11c9, {0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60}}, {2, 0}};
+ 
++/***********************************************************************
++ *            NdrStubCall3 [RPCRT4.@]
++ *
++ * Stubs that support several transfer syntaxes. Only the NDR syntax is
++ * negotiated for them, so use its format strings.
++ */
++LONG WINAPI NdrStubCall3( struct IRpcStubBuffer *This, struct IRpcChannelBuffer *channel,
++                          PRPC_MESSAGE msg, DWORD *phase )
++{
++    const MIDL_SERVER_INFO *info = get_stub_server_info( This, msg );
++    ULONG_PTR i;
++
++    TRACE( "This %p, channel %p, msg %p, phase %p\n", This, channel, msg, phase );
++
++    for (i = 0; i < info->nCount; i++)
++    {
++        const MIDL_SYNTAX_INFO *syntax_info = &info->pSyntaxInfo[i];
++
++        if (!memcmp( &syntax_info->TransferSyntax, &ndr_syntax_id, sizeof(ndr_syntax_id) ))
++            return ndr_stub_call( This, channel, msg, info,
++                                  syntax_info->ProcString + syntax_info->FmtStringOffset[msg->ProcNum] );
++    }
++    if (info->nCount)
++    {
++        FIXME( "NDR64 syntax is not supported.\n" );
++        RpcRaiseException( RPC_S_UNSUPPORTED_TRANS_SYN );
++    }
++    return ndr_stub_call( This, channel, msg, info, info->ProcString + info->FmtStringOffset[msg->ProcNum] );
++}
++
+ LONG_PTR CDECL ndr64_client_call( MIDL_STUBLESS_PROXY_INFO *info,
+         ULONG proc, void *retval, void **stack_top )
+ {
+diff --git a/dlls/rpcrt4/rpcrt4.spec b/dlls/rpcrt4/rpcrt4.spec
+--- a/dlls/rpcrt4/rpcrt4.spec
++++ b/dlls/rpcrt4/rpcrt4.spec
+@@ -295,6 +295,7 @@
+ @ stdcall NdrSimpleTypeMarshall(ptr ptr long)
+ @ stdcall NdrSimpleTypeUnmarshall(ptr ptr long)
+ @ stdcall NdrStubCall2(ptr ptr ptr ptr)
++@ stdcall -arch=win64 NdrStubCall3(ptr ptr ptr ptr)
+ @ stdcall NdrStubCall(ptr ptr ptr ptr)
+ @ stdcall NdrStubForwardingFunction(ptr ptr ptr ptr)
+ @ stdcall NdrStubGetBuffer(ptr ptr ptr)
+diff --git a/include/ndrtypes.h b/include/ndrtypes.h
+--- a/include/ndrtypes.h
++++ b/include/ndrtypes.h
+@@ -262,6 +262,7 @@
+ 
+     FC_PIPE, /* 0xb5 */
+     FC_BLKHOLE, /* 0xb6 */
++    FC_SUPPLEMENT = FC_BLKHOLE,
+ 
+     FC_RANGE, /* 0xb7 */
+ 
+diff --git a/include/rpcndr.h b/include/rpcndr.h
+--- a/include/rpcndr.h
++++ b/include/rpcndr.h
+@@ -711,6 +711,8 @@
+ 
+ RPCRTAPI LONG RPC_ENTRY
+   NdrStubCall2( struct IRpcStubBuffer* pThis, struct IRpcChannelBuffer* pChannel, PRPC_MESSAGE pRpcMsg, DWORD * pdwStubPhase );
++RPCRTAPI LONG RPC_ENTRY
++  NdrStubCall3( struct IRpcStubBuffer* pThis, struct IRpcChannelBuffer* pChannel, PRPC_MESSAGE pRpcMsg, DWORD * pdwStubPhase );
+ RPCRTAPI LONG RPC_ENTRY
+   NdrStubCall( struct IRpcStubBuffer* pThis, struct IRpcChannelBuffer* pChannel, PRPC_MESSAGE pRpcMsg, DWORD * pdwStubPhase );
+ RPCRTAPI LONG RPC_ENTRY

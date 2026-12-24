@@ -1,0 +1,53 @@
+msi: Use the long path for [!file] in deferred actions if the file is new.
+
+Windows Installer fills in the command of a deferred action before it copies the files. A new file has no
+short path at that point, so the command gets the long one. Wine fills in the command when it runs it.
+
+The installer of the 3DEXPERIENCE add-in registers a library with regsvr32 "[!file]". Registered by its
+short path, the library did not recognize itself by name. It then registered its .NET components in
+C:\windows\system32, and the task pane stayed without MySession.
+
+diff --git a/dlls/msi/files.c b/dlls/msi/files.c
+--- a/dlls/msi/files.c
++++ b/dlls/msi/files.c
+@@ -541,6 +541,7 @@
+     }
+     else if (action == MSICABEXTRACT_FILEEXTRACTED)
+     {
++        file->is_new = (file->state == msifs_missing);
+         if (!msi_is_global_assembly( file->Component )) file->state = msifs_installed;
+     }
+ 
+@@ -659,6 +660,7 @@
+                 free(source);
+                 goto done;
+             }
++            file->is_new = (file->state == msifs_missing);
+             if (!is_global_assembly) file->state = msifs_installed;
+             free(source);
+         }
+diff --git a/dlls/msi/format.c b/dlls/msi/format.c
+--- a/dlls/msi/format.c
++++ b/dlls/msi/format.c
+@@ -237,7 +237,9 @@
+     lstrcpynW(key, get_formstr_data(format, str), str->len + 1);
+ 
+     if (!(file = msi_get_loaded_file( format->package, key ))) goto done;
+-    if (!shortname)
++    /* The target of a deferred action is formatted when the script is generated. New files
++     * are not installed at that point, so they don't have a short path yet. */
++    if (!shortname || (format->package->scheduled_action_running && file->is_new))
+     {
+         if ((ret = wcsdup( file->TargetPath ))) len = lstrlenW( ret );
+         goto done;
+diff --git a/dlls/msi/msipriv.h b/dlls/msi/msipriv.h
+--- a/dlls/msi/msipriv.h
++++ b/dlls/msi/msipriv.h
+@@ -622,6 +622,7 @@
+     msi_file_state state;
+     LPWSTR  TargetPath;
+     BOOL IsCompressed;
++    BOOL is_new;   /* file didn't exist before this installation */
+     MSIFILEHASHINFO hash;
+     UINT disk_id;
+ } MSIFILE;

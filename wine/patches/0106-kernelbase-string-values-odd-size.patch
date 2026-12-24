@@ -1,0 +1,19 @@
+kernelbase: Don't add a terminating null to string values with an odd size.
+
+RegSetValueExW adds a missing terminating null. For an odd number of bytes, it looked for it at the wrong
+place and stored up to two more bytes than given. Windows 11 stores exactly the given bytes then. The
+3DEXPERIENCE connector saves a path this way. It read back a character that was not its own, and failed
+with "Illegal characters in path".
+
+diff --git a/dlls/kernelbase/registry.c b/dlls/kernelbase/registry.c
+--- a/dlls/kernelbase/registry.c
++++ b/dlls/kernelbase/registry.c
+@@ -1215,7 +1215,7 @@
+ 
+     if ((data && ((ULONG_PTR)data >> 16) == 0) || (!data && count)) return ERROR_NOACCESS;
+ 
+-    if (count && is_string(type))
++    if (count >= sizeof(WCHAR) && !(count % sizeof(WCHAR)) && is_string(type))
+     {
+         LPCWSTR str = (LPCWSTR)data;
+         /* if user forgot to count terminating null, add it (yes NT does this) */
