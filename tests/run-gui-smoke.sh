@@ -121,6 +121,7 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o savebar.exe "$repo/tests/native/savebar.c" -lole32 -luuid -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o dlghost.exe "$repo/tests/native/dlghost.c" -lole32 -luuid -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o overwrite.exe "$repo/tests/native/overwrite.c" -lole32 -luuid -luser32 -lcomdlg32
+    x86_64-w64-mingw32-gcc -O2 -Wall -o dlgtexts.exe "$repo/tests/native/dlgtexts.c" -lole32 -luuid -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o glformat.exe "$repo/tests/native/glformat.c" -lopengl32 -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o poolcancel.exe "$repo/tests/native/poolcancel.c"
     x86_64-w64-mingw32-gcc -O2 -Wall -o wintree.exe "$repo/tests/native/wintree.c" -luser32
@@ -173,6 +174,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 60s "$1" ./savebar.exe
         timeout --kill-after=3s 60s "$1" ./dlghost.exe
         timeout --kill-after=3s 60s "$1" ./overwrite.exe
+        timeout --kill-after=3s 60s "$1" ./dlgtexts.exe
         timeout --kill-after=3s 60s "$1" ./glformat.exe
         timeout --kill-after=3s 60s "$1" ./poolcancel.exe
         timeout --kill-after=3s 60s "$1" ./wintree.exe
