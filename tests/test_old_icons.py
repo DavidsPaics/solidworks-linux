@@ -39,7 +39,7 @@ class OldIconTests(unittest.TestCase):
         self.add("swt7.tmp")
         self.add("swpt_072ecc6d-fb96-4c98-bd5c-ac69dd7e3c4c.tmp")
         keep = {
-            "swt1234.tmp": dict(hours=2),                    # may belong to a session that just crashed
+            "swt1234.tmp": dict(hours=0.5),                  # may belong to a session that just crashed
             "swt4321.tmp": dict(content=b"SldPart\n" + PNG[1:]),
             "swt12345.tmp": {}, "xswt1234.tmp": {}, "swt1234.tmp.SLDPRT": {}, "swpt_notes.tmp": {},
             "swx680/swtE3B0.tmp": {},                        # auto-recovery folder
