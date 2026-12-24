@@ -29,7 +29,7 @@ Linux container.
 | Drawings | Works |
 | Graphics | Works with SOLIDWORKS' newer renderer ("Use Performance Pipeline 2020") on Intel since patch 0062, and with the older one. RealView works; it needs the GPU identity the launcher sets, see [FIXES.md](FIXES.md) |
 | Simulation, Toolbox, Flow Simulation, Plastics | Work or load, see [Add-ins](#add-ins-installer-route-2026-12-09) |
-| 3DEXPERIENCE | Signing in works (Arch/AMD, 2026-12-23), and SOLIDWORKS starts afterwards since patch 0090. The PDM connector is not tested (it needs the 3DEXPERIENCE Launcher) |
+| 3DEXPERIENCE | Signing in works (Arch/AMD, 2026-12-23), and SOLIDWORKS starts afterwards since patch 0090. With patches 0102 to 0109, the PDM connector (Design with SOLIDWORKS, installed by the 3DEXPERIENCE Launcher) connects, MySession shows the structure, revisions and locks, and an assembly with 44 files opened from the platform twice in a row (Arch/AMD, 2026-12-24). Saving to the platform, locking and new revisions are not tested |
 | Several open documents | Each has its own entry in Alt+Tab and the taskbar on KDE Plasma, with a preview picture. On Windows, SOLIDWORKS has one entry for all. `SWL_DOCUMENT_WINDOWS=0` or `1` turns this off or on; other desktops are not tested ([#63](https://github.com/DavidsPaics/solidworks-linux/issues/63)) |
 
 ## Known problems

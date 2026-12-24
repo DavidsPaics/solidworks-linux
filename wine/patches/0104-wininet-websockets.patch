@@ -1,0 +1,899 @@
+wininet: Implement the WebSocket functions.
+
+INTERNET_OPTION_UPGRADE_TO_WEB_SOCKET and the HttpWebSocket functions were missing. Programs of the
+3DEXPERIENCE connector import them, and Wine ends a program that calls a missing function.
+
+Messages, fragments, ping and the closing handshake work, with and without TLS, in synchronous and
+asynchronous sessions. One thread can receive while another one sends, so NETCON_send no longer uses the
+buffer of the connection for encryption.
+
+diff --git a/dlls/wininet/Makefile.in b/dlls/wininet/Makefile.in
+--- a/dlls/wininet/Makefile.in
++++ b/dlls/wininet/Makefile.in
+@@ -18,5 +18,6 @@
+ 	netconnection.c \
+ 	urlcache.c \
+ 	utility.c \
++	websocket.c \
+ 	wininet.rc \
+ 	winineterror.mc
+diff --git a/dlls/wininet/http.c b/dlls/wininet/http.c
+--- a/dlls/wininet/http.c
++++ b/dlls/wininet/http.c
+@@ -41,6 +41,7 @@
+ #include "wininet.h"
+ #include "winerror.h"
+ #include "winternl.h"
++#include "ntsecapi.h"
+ #include "winsock2.h"
+ #include "ws2ipdef.h"
+ #define NO_SHLWAPI_STREAM
+@@ -2402,6 +2403,10 @@
+         if (!(req->session->appInfo->proxyPassword = wcsdup(buffer))) return ERROR_OUTOFMEMORY;
+         return ERROR_SUCCESS;
+ 
++    case INTERNET_OPTION_UPGRADE_TO_WEB_SOCKET:
++        TRACE("INTERNET_OPTION_UPGRADE_TO_WEB_SOCKET\n");
++        req->websocket = TRUE;
++        return ERROR_SUCCESS;
+     }
+ 
+     return INET_SetOption(hdr, option, buffer, size);
+@@ -2939,6 +2944,13 @@
+     WCHAR encoding[20];
+     DWORD size;
+ 
++    if(request->websocket && request->status_code == HTTP_STATUS_SWITCH_PROTOCOLS) {
++        /* what follows belongs to the WebSocket, and nothing else can use the connection */
++        request->contentLength = request->netconn_stream.content_length = 0;
++        request->netconn->keep_alive = FALSE;
++        return ERROR_SUCCESS;
++    }
++
+     if(request->status_code == HTTP_STATUS_NO_CONTENT || request->status_code == HTTP_STATUS_NOT_MODIFIED ||
+        !wcscmp(request->verb, L"HEAD"))
+     {
+@@ -5073,7 +5085,7 @@
+         }
+ 
+         HTTP_FixURL(request);
+-        if (request->hdr.dwFlags & INTERNET_FLAG_KEEP_CONNECTION)
++        if ((request->hdr.dwFlags & INTERNET_FLAG_KEEP_CONNECTION) && !request->websocket)
+         {
+             HTTP_ProcessHeader(request, L"Connection", L"Keep-Alive",
+                                HTTP_ADDHDR_FLAG_REQ | HTTP_ADDREQ_FLAG_REPLACE | HTTP_ADDREQ_FLAG_ADD);
+@@ -5188,7 +5200,7 @@
+             res = set_content_length(request);
+             if(res != ERROR_SUCCESS)
+                 goto lend;
+-            if(!request->contentLength && !secure_proxy_connect)
++            if(!request->contentLength && !secure_proxy_connect && request->status_code != HTTP_STATUS_SWITCH_PROTOCOLS)
+                 http_release_netconn(request, TRUE);
+ 
+             if (!(request->hdr.dwFlags & INTERNET_FLAG_NO_AUTO_REDIRECT) && responseLen)
+@@ -5322,6 +5334,23 @@
+  *    win32 error code on failure
+  *
+  */
++static DWORD add_websocket_headers(http_request_t *request)
++{
++    const DWORD flags = HTTP_ADDHDR_FLAG_REQ | HTTP_ADDREQ_FLAG_REPLACE | HTTP_ADDREQ_FLAG_ADD;
++    WCHAR key[25];
++    char random[16];
++
++    if (!RtlGenRandom(random, sizeof(random)))
++        return ERROR_INTERNET_INTERNAL_ERROR;
++    HTTP_EncodeBase64(random, sizeof(random), key);
++
++    HTTP_ProcessHeader(request, L"Connection", L"Upgrade", flags);
++    HTTP_ProcessHeader(request, L"Upgrade", L"websocket", flags);
++    HTTP_ProcessHeader(request, L"Sec-WebSocket-Version", L"13", flags);
++    HTTP_ProcessHeader(request, L"Sec-WebSocket-Key", key, flags);
++    return ERROR_SUCCESS;
++}
++
+ static DWORD HTTP_HttpSendRequestW(http_request_t *request, LPCWSTR lpszHeaders,
+ 	DWORD dwHeaderLength, LPVOID lpOptional, DWORD dwOptionalLength,
+ 	DWORD dwContentLength, BOOL bEndRequest)
+@@ -5380,11 +5409,13 @@
+         HTTP_HttpAddRequestHeadersW(request, lpszHeaders, dwHeaderLength, HTTP_ADDREQ_FLAG_ADD | HTTP_ADDREQ_FLAG_REPLACE);
+     }
+ 
+-    res = create_request(request, lpOptional, dwOptionalLength, dwContentLength, bEndRequest);
++    res = request->websocket ? add_websocket_headers(request) : ERROR_SUCCESS;
++    if (res == ERROR_SUCCESS)
++        res = create_request(request, lpOptional, dwOptionalLength, dwContentLength, bEndRequest);
+ 
+     /* TODO: send notification for P3P header */
+ 
+-    if(res == ERROR_SUCCESS)
++    if(res == ERROR_SUCCESS && !request->websocket)
+         create_cache_entry(request);
+ 
+     if (request->session->appInfo->hdr.dwFlags & INTERNET_FLAG_ASYNC)
+diff --git a/dlls/wininet/internet.c b/dlls/wininet/internet.c
+--- a/dlls/wininet/internet.c
++++ b/dlls/wininet/internet.c
+@@ -234,6 +234,9 @@
+         invalidate_handle( child );
+     }
+ 
++    if (info->vtbl->Cancel)
++        info->vtbl->Cancel( info );
++
+     WININET_Release(info);
+ }
+ 
+diff --git a/dlls/wininet/internet.h b/dlls/wininet/internet.h
+--- a/dlls/wininet/internet.h
++++ b/dlls/wininet/internet.h
+@@ -209,6 +209,7 @@
+     WH_HFILE = INTERNET_HANDLE_TYPE_FTP_FILE,
+     WH_HFTPFINDNEXT = INTERNET_HANDLE_TYPE_FTP_FIND,
+     WH_HHTTPREQ = INTERNET_HANDLE_TYPE_HTTP_REQUEST,
++    WH_HWEBSOCKET = INTERNET_HANDLE_TYPE_HTTP_REQUEST + 1,
+ } WH_TYPE;
+ 
+ #define INET_OPENURL 0x0001
+@@ -236,6 +237,7 @@
+     DWORD (*QueryDataAvailable)(object_header_t*,DWORD*,DWORD,DWORD_PTR);
+     DWORD (*FindNextFileW)(object_header_t*,void*);
+     DWORD (*LockRequestFile)(object_header_t*,req_file_t**);
++    void (*Cancel)(object_header_t*); /* called when the handle becomes invalid */
+ } object_vtbl_t;
+ 
+ #define INTERNET_HANDLE_IN_USE 1
+@@ -330,6 +332,7 @@
+     DWORD bytesToWrite;
+     DWORD bytesWritten;
+     BOOL clear_auth; /* Flag to clear the password field on the authorization dialog */
++    BOOL websocket; /* ask the server to switch to the WebSocket protocol */
+ 
+     CRITICAL_SECTION headers_section;  /* section to protect the headers array */
+     HTTPHEADERW *custHeaders;
+@@ -410,6 +413,7 @@
+ 		int *sent /* out */);
+ DWORD NETCON_recv(netconn_t*,void*,size_t,BOOL,int*);
+ BOOL NETCON_is_alive(netconn_t*);
++BOOL NETCON_wait(netconn_t*,DWORD);
+ LPCVOID NETCON_GetCert(netconn_t *connection);
+ int NETCON_GetCipherStrength(netconn_t*);
+ DWORD NETCON_set_timeout(netconn_t *connection, BOOL send, DWORD value);
+diff --git a/dlls/wininet/netconnection.c b/dlls/wininet/netconnection.c
+--- a/dlls/wininet/netconnection.c
++++ b/dlls/wininet/netconnection.c
+@@ -596,28 +596,32 @@
+ 
+ static BOOL send_ssl_chunk(netconn_t *conn, const void *msg, size_t size)
+ {
++    /* a WebSocket may be waiting for data in another thread, which uses ssl_buf */
++    char *buf = malloc(conn->ssl_sizes.cbHeader + size + conn->ssl_sizes.cbTrailer);
+     SecBuffer bufs[4] = {
+-        {conn->ssl_sizes.cbHeader, SECBUFFER_STREAM_HEADER, conn->ssl_buf},
+-        {size,  SECBUFFER_DATA, conn->ssl_buf+conn->ssl_sizes.cbHeader},
+-        {conn->ssl_sizes.cbTrailer, SECBUFFER_STREAM_TRAILER, conn->ssl_buf+conn->ssl_sizes.cbHeader+size},
++        {conn->ssl_sizes.cbHeader, SECBUFFER_STREAM_HEADER, buf},
++        {size,  SECBUFFER_DATA, buf+conn->ssl_sizes.cbHeader},
++        {conn->ssl_sizes.cbTrailer, SECBUFFER_STREAM_TRAILER, buf+conn->ssl_sizes.cbHeader+size},
+         {0, SECBUFFER_EMPTY, NULL}
+     };
+     SecBufferDesc buf_desc = {SECBUFFER_VERSION, ARRAY_SIZE(bufs), bufs};
+     SECURITY_STATUS res;
++    BOOL ret = FALSE;
++
++    if(!buf)
++        return FALSE;
+ 
+     memcpy(bufs[1].pvBuffer, msg, size);
+     res = EncryptMessage(&conn->ssl_ctx, 0, &buf_desc, 0);
+-    if(res != SEC_E_OK) {
++    if(res != SEC_E_OK)
+         WARN("EncryptMessage failed\n");
+-        return FALSE;
+-    }
+-
+-    if(sock_send(conn->socket, conn->ssl_buf, bufs[0].cbBuffer+bufs[1].cbBuffer+bufs[2].cbBuffer, 0) < 1) {
++    else if(sock_send(conn->socket, buf, bufs[0].cbBuffer+bufs[1].cbBuffer+bufs[2].cbBuffer, 0) < 1)
+         WARN("send failed\n");
+-        return FALSE;
+-    }
++    else
++        ret = TRUE;
+ 
+-    return TRUE;
++    free(buf);
++    return ret;
+ }
+ 
+ /******************************************************************************
+@@ -843,6 +847,20 @@
+     return len == 1 || (len == -1 && WSAGetLastError() == WSAEWOULDBLOCK);
+ }
+ 
++/* wait until there is something to read, without reading it */
++BOOL NETCON_wait(netconn_t *netconn, DWORD timeout)
++{
++    struct timeval tv = { timeout / 1000, timeout % 1000 * 1000 };
++    fd_set set;
++
++    if (netconn->peek_msg || netconn->extra_len)
++        return TRUE;
++
++    FD_ZERO(&set);
++    FD_SET(netconn->socket, &set);
++    return select(0, &set, NULL, NULL, &tv) != 0;
++}
++
+ LPCVOID NETCON_GetCert(netconn_t *connection)
+ {
+     const CERT_CONTEXT *ret;
+diff --git a/dlls/wininet/websocket.c b/dlls/wininet/websocket.c
+new file mode 100644
+--- /dev/null
++++ b/dlls/wininet/websocket.c
+@@ -0,0 +1,580 @@
++/*
++ * WebSocket functions
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stdarg.h>
++#include <stdlib.h>
++#include <string.h>
++#include <winsock2.h>
++#include <ws2ipdef.h>
++
++#include "windef.h"
++#include "winbase.h"
++#include "wininet.h"
++#include "winternl.h"
++#include "ntsecapi.h"
++
++#include "wine/debug.h"
++#include "internet.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(wininet);
++
++#define KEEPALIVE_INTERVAL  30000
++#define CLOSE_TIMEOUT       10000
++#define MAX_FRAME_DATA      0x4000
++#define MAX_CONTROL_DATA    125
++
++enum opcode
++{
++    OPCODE_CONTINUE = 0,
++    OPCODE_TEXT     = 1,
++    OPCODE_BINARY   = 2,
++    OPCODE_CLOSE    = 8,
++    OPCODE_PING     = 9,
++    OPCODE_PONG     = 10,
++};
++
++typedef struct
++{
++    object_header_t hdr;
++    http_session_t *session;
++    netconn_t *netconn;
++    HANDLE closed;                  /* set when the close frame of the server has arrived */
++
++    CRITICAL_SECTION send_section;  /* one frame at a time; protects the following fields */
++    BOOL close_sent;
++    BOOL send_continues;            /* the last frame was a fragment */
++    BYTE frame[14 + MAX_FRAME_DATA];
++
++    CRITICAL_SECTION recv_section;  /* one reader at a time; protects the following fields */
++    BYTE buf[READ_BUFFER_SIZE];     /* received, but not yet used */
++    DWORD buf_pos, buf_size;
++    ULONG64 frame_left;             /* data of the current frame that has not been read */
++    BOOL frame_final;
++    BOOL text;
++    USHORT close_status;
++    BYTE close_reason[MAX_CONTROL_DATA];
++    DWORD close_reason_len;
++} websocket_t;
++
++/* also called with a receive operation still waiting for data in another thread */
++static void websocket_Cancel(object_header_t *hdr)
++{
++    websocket_t *ws = (websocket_t *)hdr;
++
++    TRACE("%p\n", ws);
++    shutdown(ws->netconn->socket, SD_BOTH);
++}
++
++static void websocket_Destroy(object_header_t *hdr)
++{
++    websocket_t *ws = (websocket_t *)hdr;
++
++    TRACE("%p\n", ws);
++
++    free_netconn(ws->netconn);
++    WININET_Release(&ws->session->hdr);
++    CloseHandle(ws->closed);
++    DeleteCriticalSection(&ws->send_section);
++    DeleteCriticalSection(&ws->recv_section);
++}
++
++static const object_vtbl_t websocket_vtbl =
++{
++    .Destroy = websocket_Destroy,
++    .Cancel = websocket_Cancel,
++};
++
++static DWORD send_frame(websocket_t *ws, BOOL final, enum opcode opcode, const BYTE *data, DWORD len)
++{
++    BYTE *p = ws->frame, *mask;
++    DWORD i, res;
++    int sent;
++
++    *p++ = (final ? 0x80 : 0) | opcode;
++    if (len < 126) *p++ = 0x80 | len;
++    else
++    {
++        *p++ = 0x80 | 126; /* MAX_FRAME_DATA fits in 16 bits */
++        *p++ = len >> 8;
++        *p++ = len;
++    }
++    mask = p;
++    if (!RtlGenRandom(mask, 4)) return ERROR_INTERNET_INTERNAL_ERROR;
++    p += 4;
++    for (i = 0; i < len; i++) p[i] = data[i] ^ mask[i & 3];
++
++    len += p - ws->frame;
++    res = NETCON_send(ws->netconn, ws->frame, len, 0, &sent);
++    if (!res && sent != len) res = ERROR_INTERNET_CONNECTION_ABORTED;
++    if (res)
++    {
++        WARN("sending failed, error %lu\n", res);
++        res = ERROR_INTERNET_CONNECTION_ABORTED;
++    }
++    return res;
++}
++
++static DWORD send_control(websocket_t *ws, enum opcode opcode, const BYTE *data, DWORD len)
++{
++    DWORD res = ERROR_SUCCESS;
++
++    EnterCriticalSection(&ws->send_section);
++    if (!ws->close_sent) res = send_frame(ws, TRUE, opcode, data, len);
++    LeaveCriticalSection(&ws->send_section);
++    return res;
++}
++
++static DWORD send_message(websocket_t *ws, HTTP_WEB_SOCKET_BUFFER_TYPE type, const BYTE *data, DWORD len)
++{
++    BOOL text = type == HTTP_WEB_SOCKET_UTF8_MESSAGE_TYPE || type == HTTP_WEB_SOCKET_UTF8_FRAGMENT_TYPE;
++    BOOL last = type == HTTP_WEB_SOCKET_BINARY_MESSAGE_TYPE || type == HTTP_WEB_SOCKET_UTF8_MESSAGE_TYPE;
++    DWORD size, res = ERROR_SUCCESS;
++
++    EnterCriticalSection(&ws->send_section);
++    if (ws->close_sent) res = ERROR_INVALID_OPERATION;
++    else do
++    {
++        size = min(len, MAX_FRAME_DATA);
++        res = send_frame(ws, last && size == len, ws->send_continues ? OPCODE_CONTINUE : text ? OPCODE_TEXT : OPCODE_BINARY,
++                         data, size);
++        ws->send_continues = !last || size != len;
++        data += size;
++        len -= size;
++    } while (!res && len);
++    LeaveCriticalSection(&ws->send_section);
++    return res;
++}
++
++static DWORD send_close(websocket_t *ws, USHORT status, const void *reason, DWORD len)
++{
++    BYTE data[MAX_CONTROL_DATA];
++    DWORD res;
++
++    data[0] = status >> 8;
++    data[1] = status;
++    if (len) memcpy(data + 2, reason, len);
++
++    EnterCriticalSection(&ws->send_section);
++    if (ws->close_sent) res = ERROR_INVALID_OPERATION;
++    else if (!(res = send_frame(ws, TRUE, OPCODE_CLOSE, data, status == HTTP_WEB_SOCKET_EMPTY_CLOSE_STATUS ? 0 : len + 2)))
++        ws->close_sent = TRUE;
++    LeaveCriticalSection(&ws->send_section);
++    return res;
++}
++
++/* read some data, but wait only for the first byte */
++static DWORD read_some(websocket_t *ws, void *data, DWORD size, DWORD *read)
++{
++    DWORD res;
++    int len;
++
++    if (ws->buf_size)
++    {
++        *read = min(size, ws->buf_size);
++        memcpy(data, ws->buf + ws->buf_pos, *read);
++        ws->buf_pos += *read;
++        ws->buf_size -= *read;
++        return ERROR_SUCCESS;
++    }
++
++    /* keep routers and servers from dropping a quiet connection */
++    while (!NETCON_wait(ws->netconn, KEEPALIVE_INTERVAL))
++        if ((res = send_control(ws, OPCODE_PONG, NULL, 0))) return res;
++
++    res = NETCON_recv(ws->netconn, data, size, TRUE, &len);
++    if (res || len <= 0)
++    {
++        TRACE("connection closed, error %lu\n", res);
++        return ERROR_INTERNET_CONNECTION_ABORTED;
++    }
++    *read = len;
++    return ERROR_SUCCESS;
++}
++
++static DWORD read_exact(websocket_t *ws, BYTE *data, DWORD size)
++{
++    DWORD res, len;
++
++    for (; size; data += len, size -= len)
++    {
++        if (!ws->buf_size)
++        {
++            ws->buf_pos = 0;
++            if ((res = read_some(ws, ws->buf, sizeof(ws->buf), &ws->buf_size))) return res;
++        }
++        if ((res = read_some(ws, data, size, &len))) return res;
++    }
++    return ERROR_SUCCESS;
++}
++
++/* read the header of the next data frame and handle the control frames before it */
++static DWORD read_header(websocket_t *ws, BOOL *closed)
++{
++    BYTE header[2], ext[8], data[MAX_CONTROL_DATA];
++    DWORD i, res;
++    ULONG64 len;
++
++    for (;;)
++    {
++        if ((res = read_exact(ws, header, 2))) return res;
++        len = header[1] & 0x7f;
++        if (header[1] & 0x80) goto invalid; /* a server doesn't mask its data */
++        if (len >= 126)
++        {
++            DWORD ext_len = len == 126 ? 2 : 8;
++
++            if ((res = read_exact(ws, ext, ext_len))) return res;
++            for (i = 0, len = 0; i < ext_len; i++) len = len << 8 | ext[i];
++        }
++
++        switch (header[0] & 0x7f)
++        {
++        case OPCODE_TEXT:
++        case OPCODE_BINARY:
++            ws->text = (header[0] & 0x7f) == OPCODE_TEXT;
++            /* fall through */
++        case OPCODE_CONTINUE:
++            ws->frame_left = len;
++            ws->frame_final = header[0] >> 7;
++            return ERROR_SUCCESS;
++
++        case OPCODE_CLOSE:
++        case OPCODE_PING:
++        case OPCODE_PONG:
++            if (len > MAX_CONTROL_DATA) goto invalid;
++            if ((res = read_exact(ws, data, len))) return res;
++            if ((header[0] & 0x7f) == OPCODE_PING && (res = send_control(ws, OPCODE_PONG, data, len))) return res;
++            if ((header[0] & 0x7f) != OPCODE_CLOSE) continue;
++
++            ws->close_status = len >= 2 ? data[0] << 8 | data[1] : HTTP_WEB_SOCKET_EMPTY_CLOSE_STATUS;
++            ws->close_reason_len = len > 2 ? len - 2 : 0;
++            memcpy(ws->close_reason, data + 2, ws->close_reason_len);
++            SetEvent(ws->closed);
++            *closed = TRUE;
++            return ERROR_SUCCESS;
++
++        default:
++            goto invalid;
++        }
++    }
++
++invalid:
++    WARN("invalid frame %02x %02x\n", header[0], header[1]);
++    return ERROR_INTERNET_INVALID_OPERATION;
++}
++
++static BOOL is_closed(websocket_t *ws)
++{
++    return !WaitForSingleObject(ws->closed, 0);
++}
++
++static DWORD receive(websocket_t *ws, void *data, DWORD size, DWORD *read, HTTP_WEB_SOCKET_BUFFER_TYPE *type)
++{
++    DWORD res = ERROR_SUCCESS;
++    BOOL closed = FALSE;
++
++    *read = 0;
++    EnterCriticalSection(&ws->recv_section);
++    if (is_closed(ws)) res = ERROR_INVALID_OPERATION;
++    while (!res && !closed && !ws->frame_left)
++    {
++        if ((res = read_header(ws, &closed)) || ws->frame_final) break;
++    }
++    if (!res && !closed && ws->frame_left)
++    {
++        if (!(res = read_some(ws, data, min(size, ws->frame_left), read))) ws->frame_left -= *read;
++    }
++
++    if (closed) *type = HTTP_WEB_SOCKET_CLOSE_TYPE;
++    else if (ws->frame_final && !ws->frame_left)
++        *type = ws->text ? HTTP_WEB_SOCKET_UTF8_MESSAGE_TYPE : HTTP_WEB_SOCKET_BINARY_MESSAGE_TYPE;
++    else
++        *type = ws->text ? HTTP_WEB_SOCKET_UTF8_FRAGMENT_TYPE : HTTP_WEB_SOCKET_BINARY_FRAGMENT_TYPE;
++    LeaveCriticalSection(&ws->recv_section);
++
++    TRACE("%p: error %lu, %lu bytes, type %u\n", ws, res, *read, *type);
++    return res;
++}
++
++static DWORD close_websocket(websocket_t *ws, USHORT status, const void *reason, DWORD len)
++{
++    ULONGLONG end = GetTickCount64() + CLOSE_TIMEOUT, now;
++    HTTP_WEB_SOCKET_BUFFER_TYPE type;
++    DWORD res, read;
++    BYTE *buf;
++
++    /* the connection may have been shut down before */
++    if ((res = send_close(ws, status, reason, len)) && res != ERROR_INVALID_OPERATION) return res;
++    if (!(buf = malloc(READ_BUFFER_SIZE))) return ERROR_OUTOFMEMORY;
++
++    for (res = ERROR_SUCCESS; !res && !is_closed(ws);)
++    {
++        if ((now = GetTickCount64()) >= end) res = ERROR_INTERNET_TIMEOUT;
++        /* a receive operation in another thread reads the answer of the server */
++        else if (!TryEnterCriticalSection(&ws->recv_section)) WaitForSingleObject(ws->closed, 50);
++        else
++        {
++            if (ws->buf_size || NETCON_wait(ws->netconn, end - now))
++                res = receive(ws, buf, READ_BUFFER_SIZE, &read, &type);
++            LeaveCriticalSection(&ws->recv_section);
++        }
++    }
++    free(buf);
++    websocket_Cancel(&ws->hdr);
++    return res;
++}
++
++typedef struct
++{
++    task_header_t hdr;
++    HTTP_WEB_SOCKET_OPERATION operation;
++    HTTP_WEB_SOCKET_BUFFER_TYPE type;
++    void *data;
++    DWORD size;
++    USHORT status;
++    BYTE reason[HTTP_WEB_SOCKET_MAX_CLOSE_REASON_LENGTH];
++} websocket_task_t;
++
++static DWORD run_operation(websocket_t *ws, websocket_task_t *task, DWORD *read)
++{
++    *read = 0;
++    switch (task->operation)
++    {
++    case HTTP_WEB_SOCKET_SEND_OPERATION:     return send_message(ws, task->type, task->data, task->size);
++    case HTTP_WEB_SOCKET_RECEIVE_OPERATION:  return receive(ws, task->data, task->size, read, &task->type);
++    case HTTP_WEB_SOCKET_SHUTDOWN_OPERATION: return send_close(ws, task->status, task->reason, task->size);
++    case HTTP_WEB_SOCKET_CLOSE_OPERATION:    return close_websocket(ws, task->status, task->reason, task->size);
++    }
++    return ERROR_INVALID_PARAMETER;
++}
++
++static void websocket_task_proc(task_header_t *hdr)
++{
++    websocket_task_t *task = (websocket_task_t *)hdr;
++    websocket_t *ws = (websocket_t *)task->hdr.hdr;
++    HTTP_WEB_SOCKET_ASYNC_RESULT result = {0};
++
++    result.AsyncResult.dwError = run_operation(ws, task, &result.dwBytesTransferred);
++    /* native reports the number of received bytes here */
++    if (task->operation == HTTP_WEB_SOCKET_RECEIVE_OPERATION) result.AsyncResult.dwResult = result.dwBytesTransferred;
++    else
++    {
++        result.AsyncResult.dwResult = !result.AsyncResult.dwError;
++        if (task->operation == HTTP_WEB_SOCKET_SEND_OPERATION) result.dwBytesTransferred = task->size;
++    }
++    result.Operation = task->operation;
++    result.BufferType = task->type;
++    INTERNET_SendCallback(&ws->hdr, ws->hdr.dwContext, INTERNET_STATUS_REQUEST_COMPLETE, &result, sizeof(result));
++}
++
++static websocket_t *get_websocket(HINTERNET handle)
++{
++    object_header_t *hdr = get_handle_object(handle);
++
++    if (hdr && hdr->vtbl == &websocket_vtbl) return (websocket_t *)hdr;
++    SetLastError(hdr ? ERROR_INTERNET_INCORRECT_HANDLE_TYPE : ERROR_INVALID_HANDLE);
++    if (hdr) WININET_Release(hdr);
++    return NULL;
++}
++
++/* run the operation now, or in a thread if the session is asynchronous */
++static BOOL start_operation(websocket_t *ws, const websocket_task_t *params, DWORD *read, HTTP_WEB_SOCKET_BUFFER_TYPE *type)
++{
++    websocket_task_t *task, copy = *params;
++    DWORD res, len;
++
++    if (ws->session->appInfo->hdr.dwFlags & INTERNET_FLAG_ASYNC)
++    {
++        if (!(task = alloc_async_task(&ws->hdr, websocket_task_proc, sizeof(*task)))) res = ERROR_OUTOFMEMORY;
++        else
++        {
++            copy.hdr = task->hdr;
++            *task = copy;
++            if (!(res = INTERNET_AsyncCall(&task->hdr))) res = ERROR_IO_PENDING;
++        }
++    }
++    else
++    {
++        res = run_operation(ws, &copy, &len);
++        if (read) *read = len;
++        if (type) *type = copy.type;
++    }
++
++    WININET_Release(&ws->hdr);
++    SetLastError(res);
++    return !res;
++}
++
++/***********************************************************************
++ *           HttpWebSocketCompleteUpgrade (WININET.@)
++ */
++HINTERNET WINAPI HttpWebSocketCompleteUpgrade(HINTERNET handle, DWORD_PTR context)
++{
++    object_header_t *hdr;
++    http_request_t *request;
++    websocket_t *ws = NULL;
++    HINTERNET ret = NULL;
++    DWORD res = ERROR_SUCCESS;
++
++    TRACE("%p, %Ix\n", handle, context);
++
++    if (!(hdr = get_handle_object(handle)))
++    {
++        SetLastError(ERROR_INVALID_HANDLE);
++        return NULL;
++    }
++    request = (http_request_t *)hdr;
++    if (hdr->htype != WH_HHTTPREQ) res = ERROR_INTERNET_INCORRECT_HANDLE_TYPE;
++    else if (!request->websocket || request->status_code != HTTP_STATUS_SWITCH_PROTOCOLS || !request->netconn)
++        res = ERROR_INTERNET_INCORRECT_HANDLE_STATE;
++    else if (!(ws = alloc_object(hdr, &websocket_vtbl, sizeof(*ws)))) res = ERROR_OUTOFMEMORY;
++    if (res)
++    {
++        WININET_Release(hdr);
++        SetLastError(res);
++        return NULL;
++    }
++
++    ws->hdr.htype = WH_HWEBSOCKET;
++    ws->hdr.dwContext = context;
++    ws->closed = CreateEventW(NULL, TRUE, FALSE, NULL);
++    InitializeCriticalSection(&ws->send_section);
++    InitializeCriticalSection(&ws->recv_section);
++
++    EnterCriticalSection(&request->read_section);
++    ws->netconn = request->netconn;
++    request->netconn = NULL;
++    ws->buf_size = request->read_size;
++    memcpy(ws->buf, request->read_buf + request->read_pos, request->read_size);
++    request->read_size = 0;
++    LeaveCriticalSection(&request->read_section);
++    ws->netconn->keep_alive = FALSE;
++    NETCON_set_timeout(ws->netconn, FALSE, 0);
++
++    WININET_AddRef(&request->session->hdr);
++    ws->session = request->session;
++    list_add_head(&ws->session->hdr.children, &ws->hdr.entry);
++    ret = ws->hdr.hInternet;
++    WININET_Release(hdr);
++
++    TRACE("returning %p\n", ret);
++    SetLastError(ERROR_SUCCESS);
++    return ret;
++}
++
++/***********************************************************************
++ *           HttpWebSocketSend (WININET.@)
++ */
++BOOL WINAPI HttpWebSocketSend(HINTERNET handle, HTTP_WEB_SOCKET_BUFFER_TYPE type, void *data, DWORD size)
++{
++    websocket_task_t task = { .operation = HTTP_WEB_SOCKET_SEND_OPERATION, .type = type, .data = data, .size = size };
++    websocket_t *ws;
++
++    TRACE("%p, %u, %p, %lu\n", handle, type, data, size);
++
++    if ((!data && size) || type > HTTP_WEB_SOCKET_UTF8_FRAGMENT_TYPE)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (!(ws = get_websocket(handle))) return FALSE;
++    return start_operation(ws, &task, NULL, NULL);
++}
++
++/***********************************************************************
++ *           HttpWebSocketReceive (WININET.@)
++ */
++BOOL WINAPI HttpWebSocketReceive(HINTERNET handle, void *data, DWORD size, DWORD *read, HTTP_WEB_SOCKET_BUFFER_TYPE *type)
++{
++    websocket_task_t task = { .operation = HTTP_WEB_SOCKET_RECEIVE_OPERATION, .data = data, .size = size };
++    websocket_t *ws;
++
++    TRACE("%p, %p, %lu, %p, %p\n", handle, data, size, read, type);
++
++    if (!data || !size)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (!(ws = get_websocket(handle))) return FALSE;
++    return start_operation(ws, &task, read, type);
++}
++
++static BOOL close_operation(HTTP_WEB_SOCKET_OPERATION operation, HINTERNET handle, USHORT status, const void *reason, DWORD len)
++{
++    websocket_task_t task = { .operation = operation, .size = len, .status = status };
++    websocket_t *ws;
++
++    if ((!reason && len) || len > sizeof(task.reason) || (len && status == HTTP_WEB_SOCKET_EMPTY_CLOSE_STATUS))
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (len) memcpy(task.reason, reason, len);
++    if (!(ws = get_websocket(handle))) return FALSE;
++    return start_operation(ws, &task, NULL, NULL);
++}
++
++/***********************************************************************
++ *           HttpWebSocketShutdown (WININET.@)
++ */
++BOOL WINAPI HttpWebSocketShutdown(HINTERNET handle, USHORT status, void *reason, DWORD len)
++{
++    TRACE("%p, %u, %s, %lu\n", handle, status, debugstr_an(reason, len), len);
++    return close_operation(HTTP_WEB_SOCKET_SHUTDOWN_OPERATION, handle, status, reason, len);
++}
++
++/***********************************************************************
++ *           HttpWebSocketClose (WININET.@)
++ */
++BOOL WINAPI HttpWebSocketClose(HINTERNET handle, USHORT status, void *reason, DWORD len)
++{
++    TRACE("%p, %u, %s, %lu\n", handle, status, debugstr_an(reason, len), len);
++    return close_operation(HTTP_WEB_SOCKET_CLOSE_OPERATION, handle, status, reason, len);
++}
++
++/***********************************************************************
++ *           HttpWebSocketQueryCloseStatus (WININET.@)
++ */
++BOOL WINAPI HttpWebSocketQueryCloseStatus(HINTERNET handle, USHORT *status, void *reason, DWORD len, DWORD *reason_len)
++{
++    DWORD res = ERROR_SUCCESS;
++    websocket_t *ws;
++
++    TRACE("%p, %p, %p, %lu, %p\n", handle, status, reason, len, reason_len);
++
++    if (!status || !reason_len || (!reason && len))
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (!(ws = get_websocket(handle))) return FALSE;
++
++    /* these values don't change after the event was set */
++    if (!is_closed(ws)) res = ERROR_INVALID_OPERATION;
++    else
++    {
++        *status = ws->close_status;
++        *reason_len = ws->close_reason_len;
++        if (len < ws->close_reason_len) res = ERROR_INSUFFICIENT_BUFFER;
++        else if (ws->close_reason_len) memcpy(reason, ws->close_reason, ws->close_reason_len);
++    }
++    WININET_Release(&ws->hdr);
++    SetLastError(res);
++    return !res;
++}
+diff --git a/dlls/wininet/wininet.spec b/dlls/wininet/wininet.spec
+--- a/dlls/wininet/wininet.spec
++++ b/dlls/wininet/wininet.spec
+@@ -110,6 +110,12 @@
+ @ stdcall HttpSendRequestExA(long ptr ptr long long)
+ @ stdcall HttpSendRequestExW(long ptr ptr long long)
+ @ stdcall HttpSendRequestW(ptr wstr long ptr long)
++@ stdcall HttpWebSocketClose(ptr long ptr long)
++@ stdcall HttpWebSocketCompleteUpgrade(ptr long)
++@ stdcall HttpWebSocketQueryCloseStatus(ptr ptr ptr long ptr)
++@ stdcall HttpWebSocketReceive(ptr ptr long ptr ptr)
++@ stdcall HttpWebSocketSend(ptr long ptr long)
++@ stdcall HttpWebSocketShutdown(ptr long ptr long)
+ @ stdcall IncrementUrlCacheHeaderData(long ptr)
+ @ stub InternetAlgIdToStringA
+ @ stub InternetAlgIdToStringW
+diff --git a/include/wininet.h b/include/wininet.h
+--- a/include/wininet.h
++++ b/include/wininet.h
+@@ -601,6 +601,7 @@
+ #define INTERNET_OPTION_IDN                     102
+ #define INTERNET_OPTION_MAX_CONNS_PER_PROXY     103
+ #define INTERNET_OPTION_SUPPRESS_SERVER_AUTH    104
++#define INTERNET_OPTION_UPGRADE_TO_WEB_SOCKET   126
+ #define INTERNET_OPTION_SERVER_CERT_CHAIN_CONTEXT 105
+ 
+ 
+@@ -1805,6 +1806,57 @@
+ INTERNETAPI BOOL WINAPI InternetInitializeAutoProxyDll(DWORD);
+ INTERNETAPI BOOL WINAPI DetectAutoProxyUrl(LPSTR, DWORD, DWORD);
+ 
++typedef enum _HTTP_WEB_SOCKET_OPERATION
++{
++    HTTP_WEB_SOCKET_SEND_OPERATION     = 0,
++    HTTP_WEB_SOCKET_RECEIVE_OPERATION  = 1,
++    HTTP_WEB_SOCKET_CLOSE_OPERATION    = 2,
++    HTTP_WEB_SOCKET_SHUTDOWN_OPERATION = 3
++} HTTP_WEB_SOCKET_OPERATION;
++
++typedef enum _HTTP_WEB_SOCKET_BUFFER_TYPE
++{
++    HTTP_WEB_SOCKET_BINARY_MESSAGE_TYPE  = 0,
++    HTTP_WEB_SOCKET_BINARY_FRAGMENT_TYPE = 1,
++    HTTP_WEB_SOCKET_UTF8_MESSAGE_TYPE    = 2,
++    HTTP_WEB_SOCKET_UTF8_FRAGMENT_TYPE   = 3,
++    HTTP_WEB_SOCKET_CLOSE_TYPE           = 4,
++    HTTP_WEB_SOCKET_PING_TYPE            = 5
++} HTTP_WEB_SOCKET_BUFFER_TYPE;
++
++typedef enum _HTTP_WEB_SOCKET_CLOSE_STATUS
++{
++    HTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS                = 1000,
++    HTTP_WEB_SOCKET_ENDPOINT_TERMINATED_CLOSE_STATUS    = 1001,
++    HTTP_WEB_SOCKET_PROTOCOL_ERROR_CLOSE_STATUS         = 1002,
++    HTTP_WEB_SOCKET_INVALID_DATA_TYPE_CLOSE_STATUS      = 1003,
++    HTTP_WEB_SOCKET_EMPTY_CLOSE_STATUS                  = 1005,
++    HTTP_WEB_SOCKET_ABORTED_CLOSE_STATUS                = 1006,
++    HTTP_WEB_SOCKET_INVALID_PAYLOAD_CLOSE_STATUS        = 1007,
++    HTTP_WEB_SOCKET_POLICY_VIOLATION_CLOSE_STATUS       = 1008,
++    HTTP_WEB_SOCKET_MESSAGE_TOO_BIG_CLOSE_STATUS        = 1009,
++    HTTP_WEB_SOCKET_UNSUPPORTED_EXTENSIONS_CLOSE_STATUS = 1010,
++    HTTP_WEB_SOCKET_SERVER_ERROR_CLOSE_STATUS           = 1011,
++    HTTP_WEB_SOCKET_SECURE_HANDSHAKE_ERROR_CLOSE_STATUS = 1015
++} HTTP_WEB_SOCKET_CLOSE_STATUS;
++
++typedef struct _HTTP_WEB_SOCKET_ASYNC_RESULT
++{
++    INTERNET_ASYNC_RESULT AsyncResult;
++    HTTP_WEB_SOCKET_OPERATION Operation;
++    HTTP_WEB_SOCKET_BUFFER_TYPE BufferType;
++    DWORD dwBytesTransferred;
++} HTTP_WEB_SOCKET_ASYNC_RESULT;
++
++#define HTTP_WEB_SOCKET_MAX_CLOSE_REASON_LENGTH 123
++
++INTERNETAPI BOOL      WINAPI HttpWebSocketClose(HINTERNET,USHORT,void*,DWORD);
++INTERNETAPI HINTERNET WINAPI HttpWebSocketCompleteUpgrade(HINTERNET,DWORD_PTR);
++INTERNETAPI BOOL      WINAPI HttpWebSocketQueryCloseStatus(HINTERNET,USHORT*,void*,DWORD,DWORD*);
++INTERNETAPI BOOL      WINAPI HttpWebSocketReceive(HINTERNET,void*,DWORD,DWORD*,HTTP_WEB_SOCKET_BUFFER_TYPE*);
++INTERNETAPI BOOL      WINAPI HttpWebSocketSend(HINTERNET,HTTP_WEB_SOCKET_BUFFER_TYPE,void*,DWORD);
++INTERNETAPI BOOL      WINAPI HttpWebSocketShutdown(HINTERNET,USHORT,void*,DWORD);
++
+ #ifdef __cplusplus
+ }
+ #endif
