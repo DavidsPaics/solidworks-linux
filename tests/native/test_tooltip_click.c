@@ -7,6 +7,7 @@
  */
 #include <windows.h>
 #include <commctrl.h>
+#include <shlwapi.h>
 #include <stdio.h>
 
 #define DELAY 300
@@ -89,6 +90,39 @@ static void check(const char *what, BOOL expected)
     printf("%s %s: %s\n", shown == expected ? "ok    " : "NOT OK", what, shown ? "shown" : "hidden");
 }
 
+/* Windows refuses GetCursorPos on a desktop that is not shown, and then the tooltip never appears. */
+static BOOL WINAPI simulated_cursor(POINT *pos)
+{
+    pos->x = under_mouse == parent ? 150 : x;
+    pos->y = under_mouse == parent ? 55 : 5;
+    MapWindowPoints(under_mouse, NULL, pos, 1);
+    return TRUE;
+}
+
+/* makes GetCursorPos of this process jump to simulated_cursor (x86_64 only) */
+static void replace_cursor(void)
+{
+    BYTE code[12] = {0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xe0}; /* mov rax, address; jmp rax */
+    void *func = (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetCursorPos"), *to = (void *)simulated_cursor;
+    DWORD old;
+
+    memcpy(code + 2, &to, sizeof(to));
+    if (!VirtualProtect(func, sizeof(code), PAGE_EXECUTE_READWRITE, &old)) return;
+    memcpy(func, code, sizeof(code));
+    VirtualProtect(func, sizeof(code), old, &old);
+    FlushInstructionCache(GetCurrentProcess(), func, sizeof(code));
+}
+
+/* common controls 5.82 of Windows doesn't notice that the mouse left the tools */
+static BOOL notices_leaving(void)
+{
+    HRESULT (CALLBACK *get_version)(DLLVERSIONINFO *) = (void *)GetProcAddress(GetModuleHandleW(L"comctl32.dll"), "DllGetVersion");
+    DLLVERSIONINFO info = {sizeof(info)};
+
+    if (GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")) return TRUE;
+    return !get_version || get_version(&info) || info.dwMajorVersion >= 6;
+}
+
 static DWORD WINAPI run(void *arg)
 {
     static const struct { UINT down, up; const char *name; } buttons[] =
@@ -97,9 +131,11 @@ static DWORD WINAPI run(void *arg)
         {WM_RBUTTONDOWN, WM_RBUTTONUP, "right"},
         {WM_MBUTTONDOWN, WM_MBUTTONUP, "middle"},
     };
+    POINT pos;
     int i;
 
     SetThreadDesktop(arg);
+    if (!GetCursorPos(&pos)) replace_cursor();
     InitCommonControls();
     for (i = 0; i < 3; i++)
     {
@@ -153,7 +189,7 @@ static DWORD WINAPI run(void *arg)
         wait(DELAY * 3);
         move(0);
         wait(DELAY * 3);
-        check("clicked, mouse left the tools and came back", TRUE);
+        check("clicked, mouse left the tools and came back", notices_leaving());
         destroy();
 
         create();
