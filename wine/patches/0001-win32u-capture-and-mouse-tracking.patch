@@ -1,4 +1,4 @@
-Subject: win32u: Don't send WM_CAPTURECHANGED to the window keeping the capture (bug 27403); mouse tracking follows the capture window and hit-tests
+Subject: win32u: Mouse tracking follows the capture window and hit-tests
 
 diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
 index 721fe5d..3330ee6 100644
@@ -26,14 +26,3 @@ index 721fe5d..3330ee6 100644
      if (ret && ret == tracking->last_mouse_message_hwnd)
      {
          *hittest = tracking->last_mouse_message_hittest;
-@@ -2042,7 +2051,9 @@ BOOL set_capture_window( HWND hwnd, UINT gui_flags, HWND *prev_ret )
-         if (hwnd)
-             NtUserNotifyWinEvent( EVENT_SYSTEM_CAPTURESTART, hwnd, OBJID_WINDOW, 0 );
- 
--        if (previous)
-+        /* Windows does not send WM_CAPTURECHANGED when the capture is set again to the
-+         * window that already holds it (Wine bug 27403; SOLIDWORKS PropertyManager buttons) */
-+        if (previous && previous != hwnd)
-             send_message( previous, WM_CAPTURECHANGED, 0, (LPARAM)hwnd );
- 
-         if (prev_ret) *prev_ret = previous;
