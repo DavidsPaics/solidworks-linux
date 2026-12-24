@@ -132,6 +132,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0132 | netprofm | The same, once the mouse has been over the model | SOLIDWORKS then asks about five times for every message whether it is online (`INetworkListManager`). Wine read all network adapters again each time, which took 2.6 ms. It now keeps the list for a second. Test: `tests/native/netlist.c` |
 | 0133 | wbemprox, actxprxy | When the 3DEXPERIENCE sign-in has expired, SOLIDWORKS shows a .NET error "Specified cast is not valid" in front of the sign-in window | The connector then looks for left-over processes with WMI. .NET connects to WMI in another thread and passes the objects on, but Wine had no proxies for them. `scripts/04-populate-prefix.sh` registers the new proxies in older prefixes. Test: `tests/native/wmithread.c` |
 | 0134 | server | SOLIDWORKS sometimes ends during its start, without a message | Wine places a window with an owner behind the window right above the owner. If that one was just being destroyed, for instance because another program was closing, the window ended up in the wrong list of the wineserver, which then crashed. Such a neighbour is now ignored. Test: `tests/native/zorderdead.c` |
+| 0135 | httpapi | The service of the 3DEXPERIENCE Launcher crashes when it is stopped | Wine had no `HttpShutdownRequestQueue`. It now ends the calls that wait for a request. Test: `tests/native/httpqueue.c` |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 

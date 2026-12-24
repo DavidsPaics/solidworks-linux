@@ -130,6 +130,7 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o netlist.exe "$repo/tests/native/netlist.c" -lole32 -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o wmithread.exe "$repo/tests/native/wmithread.c" -lole32 -loleaut32 -lwbemuuid -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o zorderdead.exe "$repo/tests/native/zorderdead.c" -luser32
+    x86_64-w64-mingw32-gcc -O2 -Wall -o httpqueue.exe "$repo/tests/native/httpqueue.c" -lhttpapi
     x86_64-w64-mingw32-gcc -O2 -Wall -o comdetach.exe "$repo/tests/native/comdetach.c" -lole32 -luuid -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o textwidth.exe "$repo/tests/native/textwidth.c" -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o shapemask.exe "$repo/tests/native/shapemask.c" -lgdi32 -luser32
@@ -190,6 +191,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 60s "$1" ./netlist.exe
         timeout --kill-after=3s 60s "$1" ./wmithread.exe
         timeout --kill-after=3s 60s "$1" ./zorderdead.exe
+        timeout --kill-after=3s 60s "$1" ./httpqueue.exe
         timeout --kill-after=3s 60s "$1" ./comdetach.exe
         timeout --kill-after=3s 60s "$1" ./textwidth.exe
         timeout --kill-after=3s 60s "$1" ./shapemask.exe
