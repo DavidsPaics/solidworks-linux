@@ -68,7 +68,20 @@ int wmain(void)
     /* the name that Wine 11.23 made from the whole file name: registries still hold such names */
     swprintf(swapped, MAX_PATH, L"%ls\\MARK~L4I.DLL", dir);
     if (GetModuleHandleW(L"ntdll") && GetProcAddress(GetModuleHandleW(L"ntdll"), "wine_get_version"))
+    {
+        WCHAR found[MAX_PATH] = L"";
         ok(is_file(swapped, L".dll"), "the short name from before this change still opens the file");
+        ok(GetLongPathNameW(swapped, found, MAX_PATH) && !wcscmp(wcsrchr(found, '\\') + 1, names[0]),
+           "and has the right long name");
+        swprintf(swapped, MAX_PATH, L"%ls\\MARK~XYZ.DLL", dir);
+        ok(!GetLongPathNameW(swapped, found, MAX_PATH), "a short name that belongs to no file is not found");
+    }
+    for (i = 0; i < 4; i++)
+    {
+        WCHAR found[MAX_PATH] = L"";
+        ok(GetLongPathNameW(sh[i], found, MAX_PATH) && !wcscmp(wcsrchr(found, '\\') + 1, names[i]),
+           "the short name has the right long name");
+    }
 
     for (i = 0; i < 4; i++) DeleteFileW(path[i]);
     RemoveDirectoryW(dir);

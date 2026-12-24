@@ -1,0 +1,28 @@
+ntdll: Find files by their old short names when searching a folder.
+
+Since the patch "Give a file and its neighbour the same short name", a file can still be opened under the short
+name that older versions gave it, but a search for that name found nothing. GetLongPathName() searches, so it
+failed for the short names that older installations have in the registry.
+
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -1318,7 +1318,17 @@
+     if (mask && !match_filename( long_nameW, long_len, mask ))
+     {
+         if (!short_len) return TRUE;  /* no short name to match */
+-        if (!match_filename( short_nameW, short_len, mask )) return TRUE;
++        if (!match_filename( short_nameW, short_len, mask ))
++        {
++            int mask_len = mask->Length / sizeof(WCHAR);
++
++            /* names stored by older versions, for example in the registry */
++            if (short_name || mask_len > 12) return TRUE;
++            short_len = hash_short_file_name( long_nameW, long_len, short_nameW, TRUE );
++            if (short_len != mask_len || wcsnicmp( short_nameW, mask->Buffer, mask_len )) return TRUE;
++            short_nameW[short_len] = 0;
++            wcsupr( short_nameW );
++        }
+     }
+ 
+     return add_dir_data_names( data, long_nameW, short_nameW, long_name );
