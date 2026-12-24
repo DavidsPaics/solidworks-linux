@@ -1,0 +1,168 @@
+/* A click on a tool hides its tooltip, and one that is still waiting must not appear on top of the menu or window
+ * that the click opened. Also prints what happens when the mouse moves on over the same tool.
+ *
+ * The windows are on a desktop of their own that is never shown, and the mouse messages are only sent to them.
+ *
+ * x86_64-w64-mingw32-gcc -O2 -o test_tooltip_click.exe test_tooltip_click.c -lcomctl32 -lgdi32
+ */
+#include <windows.h>
+#include <commctrl.h>
+#include <stdio.h>
+
+#define DELAY 300
+
+static HWND parent, tools[2], tip, under_mouse;
+static WNDPROC old_tip_proc;
+static int failed, x;
+
+/* the tooltip asks here which window is below the mouse */
+static LRESULT CALLBACK tip_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == TTM_WINDOWFROMPOINT) return (LRESULT)under_mouse;
+    return CallWindowProcW(old_tip_proc, hwnd, msg, wparam, lparam);
+}
+
+static void wait(DWORD ms)
+{
+    DWORD end = GetTickCount() + ms, now;
+    MSG msg;
+
+    while ((int)(end - (now = GetTickCount())) > 0)
+    {
+        MsgWaitForMultipleObjects(0, NULL, FALSE, end - now, QS_ALLINPUT);
+        while (PeekMessageW(&msg, 0, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+    }
+}
+
+static void move(int tool)
+{
+    under_mouse = tools[tool];
+    x = x % 40 + 3;
+    SendMessageW(under_mouse, WM_MOUSEMOVE, 0, MAKELPARAM(x, 5));
+}
+
+static void press(UINT down)
+{
+    SendMessageW(under_mouse, down, 0, MAKELPARAM(x, 5));
+}
+
+static void create(void)
+{
+    TTTOOLINFOW ti = {TTTOOLINFOW_V1_SIZE, TTF_IDISHWND | TTF_SUBCLASS};
+    int i;
+
+    parent = CreateWindowExW(0, L"Static", L"", WS_POPUP | WS_VISIBLE, 100, 100, 200, 60, 0, 0, 0, 0);
+    tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                          CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, parent, 0, 0, 0);
+    old_tip_proc = (WNDPROC)SetWindowLongPtrW(tip, GWLP_WNDPROC, (LONG_PTR)tip_proc);
+    SendMessageW(tip, TTM_SETDELAYTIME, TTDT_INITIAL, DELAY);
+    SendMessageW(tip, TTM_SETDELAYTIME, TTDT_RESHOW, DELAY);
+    SendMessageW(tip, TTM_SETDELAYTIME, TTDT_AUTOPOP, 20000);
+    for (i = 0; i < 2; i++)
+    {
+        tools[i] = CreateWindowExW(0, L"Static", L"", WS_CHILD | WS_VISIBLE | SS_NOTIFY, i * 100, 0, 90, 50, parent, 0, 0, 0);
+        ti.hwnd = parent;
+        ti.uId = (UINT_PTR)tools[i];
+        ti.lpszText = (WCHAR *)L"tooltip";
+        SendMessageW(tip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
+    }
+}
+
+static void destroy(void)
+{
+    DestroyWindow(tip);
+    DestroyWindow(parent);
+    wait(20);
+}
+
+static void check(const char *what, BOOL expected)
+{
+    BOOL shown = IsWindowVisible(tip);
+
+    if (shown != expected) failed = 1;
+    printf("%s %s: %s\n", shown == expected ? "ok    " : "NOT OK", what, shown ? "shown" : "hidden");
+}
+
+static void print(const char *what)
+{
+    printf("       %s: %s\n", what, IsWindowVisible(tip) ? "shown" : "hidden");
+}
+
+static DWORD WINAPI run(void *arg)
+{
+    static const struct { UINT down, up; const char *name; } buttons[] =
+    {
+        {WM_LBUTTONDOWN, WM_LBUTTONUP, "left"},
+        {WM_RBUTTONDOWN, WM_RBUTTONUP, "right"},
+        {WM_MBUTTONDOWN, WM_MBUTTONUP, "middle"},
+    };
+    int i;
+
+    SetThreadDesktop(arg);
+    InitCommonControls();
+    for (i = 0; i < 3; i++)
+    {
+        printf("%s button\n", buttons[i].name);
+
+        create();
+        move(0);
+        wait(DELAY / 3);
+        check("before the delay is over", FALSE);
+        wait(DELAY * 2);
+        check("after the delay", TRUE);
+        press(buttons[i].down);
+        check("pressed while it is shown", FALSE);
+        wait(DELAY * 3);
+        check("still pressed, after the delay", FALSE);
+        press(buttons[i].up);
+        wait(DELAY * 3);
+        check("released, after the delay", FALSE);
+        move(0);
+        wait(DELAY * 3);
+        print("mouse moved on over the same tool");
+        move(1);
+        wait(DELAY * 3);
+        check("mouse moved to another tool", TRUE);
+        destroy();
+
+        create();
+        move(0);
+        wait(DELAY / 3);
+        press(buttons[i].down);
+        wait(DELAY * 3);
+        check("pressed before it is shown", FALSE);
+        move(0);
+        wait(DELAY * 3);
+        print("mouse moved while pressed");
+        press(buttons[i].up);
+        wait(DELAY * 3);
+        print("released");
+        move(0);
+        wait(DELAY * 3);
+        print("mouse moved on over the same tool");
+        move(1);
+        wait(DELAY * 3);
+        check("mouse moved to another tool", TRUE);
+        move(0);
+        wait(DELAY * 3);
+        check("mouse moved back", TRUE);
+        destroy();
+    }
+    return 0;
+}
+
+int main(void)
+{
+    HDESK desk = CreateDesktopW(L"swl tooltips", NULL, NULL, 0, GENERIC_ALL, NULL);
+    HANDLE thread;
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    if (!desk)
+    {
+        printf("NOT OK no desktop: %lu\n", GetLastError());
+        return 1;
+    }
+    thread = CreateThread(NULL, 0, run, desk, 0, NULL);
+    if (WaitForSingleObject(thread, 120000)) { printf("NOT OK it hangs\n"); return 1; }
+    return failed;
+}
