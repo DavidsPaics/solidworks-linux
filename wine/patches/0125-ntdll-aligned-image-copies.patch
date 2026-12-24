@@ -9,7 +9,12 @@ time. The kernel then loads only the pages that are used, and can drop them agai
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -37,6 +37,9 @@
+@@ -33,10 +33,14 @@
+ #include <stdlib.h>
+ #include <signal.h>
+ #include <sys/types.h>
++#include <sys/file.h>
+ #include <sys/socket.h>
  #include <sys/stat.h>
  #include <sys/mman.h>
  #include <sys/ioctl.h>
@@ -19,7 +24,7 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
  #ifdef HAVE_SYS_SYSINFO_H
  # include <sys/sysinfo.h>
  #endif
-@@ -2256,6 +2259,192 @@
+@@ -2256,6 +2260,275 @@
  }
  
  
@@ -29,7 +34,11 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
 + * libraries it isn't, so they are read into private memory completely. For large libraries, keep
 + * page-aligned copies of the sections in the prefix instead: the kernel loads only the pages that
 + * are used, and can drop them again. A copy is named after the path of the library, so that a new
-+ * version replaces it, and starts with a header page that tells which file it was made from. */
++ * version replaces it, and starts with a header page that tells which file it was made from.
++ *
++ * Nobody waits for the disk while a program starts: a thread flushes the new copy and then marks it
++ * as synced. Without that mark, a copy is only valid until the computer restarts, since a crash or a
++ * power failure may have damaged it. */
 +
 +struct aligned_copy_header
 +{
@@ -42,6 +51,8 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
 +    ULONGLONG ctime;
 +    ULONGLONG ctime_nsec;
 +    ULONGLONG total;
++    char      boot_id[40];
++    ULONGLONG synced;  /* the last field, set later */
 +};
 +
 +static const SIZE_T aligned_copy_min_section = 0x10000;
@@ -80,6 +91,64 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
 +    return !size;
 +}
 +
++struct sync_params
++{
++    int   copy;
++    off_t size;
++    char  name[1];
++};
++
++/* flush a copy and mark it as synced, in small steps so that the process can exit meanwhile */
++static void *sync_aligned_copy_thread( void *arg )
++{
++    static const SIZE_T step = 0x400000;
++    static const ULONGLONG synced = 1;
++    struct sync_params *params = arg;
++    struct stat st, name_st;
++    off_t pos;
++
++    for (pos = 0; pos < params->size; pos += step)
++        sync_file_range( params->copy, pos, step, SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE |
++                         SYNC_FILE_RANGE_WAIT_AFTER );
++    if (!fdatasync( params->copy ))
++        pwrite( params->copy, &synced, sizeof(synced), offsetof( struct aligned_copy_header, synced ));
++    else if (!fstat( params->copy, &st ) && !stat( params->name, &name_st ) && st.st_ino == name_st.st_ino)
++        unlink( params->name );
++
++    close( params->copy );
++    free( params );
++    return NULL;
++}
++
++/* takes over the file descriptor; only one process at a time does this for a copy */
++static void sync_aligned_copy( int copy, const char *name, off_t size )
++{
++    struct sync_params *params;
++    sigset_t all, old;
++    pthread_attr_t attr;
++    pthread_t thread;
++    int ret = -1;
++
++    if (copy == -1) return;
++    if (!flock( copy, LOCK_EX | LOCK_NB ) &&
++        (params = malloc( offsetof( struct sync_params, name[strlen(name) + 1] ))))
++    {
++        params->copy = copy;
++        params->size = size;
++        strcpy( params->name, name );
++        pthread_attr_init( &attr );
++        pthread_attr_setdetachstate( &attr, PTHREAD_CREATE_DETACHED );
++        pthread_attr_setstacksize( &attr, 0x40000 );
++        sigfillset( &all );
++        pthread_sigmask( SIG_BLOCK, &all, &old );
++        ret = pthread_create( &thread, &attr, sync_aligned_copy_thread, params );
++        pthread_sigmask( SIG_SETMASK, &old, NULL );
++        pthread_attr_destroy( &attr );
++        if (ret) free( params );
++    }
++    if (ret) close( copy );
++}
++
 +/* write a new copy; it only gets its name when it is complete */
 +static BOOL create_aligned_copy( const char *dir, const char *name, int fd,
 +                                 const struct aligned_copy_header *header,
@@ -108,14 +177,18 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
 +        pos += ROUND_SIZE( 0, size, host_page_mask );
 +    }
 +
-+    /* make sure that the library didn't change meanwhile, and that a crash can't leave a damaged copy */
++    /* make sure that the library didn't change meanwhile */
 +    if (fstat( fd, &st ) == -1 || st.st_size != header->size ||
 +        st.st_ctim.tv_sec != header->ctime || st.st_ctim.tv_nsec != header->ctime_nsec) goto done;
-+    if (fdatasync( copy ) == -1) goto done;
 +
 +    snprintf( proc_name, sizeof(proc_name), "/proc/self/fd/%d", copy );
 +    unlink( name );
-+    ret = !linkat( AT_FDCWD, proc_name, AT_FDCWD, name, AT_SYMLINK_FOLLOW ) || errno == EEXIST;
++    if (!linkat( AT_FDCWD, proc_name, AT_FDCWD, name, AT_SYMLINK_FOLLOW ))
++    {
++        sync_aligned_copy( copy, name, header->total );
++        return TRUE;
++    }
++    ret = errno == EEXIST;  /* another process was faster */
 +
 +done:
 +    close( copy );
@@ -131,8 +204,17 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
 +
 +    if (copy == -1) return -1;
 +    if (pread( copy, &copy_header, sizeof(copy_header), 0 ) == sizeof(copy_header) &&
-+        !memcmp( &copy_header, header, sizeof(copy_header) ) &&
-+        !fstat( copy, &st ) && st.st_size == header->total) return copy;
++        !memcmp( &copy_header, header, offsetof( struct aligned_copy_header, boot_id )) &&
++        !fstat( copy, &st ) && st.st_size == header->total)
++    {
++        if (copy_header.synced) return copy;
++        if (header->boot_id[0] && !memcmp( copy_header.boot_id, header->boot_id, sizeof(header->boot_id) ))
++        {
++            /* the process that created it may have ended too early */
++            sync_aligned_copy( open( name, O_RDWR | O_CLOEXEC ), name, header->total );
++            return copy;
++        }
++    }
 +    close( copy );
 +    return -1;
 +}
@@ -167,6 +249,12 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
 +
 +    /* only for libraries on the disk of the prefix, others may be on slow or removable media */
 +    if (stat( config_dir, &prefix_st ) == -1 || prefix_st.st_dev != st->st_dev) return -1;
++
++    if ((copy = open( "/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC )) != -1)
++    {
++        if (read( copy, header.boot_id, 36 ) != 36) header.boot_id[0] = 0;
++        close( copy );
++    }
 +
 +    snprintf( proc_name, sizeof(proc_name), "/proc/self/fd/%d", fd );
 +    if ((len = readlink( proc_name, path, sizeof(path) - 1 )) <= 0) return -1;
@@ -212,7 +300,7 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
  /***********************************************************************
   *           get_committed_size
   *
-@@ -2902,8 +3091,8 @@
+@@ -2902,8 +3175,8 @@
      IMAGE_SECTION_HEADER *sections = NULL, *sec;
      IMAGE_DATA_DIRECTORY *imports, *dir;
      NTSTATUS status = STATUS_CONFLICTING_ADDRESSES;
@@ -223,7 +311,7 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
      struct stat st;
      char *header_end;
      char *ptr = view->base;
-@@ -3046,6 +3235,21 @@
+@@ -3046,6 +3319,21 @@
  
          if (!sec[i].PointerToRawData || !file_size) continue;
  
@@ -245,7 +333,7 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
          /* Note: if the section is not aligned properly map_file_into_view will magically
           *       fall back to read(), so we don't need to check anything here.
           */
-@@ -3145,6 +3349,7 @@
+@@ -3145,6 +3433,7 @@
      status = STATUS_SUCCESS;
  
  done:
