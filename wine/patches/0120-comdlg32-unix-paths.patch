@@ -1,0 +1,53 @@
+comdlg32: Accept forward slashes and Unix paths in the file name field.
+
+They were refused with "Invalid character(s) in path". People paste Unix paths from their file manager.
+
+diff --git a/dlls/comdlg32/filedlg.c b/dlls/comdlg32/filedlg.c
+--- a/dlls/comdlg32/filedlg.c
++++ b/dlls/comdlg32/filedlg.c
+@@ -604,6 +604,33 @@
+ }
+ 
+ /******************************************************************************
++ *          get_dos_path
++ *
++ * People type and paste paths with forward slashes, and paths of the Unix system.
++ */
++static void get_dos_path(const WCHAR *file, WCHAR *path)
++{
++  WCHAR *p, *dos = NULL;
++
++  lstrcpynW(path, file, MAX_PATH);
++
++  if (file[0] == '/' && file[1] != '/')
++  {
++    int len = WideCharToMultiByte(CP_UNIXCP, 0, file, -1, NULL, 0, NULL, NULL);
++    char *unix_name = malloc(len);
++
++    if (unix_name && WideCharToMultiByte(CP_UNIXCP, 0, file, -1, unix_name, len, NULL, NULL))
++      dos = wine_get_dos_file_name(unix_name);
++    /* without a drive letter no drive leads there */
++    if (dos && dos[0] && dos[1] == ':') lstrcpynW(path, dos, MAX_PATH);
++    HeapFree(GetProcessHeap(), 0, dos);
++    free(unix_name);
++  }
++
++  for (p = path; *p; p++) if (*p == '/') *p = '\\';
++}
++
++/******************************************************************************
+  * COMDLG32_GetCanonicalPath [internal]
+  *
+  * Helper function to get the canonical path.
+@@ -611,7 +638,10 @@
+ void COMDLG32_GetCanonicalPath(PCIDLIST_ABSOLUTE pidlAbsCurrent,
+                                LPWSTR lpstrFile, LPWSTR lpstrPathAndFile)
+ {
+-  WCHAR lpstrTemp[MAX_PATH];
++  WCHAR lpstrTemp[MAX_PATH], dos_path[MAX_PATH];
++
++  get_dos_path(lpstrFile, dos_path);
++  lpstrFile = dos_path;
+ 
+   /* Get the current directory name */
+   if (!COMDLG32_GetDisplayNameOf(pidlAbsCurrent, lpstrPathAndFile))

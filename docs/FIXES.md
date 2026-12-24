@@ -110,6 +110,8 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0117 | combase | The welcome window of the Design Checker (Tools > Design Checker > Build Checks) has no links | The Design Checker registers two COM objects under the same id. Windows hands out the newer one, Wine kept the first and ignored the second, which is the one that the links need. Measured on Windows 11. Test: `tests/native/test_class_twice.c` |
 | 0118 | gdi32 | Hints in the status bar contain small boxes | The boxes were line breaks. Windows draws nothing for tabs and line breaks that the font has no glyph for. Measured on Windows 11. Test: `tests/native/test_blank_controls.c` |
 | 0119 | win32u | Some dialogs have a wine glass in the title bar | A dialog without an icon of its own gets the icon of the window it belongs to. Windows shows none there, but Linux desktops always show one |
+| 0120 | comdlg32 | Open and Save refuse Linux paths such as `/home/user/part.sldprt`: "Invalid character(s) in path" | The file name field accepts forward slashes, and reads a path that starts with one as a path of the Linux system. Test: `tests/native/test_dialog_slashes.c` |
+| 0121 | comctl32 | **Tools > Compare > Documents** shows only the first page of its results. The icons for the other pages are missing | Tabs without a text are as wide as their icon needs. They were 0 pixels wide. Test: `tests/native/test_tab_width.c` |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 

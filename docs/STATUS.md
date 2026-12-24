@@ -69,6 +69,8 @@ Linux container.
 | Notices were narrow and tall, and a long path made them wider than the screen | Patch 0116 |
 | Hints in the status bar contained small boxes | Patch 0118 |
 | The welcome window of the Design Checker had no links | Patch 0117 |
+| Compare Documents showed the document properties, but not the pages for features and geometry | Patch 0121 |
+| Open and Save did not accept Linux paths such as `/home/user/part.sldprt` | Patch 0120 |
 | The file dialog of DriveWorksXpress had an empty title bar | Patch 0112 |
 | Part Reviewer lost the pictures of its buttons after the first click | Patch 0113 |
 | Windows without a position, such as File → Share, opened in the corner of the screen | Patch 0094 |
