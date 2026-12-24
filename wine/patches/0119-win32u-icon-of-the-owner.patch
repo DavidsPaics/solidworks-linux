@@ -1,0 +1,39 @@
+win32u: Give a window without an icon the one of its owner.
+
+Dialogs without an icon of their own got Wine's wine glass in the title bar. On Windows the title bar of such a
+dialog has no icon at all, but Linux desktops always show one, and the program's own icon fits best.
+
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2364,6 +2364,22 @@
+     return icon && NtUserGetIconInfo( icon, ii, NULL, NULL, NULL, 0 ) ? icon : NULL;
+ }
+ 
++/* icon of the window that this one belongs to */
++static HICON get_owner_icon( HWND hwnd )
++{
++    HICON icon = 0;
++    WND *win;
++
++    while (!icon && (hwnd = get_window_relative( hwnd, GW_OWNER )))
++    {
++        if (!(win = get_win_ptr( hwnd )) || win == WND_OTHER_PROCESS || win == WND_DESKTOP) break;
++        icon = win->hIcon;
++        release_win_ptr( win );
++        if (!icon) icon = (HICON)get_class_long_ptr( hwnd, GCLP_HICON, FALSE );
++    }
++    return icon;
++}
++
+ HICON get_window_icon_info( HWND hwnd, UINT type, HICON icon, ICONINFO *ret )
+ {
+     if ((icon = get_icon_info( icon, ret ))) return icon;
+@@ -2371,6 +2387,7 @@
+     if ((icon = get_icon_info( (HICON)get_class_long_ptr( hwnd, GCLP_HICON, FALSE ), ret ))) return icon;
+     if (type == ICON_BIG)
+     {
++        if ((icon = get_icon_info( get_owner_icon( hwnd ), ret ))) return icon;
+         icon = LoadImageW( 0, (const WCHAR *)IDI_WINLOGO, IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE );
+         return get_icon_info( icon, ret );
+     }

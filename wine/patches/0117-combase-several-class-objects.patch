@@ -1,0 +1,59 @@
+combase: Accept several class objects for the same class.
+
+CoRegisterClassObject() ignored a second object, or failed. On Windows every object is registered. The newest one
+is handed out, and the one before it when that is revoked. Measured on Windows 11, for the same and for another
+process.
+
+The welcome page of SOLIDWORKS Design Checker creates the checker's automation object. The checker registers two
+objects for it, the first one for its documents, so the page got a document that can't be used from a script.
+
+diff --git a/dlls/combase/combase.c b/dlls/combase/combase.c
+--- a/dlls/combase/combase.c
++++ b/dlls/combase/combase.c
+@@ -3145,7 +3145,6 @@
+     static LONG next_cookie;
+ 
+     struct registered_class *newclass;
+-    IUnknown *found_object;
+     struct apartment *apt;
+     HRESULT hr = S_OK;
+ 
+@@ -3167,27 +3166,6 @@
+     if (flags & REGCLS_MULTIPLEUSE)
+         clscontext |= CLSCTX_INPROC_SERVER;
+ 
+-    /*
+-     * First, check if the class is already registered.
+-     * If it is, this should cause an error.
+-     */
+-    if ((found_object = com_get_registered_class_object(apt, rclsid, clscontext)))
+-    {
+-        if (flags & REGCLS_MULTIPLEUSE)
+-        {
+-            if (clscontext & CLSCTX_LOCAL_SERVER)
+-                hr = CoLockObjectExternal(found_object, TRUE, FALSE);
+-            IUnknown_Release(found_object);
+-            apartment_release(apt);
+-            return hr;
+-        }
+-
+-        IUnknown_Release(found_object);
+-        ERR("object already registered for class %s\n", debugstr_guid(rclsid));
+-        apartment_release(apt);
+-        return CO_E_OBJISREG;
+-    }
+-
+     newclass = calloc(1, sizeof(*newclass));
+     if (!newclass)
+     {
+@@ -3207,7 +3185,9 @@
+     IUnknown_AddRef(newclass->object);
+ 
+     EnterCriticalSection(&registered_classes_cs);
+-    list_add_tail(&registered_classes, &newclass->entry);
++    /* A class can be registered more than once: the newest object is handed out, and the one before it when
++     * that is revoked. MFC does this for the class of a document that is also an automation object. */
++    list_add_head(&registered_classes, &newclass->entry);
+     LeaveCriticalSection(&registered_classes_cs);
+ 
+     *cookie = newclass->cookie;

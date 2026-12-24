@@ -107,6 +107,9 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0114 | comctl32 | Escape doesn't close notices that only have an OK button, such as "Selected plane doesn't cut the part" | SOLIDWORKS shows them as task dialogs that may be cancelled. Windows then accepts Escape even without a Cancel button, Wine looked for the button. Test: `tests/native/taskdlg.c` |
 | 0115 | ntdll | `GetLongPathName` fails for short file names that the registry holds since before patch 0082 | Opening a file under its old short name works, but this function searches the folder, and the search only knew the new names. Test: `tests/native/test_short_names.c` |
 | 0116 | user32 | Notices are narrow and tall, and a long path makes one wider than the screen | Wine wrapped the text of message boxes at a fixed width and never broke a long word. Windows allows 278 dialog units for the box, and 5/8, 3/4 or 7/8 of the screen's width if it would be too tall. Measured on Windows 11. Test: `tests/native/test_message_box_size.c` |
+| 0117 | combase | The welcome window of the Design Checker (Tools > Design Checker > Build Checks) has no links | The Design Checker registers two COM objects under the same id. Windows hands out the newer one, Wine kept the first and ignored the second, which is the one that the links need. Measured on Windows 11. Test: `tests/native/test_class_twice.c` |
+| 0118 | gdi32 | Hints in the status bar contain small boxes | The boxes were line breaks. Windows draws nothing for tabs and line breaks that the font has no glyph for. Measured on Windows 11. Test: `tests/native/test_blank_controls.c` |
+| 0119 | win32u | Some dialogs have a wine glass in the title bar | A dialog without an icon of its own gets the icon of the window it belongs to. Windows shows none there, but Linux desktops always show one |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 
