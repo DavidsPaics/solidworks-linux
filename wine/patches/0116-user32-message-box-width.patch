@@ -1,0 +1,93 @@
+user32: Give message boxes the widths that Windows uses.
+
+The text was wrapped at the width it has in the dialog template, which made boxes narrow and tall, and a word
+longer than that, such as a path, made the box as wide as the word, wider than the screen if need be.
+
+Windows allows 278 dialog units for the whole box. If the box is then too tall for the screen, it tries 5/8, 3/4
+and 7/8 of the screen's width. Words that are too long are broken. This was measured on Windows 11.
+
+diff --git a/dlls/user32/msgbox.c b/dlls/user32/msgbox.c
+--- a/dlls/user32/msgbox.c
++++ b/dlls/user32/msgbox.c
+@@ -58,6 +58,24 @@
+    return TRUE;
+ }
+ 
++/* Measure the text. As on Windows, a message box has one of four maximum widths: the first one that lets
++ * the box fit the height of the screen. 'extra' is the space that the box needs around the text. */
++static void MSGBOX_GetTextSize(HWND hwnd, HDC hdc, const WCHAR *text, const RECT *work, SIZE extra, RECT *rect)
++{
++    int i, width, screen_width = work->right - work->left;
++    RECT units = { 0, 0, 278, 0 };
++
++    MapDialogRect( hwnd, &units );
++    for (i = 0; i < 4; i++)
++    {
++        width = i ? screen_width * (i + 4) / 8 : min( units.right, screen_width );
++        SetRect( rect, 0, 0, max( width - extra.cx, 1 ), 0 );
++        DrawTextW( hdc, text, -1, rect, DT_LEFT | DT_EXPANDTABS | DT_WORDBREAK | DT_EDITCONTROL |
++                   DT_CALCRECT | DT_NOPREFIX );
++        if (rect->bottom + extra.cy <= work->bottom - work->top) break;
++    }
++}
++
+ static void MSGBOX_OnInit(HWND hwnd, LPMSGBOXPARAMSW lpmb)
+ {
+     HFONT hPrevFont;
+@@ -70,6 +88,7 @@
+     NONCLIENTMETRICSW nclm;
+     HMONITOR monitor;
+     MONITORINFO mon_info;
++    SIZE extra;
+     LPCWSTR lpszText;
+     WCHAR *buffer = NULL;
+     const WCHAR *ptr;
+@@ -267,14 +286,18 @@
+     bw = bw * 2;
+     bspace = bw/3; /* Space between buttons */
+ 
+-    /* Get the text size */
+-    GetClientRect(GetDlgItem(hwnd, MSGBOX_IDTEXT), &rect);
+-    rect.top = rect.left = rect.bottom = 0;
+-    DrawTextW(hdc, lpszText, -1, &rect,
+-              DT_LEFT | DT_EXPANDTABS | DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+-    /* Min text width corresponds to space for the buttons */
++    monitor = MonitorFromWindow(lpmb->hwndOwner ? lpmb->hwndOwner : GetActiveWindow(), MONITOR_DEFAULTTOPRIMARY);
++    mon_info.cbSize = sizeof(mon_info);
++    GetMonitorInfoW(monitor, &mon_info);
++
+     tleft = ileft;
+     if (iwidth) tleft += ileft + iwidth;
++
++    /* Get the text size */
++    extra.cx = tleft + ileft + borwidth;
++    extra.cy = 8 + 16 + bh + borheight;
++    MSGBOX_GetTextSize(hwnd, hdc, lpszText, &mon_info.rcWork, extra, &rect);
++    /* Min text width corresponds to space for the buttons */
+     twidth = max((bw + bspace) * buttons + bspace - tleft, rect.right);
+     theight = rect.bottom;
+ 
+@@ -285,10 +308,7 @@
+     wwidth  = tleft + twidth + ileft + borwidth;
+     wheight = 8 + tiheight + bh + borheight;
+ 
+-    /* Message boxes are always desktop centered, so query desktop size and center window */
+-    monitor = MonitorFromWindow(lpmb->hwndOwner ? lpmb->hwndOwner : GetActiveWindow(), MONITOR_DEFAULTTOPRIMARY);
+-    mon_info.cbSize = sizeof(mon_info);
+-    GetMonitorInfoW(monitor, &mon_info);
++    /* Message boxes are always centered on the screen */
+     wleft = (mon_info.rcWork.left + mon_info.rcWork.right - wwidth) / 2;
+     wtop = (mon_info.rcWork.top + mon_info.rcWork.bottom - wheight) / 2;
+ 
+diff --git a/dlls/user32/user32.rc b/dlls/user32/user32.rc
+--- a/dlls/user32/user32.rc
++++ b/dlls/user32/user32.rc
+@@ -96,7 +96,7 @@
+     PUSHBUTTON "&Try Again", IDTRYAGAIN, 422, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+     PUSHBUTTON "&Continue", IDCONTINUE, 480, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+     PUSHBUTTON "Help", IDHELP, 538, 56, 50, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+-    LTEXT "", MSGBOX_IDTEXT, 32, 4, 176, 48, WS_CHILD | WS_VISIBLE | WS_GROUP | SS_NOPREFIX
++    LTEXT "", MSGBOX_IDTEXT, 32, 4, 176, 48, WS_CHILD | WS_VISIBLE | WS_GROUP | SS_NOPREFIX | SS_EDITCONTROL
+ END
+ 
+ MDI_MOREWINDOWS DIALOG 20, 20, 232, 122

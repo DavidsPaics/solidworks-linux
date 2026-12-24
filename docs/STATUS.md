@@ -66,6 +66,7 @@ Linux container.
 | SOLIDWORKS could close without a message when a mouse was disconnected | Patch 0101 |
 | The question "Save modified documents" had a button "See details" that showed nothing | Patches 0110 and 0111 |
 | Escape did not close notices that only have an OK button | Patch 0114 |
+| Notices were narrow and tall, and a long path made them wider than the screen | Patch 0116 |
 | The file dialog of DriveWorksXpress had an empty title bar | Patch 0112 |
 | Part Reviewer lost the pictures of its buttons after the first click | Patch 0113 |
 | Windows without a position, such as File → Share, opened in the corner of the screen | Patch 0094 |

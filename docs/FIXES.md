@@ -106,6 +106,7 @@ see `lib/common.sh`) with every patch in `wine/patches/` applied in order by `sc
 | 0113 | windowscodecs | Part Reviewer: the pictures of all buttons disappear after the first click | SOLIDWORKS shows a button that can't be used as a copy in 32-bit float grey, and Wine couldn't convert that format back to one that can be drawn. Grey pictures also have Windows' brightness now: 128 became 188. Test: `tests/native/grayconv.c` |
 | 0114 | comctl32 | Escape doesn't close notices that only have an OK button, such as "Selected plane doesn't cut the part" | SOLIDWORKS shows them as task dialogs that may be cancelled. Windows then accepts Escape even without a Cancel button, Wine looked for the button. Test: `tests/native/taskdlg.c` |
 | 0115 | ntdll | `GetLongPathName` fails for short file names that the registry holds since before patch 0082 | Opening a file under its old short name works, but this function searches the folder, and the search only knew the new names. Test: `tests/native/test_short_names.c` |
+| 0116 | user32 | Notices are narrow and tall, and a long path makes one wider than the screen | Wine wrapped the text of message boxes at a fixed width and never broke a long word. Windows allows 278 dialog units for the box, and 5/8, 3/4 or 7/8 of the screen's width if it would be too tall. Measured on Windows 11. Test: `tests/native/test_message_box_size.c` |
 
 0011 and 0015 add diagnostic output through `TRACE_(mousebtn)` when the channel is enabled.
 
