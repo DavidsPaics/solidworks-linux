@@ -1,0 +1,39 @@
+win32u: Don't move child windows in SetWindowPlacement.
+
+Their positions are relative to the parent, and Windows leaves them alone. SOLIDWORKS restores the maximized document
+window at (-4,-36); at (0,0) its title bar shows and everything in it is too low.
+
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -3337,13 +3337,17 @@
+ /* Coordinates in WINDOWPLACEMENT should already be in screen coordinates instead of work area coordinates */
+ static BOOL set_window_placement( HWND hwnd, const WINDOWPLACEMENT *wndpl, UINT flags )
+ {
+-    WND *win = get_win_ptr( hwnd );
+     WINDOWPLACEMENT wp = *wndpl;
+     DWORD style;
+-
+-    if (flags & PLACE_MIN) make_point_onscreen( &wp.ptMinPosition );
+-    if (flags & PLACE_MAX) make_point_onscreen( &wp.ptMaxPosition );
+-    if (flags & PLACE_RECT) make_rect_onscreen( &wp.rcNormalPosition );
++    WND *win;
++
++    /* the positions of a child window are relative to its parent */
++    if (!(get_window_long( hwnd, GWL_STYLE ) & WS_CHILD))
++    {
++        if (flags & PLACE_MIN) make_point_onscreen( &wp.ptMinPosition );
++        if (flags & PLACE_MAX) make_point_onscreen( &wp.ptMaxPosition );
++        if (flags & PLACE_RECT) make_rect_onscreen( &wp.rcNormalPosition );
++    }
+ 
+     TRACE( "%p: setting min %d,%d max %d,%d normal %s flags %x adjusted to min %d,%d max %d,%d normal %s\n",
+            hwnd, wndpl->ptMinPosition.x, wndpl->ptMinPosition.y,
+@@ -3353,6 +3357,7 @@
+            wp.ptMaxPosition.x, wp.ptMaxPosition.y,
+            wine_dbgstr_rect(&wp.rcNormalPosition) );
+ 
++    win = get_win_ptr( hwnd );
+     if (!win || win == WND_OTHER_PROCESS || win == WND_DESKTOP) return FALSE;
+ 
+     if (flags & PLACE_MIN) win->min_pos = point_thread_to_win_dpi( hwnd, wp.ptMinPosition );

@@ -73,6 +73,8 @@ Linux container.
 | A tooltip covered the menu of the unit system in the status bar | Patch 0124 |
 | Crash in long sessions when SOLIDWORKS started the Design Checker | Patch 0122 |
 | Compare Documents showed the document properties, but not the pages for features and geometry | Patch 0121 |
+| Crash in *Tools > Defeature* with the silhouette method | Patch 0140 |
+| The document window was too low and showed a title bar after Defeature | Patch 0141 |
 | Open and Save did not accept Linux paths such as `/home/user/part.sldprt` | Patch 0120 |
 | The file dialog of DriveWorksXpress had an empty title bar | Patch 0112 |
 | Part Reviewer lost the pictures of its buttons after the first click | Patch 0113 |
