@@ -813,16 +813,23 @@ swl_sw_settings() {
 
 # SOLIDWORKS unpacks about 800 toolbar icons into the Temp folder in each session and deletes them when it
 # exits. A session that crashed leaves them behind. Wine compares each new file name with all files of the
-# folder, so thousands of old icons slow down every temporary file. Delete those older than a day.
+# folder, so thousands of old icons slow down every temporary file. No program is running when this is called;
+# still, keep those of the last hour.
 swl_remove_old_icons() {
     local temp uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
     swl_prefix_busy && return 0
     for temp in "$WINEPREFIX/drive_c/users/"*/AppData/Local/Temp; do
         [[ -d "$temp" ]] || continue
-        find "$temp/" -maxdepth 1 -type f -mmin +1440 -regextype posix-extended \
+        find "$temp/" -maxdepth 1 -type f -mmin +60 -regextype posix-extended \
             -iregex ".*/(swt[0-9a-f]{1,4}|swpt_$uuid)\.tmp" -print0 2>/dev/null |
             LC_ALL=C xargs -0r grep -lZaP '^\x89PNG\r$' 2>/dev/null | xargs -0r rm -f -- || true
     done
+}
+
+# Wine keeps page-aligned copies of large libraries (patch 0125). A new version of a library replaces its copy.
+# Those of libraries that are gone, such as an installer's, stay behind.
+swl_remove_old_image_copies() {
+    find "$WINEPREFIX/aligned-images/" -maxdepth 1 -type f -atime +30 -mtime +30 -delete 2>/dev/null || true
 }
 
 # A fixed runtime bypasses the Evergreen updater. Remember an explicitly supplied Linux directory

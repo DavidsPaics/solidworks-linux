@@ -1,0 +1,122 @@
+ntdll: Look for missing file names faster.
+
+For a name that doesn't exist, the whole folder was listed twice: once for the name, once for a link with that name.
+The short name of every file was computed even if the name can't be a short name.
+
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -2681,6 +2681,30 @@
+ 
+ 
+ /***********************************************************************
++ *           may_match_name
++ *
++ * Quick check without conversion whether a directory entry can be the given name, or its reparse
++ * point (the name followed by a question mark). Only ASCII characters are compared.
++ */
++static BOOLEAN may_match_name( const char *entry, const WCHAR *name, int length )
++{
++    int i;
++
++    for (i = 0; i < length; i++)
++    {
++        unsigned char c = entry[i];
++        WCHAR w = name[i];
++
++        if (c >= 0x80 || w >= 0x80) return TRUE;
++        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
++        if (w >= 'a' && w <= 'z') w -= 'a' - 'A';
++        if (c != w) return FALSE;
++    }
++    return !entry[i] || (entry[i] == '?' && !entry[i + 1]);
++}
++
++
++/***********************************************************************
+  *           find_file_in_dir
+  *
+  * Find a file in a directory the hard way, by doing a case-insensitive search.
+@@ -2688,7 +2712,7 @@
+  * There must be at least MAX_DIR_ENTRY_LEN+2 chars available at pos.
+  */
+ static NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const WCHAR *name, int length,
+-                                  BOOLEAN check_case )
++                                  BOOLEAN check_case, BOOLEAN *no_reparse )
+ {
+     WCHAR buffer[MAX_DIR_ENTRY_LEN];
+     BOOLEAN is_name_8_dot_3;
+@@ -2696,6 +2720,8 @@
+     struct dirent *de;
+     struct stat st;
+     int fd, ret;
++
++    *no_reparse = FALSE;
+ 
+     /* try a shortcut for this directory */
+ 
+@@ -2768,6 +2794,8 @@
+         }
+         /* fall through to normal handling */
+     }
++    /* our own short names always have a tilde there */
++    is_name_8_dot_3 = is_name_8_dot_3 && length >= 8 && name[4] == '~';
+ #endif /* VFAT_IOCTL_READDIR_BOTH */
+ 
+     if ((fd = openat( root_fd, unix_name, O_RDONLY )) == -1) return errno_to_status( errno );
+@@ -2778,8 +2806,11 @@
+     }
+ 
+     unix_name[pos - 1] = '/';
++    *no_reparse = TRUE;
+     while ((de = readdir( dir )))
+     {
++        if (!is_name_8_dot_3 && !may_match_name( de->d_name, name, length )) continue;
++
+         ret = ntdll_umbstowcs( de->d_name, strlen(de->d_name), buffer, MAX_DIR_ENTRY_LEN );
+         if (ret == length && !wcsnicmp( buffer, name, ret ))
+         {
+@@ -2787,6 +2818,7 @@
+             closedir( dir );
+             return STATUS_SUCCESS;
+         }
++        if (ret == length + 1 && buffer[length] == '?' && !wcsnicmp( buffer, name, length )) *no_reparse = FALSE;
+ 
+         if (!is_name_8_dot_3) continue;
+ 
+@@ -3328,6 +3360,7 @@
+     {
+         const WCHAR *end, *next;
+         WCHAR *reparse_name;
++        BOOLEAN no_reparse;
+ 
+         end = name;
+         while (end < name + name_len && *end != '\\') end++;
+@@ -3345,10 +3378,10 @@
+             unix_name = *buffer = new_name;
+         }
+ 
+-        status = find_file_in_dir( root_fd, unix_name, pos, name, end - name, is_unix );
++        status = find_file_in_dir( root_fd, unix_name, pos, name, end - name, is_unix, &no_reparse );
+ 
+         /* try to resolve it as a reparse point */
+-        if (status == STATUS_OBJECT_NAME_NOT_FOUND && (reparse_name = malloc( (end - name + 1) * sizeof(WCHAR) )))
++        if (status == STATUS_OBJECT_NAME_NOT_FOUND && !no_reparse && (reparse_name = malloc( (end - name + 1) * sizeof(WCHAR) )))
+         {
+             int reparse_fd;
+ 
+@@ -3357,11 +3390,12 @@
+ 
+             if (!name_len && open_reparse)
+             {
+-                status = find_file_in_dir( root_fd, unix_name, pos, reparse_name, end - name + 1, is_unix );
++                status = find_file_in_dir( root_fd, unix_name, pos, reparse_name, end - name + 1, is_unix,
++                                           &no_reparse );
+             }
+             else
+             {
+-                if (!find_file_in_dir( root_fd, unix_name, pos, reparse_name, end - name + 1, is_unix )
++                if (!find_file_in_dir( root_fd, unix_name, pos, reparse_name, end - name + 1, is_unix, &no_reparse )
+                     && (reparse_fd = openat( root_fd, unix_name, O_RDONLY )) >= 0)
+                 {
+                     status = resolve_reparse_point( reparse_fd, root_fd, attr, nt_name, nt_pos, next - name, buffer,

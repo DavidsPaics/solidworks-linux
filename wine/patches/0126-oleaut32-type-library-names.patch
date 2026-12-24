@@ -1,0 +1,94 @@
+oleaut32: Find the names of a type library by their position.
+
+For every name, the loader walked through the list of all names. sldworks.tlb took 1.4 seconds to load, now 14
+milliseconds.
+
+diff --git a/dlls/oleaut32/typelib.c b/dlls/oleaut32/typelib.c
+--- a/dlls/oleaut32/typelib.c
++++ b/dlls/oleaut32/typelib.c
+@@ -1280,6 +1280,8 @@
+ 	void *mapping;        /* memory mapping */
+ 	MSFT_SegDir * pTblDir;
+ 	ITypeLibImpl* pLibInfo;
++	TLBString **names;    /* names by offset / 4 */
++	TLBString **strings;  /* strings by offset / 4 */
+ } TLBContext;
+ 
+ 
+@@ -2142,6 +2144,7 @@
+     INT16 len_piece;
+     int offs = 0, lengthInChars;
+ 
++    pcx->names = calloc(pcx->pTblDir->pNametab.length / 4 + 1, sizeof(*pcx->names));
+     MSFT_Seek(pcx, pcx->pTblDir->pNametab.offset);
+     while (1) {
+         TLBString *tlbstr;
+@@ -2177,6 +2180,7 @@
+         free(string);
+ 
+         list_add_tail(&pcx->pLibInfo->name_list, &tlbstr->entry);
++        if (pcx->names) pcx->names[offs / 4] = tlbstr;
+ 
+         offs += len_piece;
+     }
+@@ -2186,28 +2190,18 @@
+ {
+     TLBString *tlbstr;
+ 
+-    LIST_FOR_EACH_ENTRY(tlbstr, &pcx->pLibInfo->name_list, TLBString, entry) {
+-        if (tlbstr->offset == offset) {
+-            TRACE_(typelib)("%s\n", debugstr_w(tlbstr->str));
+-            return tlbstr;
+-        }
+-    }
+-
+-    return NULL;
++    if (!pcx->names || offset < 0 || offset >= pcx->pTblDir->pNametab.length || offset % 4) return NULL;
++    if ((tlbstr = pcx->names[offset / 4])) TRACE_(typelib)("%s\n", debugstr_w(tlbstr->str));
++    return tlbstr;
+ }
+ 
+ static TLBString *MSFT_ReadString( TLBContext *pcx, int offset)
+ {
+     TLBString *tlbstr;
+ 
+-    LIST_FOR_EACH_ENTRY(tlbstr, &pcx->pLibInfo->string_list, TLBString, entry) {
+-        if (tlbstr->offset == offset) {
+-            TRACE_(typelib)("%s\n", debugstr_w(tlbstr->str));
+-            return tlbstr;
+-        }
+-    }
+-
+-    return NULL;
++    if (!pcx->strings || offset < 0 || offset >= pcx->pTblDir->pStringtab.length || offset % 4) return NULL;
++    if ((tlbstr = pcx->strings[offset / 4])) TRACE_(typelib)("%s\n", debugstr_w(tlbstr->str));
++    return tlbstr;
+ }
+ 
+ /*
+@@ -2774,6 +2768,7 @@
+     INT16 len_str, len_piece;
+     int offs = 0, lengthInChars;
+ 
++    pcx->strings = calloc(pcx->pTblDir->pStringtab.length / 4 + 1, sizeof(*pcx->strings));
+     MSFT_Seek(pcx, pcx->pTblDir->pStringtab.offset);
+     while (1) {
+         TLBString *tlbstr;
+@@ -2808,6 +2803,7 @@
+         free(string);
+ 
+         list_add_tail(&pcx->pLibInfo->string_list, &tlbstr->entry);
++        if (pcx->strings) pcx->strings[offs / 4] = tlbstr;
+ 
+         offs += len_piece;
+     }
+@@ -3651,6 +3647,9 @@
+             (pTypeLibImpl->TypeInfoCount)++;
+         }
+     }
++
++    free(cx.names);
++    free(cx.strings);
+ 
+     if (pTypeLibImpl->ptr_size != sizeof(void *))
+     {

@@ -76,6 +76,8 @@ Linux container.
 | Open and Save did not accept Linux paths such as `/home/user/part.sldprt` | Patch 0120 |
 | The file dialog of DriveWorksXpress had an empty title bar | Patch 0112 |
 | Part Reviewer lost the pictures of its buttons after the first click | Patch 0113 |
+| SOLIDWORKS took 1.5 GB more memory than it needs | Patch 0125 keeps copies of the large libraries on the disk (about 1.7 GB) |
+| Starting SOLIDWORKS took 44 seconds, now 29 | Patches 0126 to 0129; the launcher removes the icons of crashed sessions sooner |
 | Windows without a position, such as File → Share, opened in the corner of the screen | Patch 0094 |
 | The Measure and Add-Ins windows had an old-fashioned title bar instead of the desktop's | Patches 0075 and 0076 |
 | File → Send To: the mail program said that the file does not exist | Patch 0078 |

@@ -1,0 +1,343 @@
+ntdll: Keep page-aligned copies of the sections of large libraries.
+
+The sections of most libraries are not page-aligned in the file, so they can't be mapped and were read into private
+memory completely. SOLIDWORKS loads 660 libraries, and this took 2.2 GB, of which it uses only a small part.
+
+The copies are in the folder aligned-images of the prefix, and are written when a library is loaded for the first
+time. The kernel then loads only the pages that are used, and can drop them again when memory is short.
+
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -33,10 +33,14 @@
+ #include <stdlib.h>
+ #include <signal.h>
+ #include <sys/types.h>
++#include <sys/file.h>
+ #include <sys/socket.h>
+ #include <sys/stat.h>
+ #include <sys/mman.h>
+ #include <sys/ioctl.h>
++#ifdef HAVE_SYS_STATVFS_H
++# include <sys/statvfs.h>
++#endif
+ #ifdef HAVE_SYS_SYSINFO_H
+ # include <sys/sysinfo.h>
+ #endif
+@@ -2256,6 +2260,275 @@
+ }
+ 
+ 
++#if defined(__linux__) && defined(O_TMPFILE)
++
++/* A section can only be mapped from the file if its file position is page-aligned. In most
++ * libraries it isn't, so they are read into private memory completely. For large libraries, keep
++ * page-aligned copies of the sections in the prefix instead: the kernel loads only the pages that
++ * are used, and can drop them again. A copy is named after the path of the library, so that a new
++ * version replaces it, and starts with a header page that tells which file it was made from.
++ *
++ * Nobody waits for the disk while a program starts: a thread flushes the new copy and then marks it
++ * as synced. Without that mark, a copy is only valid until the computer restarts, since a crash or a
++ * power failure may have damaged it. */
++
++struct aligned_copy_header
++{
++    char      magic[8];
++    ULONGLONG page_size;
++    ULONGLONG ino;
++    ULONGLONG size;
++    ULONGLONG mtime;
++    ULONGLONG mtime_nsec;
++    ULONGLONG ctime;
++    ULONGLONG ctime_nsec;
++    ULONGLONG total;
++    char      boot_id[40];
++    ULONGLONG synced;  /* the last field, set later */
++};
++
++static const SIZE_T aligned_copy_min_section = 0x10000;
++static const SIZE_T aligned_copy_min_total   = 0x100000;
++static const SIZE_T aligned_copy_min_free    = 0x40000000;  /* leave that much space on the disk */
++
++/* get the size of a section in the file, or 0 if it doesn't need a copy */
++static SIZE_T get_aligned_copy_size( const IMAGE_SECTION_HEADER *sec, SIZE_T align_mask, off_t image_size )
++{
++    SIZE_T start = sec->PointerToRawData & ~0x1ff;
++    SIZE_T size = ROUND_SIZE( sec->PointerToRawData, sec->SizeOfRawData, 0x1ff );
++    SIZE_T map_size = sec->Misc.VirtualSize ? sec->Misc.VirtualSize : sec->SizeOfRawData;
++
++    size = min( size, ROUND_SIZE( 0, map_size, align_mask ));
++    if (sec->Characteristics & IMAGE_SCN_MEM_WRITE) return 0;
++    if (!(start & host_page_mask) || size < aligned_copy_min_section) return 0;
++    if (start + size > image_size) return 0;
++    return size;
++}
++
++/* copy a part of a file */
++static BOOL copy_file_data( int from, off_t from_pos, int to, off_t to_pos, SIZE_T size )
++{
++    static const SIZE_T buffer_size = 0x40000;
++    char *buffer = malloc( buffer_size );
++
++    while (buffer && size)
++    {
++        ssize_t res = pread( from, buffer, min( size, buffer_size ), from_pos );
++        if (res <= 0 || pwrite( to, buffer, res, to_pos ) != res) break;
++        from_pos += res;
++        to_pos += res;
++        size -= res;
++    }
++    free( buffer );
++    return !size;
++}
++
++struct sync_params
++{
++    int   copy;
++    off_t size;
++    char  name[1];
++};
++
++/* flush a copy and mark it as synced, in small steps so that the process can exit meanwhile */
++static void *sync_aligned_copy_thread( void *arg )
++{
++    static const SIZE_T step = 0x400000;
++    static const ULONGLONG synced = 1;
++    struct sync_params *params = arg;
++    struct stat st, name_st;
++    off_t pos;
++
++    for (pos = 0; pos < params->size; pos += step)
++        sync_file_range( params->copy, pos, step, SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE |
++                         SYNC_FILE_RANGE_WAIT_AFTER );
++    if (!fdatasync( params->copy ))
++        pwrite( params->copy, &synced, sizeof(synced), offsetof( struct aligned_copy_header, synced ));
++    else if (!fstat( params->copy, &st ) && !stat( params->name, &name_st ) && st.st_ino == name_st.st_ino)
++        unlink( params->name );
++
++    close( params->copy );
++    free( params );
++    return NULL;
++}
++
++/* takes over the file descriptor; only one process at a time does this for a copy */
++static void sync_aligned_copy( int copy, const char *name, off_t size )
++{
++    struct sync_params *params;
++    sigset_t all, old;
++    pthread_attr_t attr;
++    pthread_t thread;
++    int ret = -1;
++
++    if (copy == -1) return;
++    if (!flock( copy, LOCK_EX | LOCK_NB ) &&
++        (params = malloc( offsetof( struct sync_params, name[strlen(name) + 1] ))))
++    {
++        params->copy = copy;
++        params->size = size;
++        strcpy( params->name, name );
++        pthread_attr_init( &attr );
++        pthread_attr_setdetachstate( &attr, PTHREAD_CREATE_DETACHED );
++        pthread_attr_setstacksize( &attr, 0x40000 );
++        sigfillset( &all );
++        pthread_sigmask( SIG_BLOCK, &all, &old );
++        ret = pthread_create( &thread, &attr, sync_aligned_copy_thread, params );
++        pthread_sigmask( SIG_SETMASK, &old, NULL );
++        pthread_attr_destroy( &attr );
++        if (ret) free( params );
++    }
++    if (ret) close( copy );
++}
++
++/* write a new copy; it only gets its name when it is complete */
++static BOOL create_aligned_copy( const char *dir, const char *name, int fd,
++                                 const struct aligned_copy_header *header,
++                                 const IMAGE_SECTION_HEADER *sec, unsigned int nb_sec, SIZE_T align_mask )
++{
++    char proc_name[32];
++    struct statvfs vfs;
++    struct stat st;
++    unsigned int i;
++    SIZE_T size;
++    off_t pos = host_page_size;
++    BOOL ret = FALSE;
++    int copy;
++
++    if (mkdir( dir, 0700 ) == -1 && errno != EEXIST) return FALSE;
++    if ((copy = open( dir, O_TMPFILE | O_RDWR | O_CLOEXEC, 0600 )) == -1) return FALSE;
++    if (fstatvfs( copy, &vfs ) == -1) goto done;
++    if ((ULONGLONG)vfs.f_bavail * vfs.f_frsize < header->total + aligned_copy_min_free) goto done;
++
++    if (ftruncate( copy, header->total ) == -1) goto done;
++    if (pwrite( copy, header, sizeof(*header), 0 ) != sizeof(*header)) goto done;
++    for (i = 0; i < nb_sec; i++)
++    {
++        if (!(size = get_aligned_copy_size( &sec[i], align_mask, header->size ))) continue;
++        if (!copy_file_data( fd, sec[i].PointerToRawData & ~0x1ff, copy, pos, size )) goto done;
++        pos += ROUND_SIZE( 0, size, host_page_mask );
++    }
++
++    /* make sure that the library didn't change meanwhile */
++    if (fstat( fd, &st ) == -1 || st.st_size != header->size ||
++        st.st_ctim.tv_sec != header->ctime || st.st_ctim.tv_nsec != header->ctime_nsec) goto done;
++
++    snprintf( proc_name, sizeof(proc_name), "/proc/self/fd/%d", copy );
++    unlink( name );
++    if (!linkat( AT_FDCWD, proc_name, AT_FDCWD, name, AT_SYMLINK_FOLLOW ))
++    {
++        sync_aligned_copy( copy, name, header->total );
++        return TRUE;
++    }
++    ret = errno == EEXIST;  /* another process was faster */
++
++done:
++    close( copy );
++    return ret;
++}
++
++/* open a copy and check that it was made from the current version of the library */
++static int open_existing_copy( const char *name, const struct aligned_copy_header *header )
++{
++    struct aligned_copy_header copy_header;
++    struct stat st;
++    int copy = open( name, O_RDONLY | O_CLOEXEC );
++
++    if (copy == -1) return -1;
++    if (pread( copy, &copy_header, sizeof(copy_header), 0 ) == sizeof(copy_header) &&
++        !memcmp( &copy_header, header, offsetof( struct aligned_copy_header, boot_id )) &&
++        !fstat( copy, &st ) && st.st_size == header->total)
++    {
++        if (copy_header.synced) return copy;
++        if (header->boot_id[0] && !memcmp( copy_header.boot_id, header->boot_id, sizeof(header->boot_id) ))
++        {
++            /* the process that created it may have ended too early */
++            sync_aligned_copy( open( name, O_RDWR | O_CLOEXEC ), name, header->total );
++            return copy;
++        }
++    }
++    close( copy );
++    return -1;
++}
++
++/***********************************************************************
++ *           open_aligned_copy
++ *
++ * Open the file with the page-aligned copies of the sections of an image. Create it if needed.
++ */
++static int open_aligned_copy( int fd, const struct stat *st, const IMAGE_SECTION_HEADER *sec,
++                              unsigned int nb_sec, SIZE_T align_mask )
++{
++    struct aligned_copy_header header = { "WINEIMG1" };
++    char proc_name[32], path[PATH_MAX], *dir = NULL, *name = NULL, *p;
++    ULONGLONG hash = 0xcbf29ce484222325;
++    struct stat prefix_st;
++    unsigned int i;
++    ssize_t len;
++    int copy;
++
++    header.page_size  = host_page_size;
++    header.ino        = st->st_ino;
++    header.size       = st->st_size;
++    header.mtime      = st->st_mtim.tv_sec;
++    header.mtime_nsec = st->st_mtim.tv_nsec;
++    header.ctime      = st->st_ctim.tv_sec;
++    header.ctime_nsec = st->st_ctim.tv_nsec;
++    header.total      = host_page_size;
++    for (i = 0; i < nb_sec; i++)
++        header.total += ROUND_SIZE( 0, get_aligned_copy_size( &sec[i], align_mask, st->st_size ), host_page_mask );
++    if (header.total < aligned_copy_min_total || !st->st_nlink) return -1;
++
++    /* only for libraries on the disk of the prefix, others may be on slow or removable media */
++    if (stat( config_dir, &prefix_st ) == -1 || prefix_st.st_dev != st->st_dev) return -1;
++
++    if ((copy = open( "/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC )) != -1)
++    {
++        if (read( copy, header.boot_id, 36 ) != 36) header.boot_id[0] = 0;
++        close( copy );
++    }
++
++    snprintf( proc_name, sizeof(proc_name), "/proc/self/fd/%d", fd );
++    if ((len = readlink( proc_name, path, sizeof(path) - 1 )) <= 0) return -1;
++    path[len] = 0;
++    for (p = path; *p; p++) hash = (hash ^ (unsigned char)*p) * 0x100000001b3;
++    p = strrchr( path, '/' );
++    p = p ? p + 1 : path;
++
++    if (asprintf( &dir, "%s/aligned-images", config_dir ) == -1) return -1;
++    if (asprintf( &name, "%s/%.200s-%016llx", dir, p, (unsigned long long)hash ) == -1)
++    {
++        free( dir );
++        return -1;
++    }
++
++    if ((copy = open_existing_copy( name, &header )) == -1 &&
++        create_aligned_copy( dir, name, fd, &header, sec, nb_sec, align_mask ))
++    {
++        TRACE_(module)( "created %s\n", debugstr_a(name) );
++        copy = open_existing_copy( name, &header );
++    }
++    free( name );
++    free( dir );
++    return copy;
++}
++
++#else
++
++static SIZE_T get_aligned_copy_size( const IMAGE_SECTION_HEADER *sec, SIZE_T align_mask, off_t image_size )
++{
++    return 0;
++}
++
++static int open_aligned_copy( int fd, const struct stat *st, const IMAGE_SECTION_HEADER *sec,
++                              unsigned int nb_sec, SIZE_T align_mask )
++{
++    return -1;
++}
++
++#endif
++
++
+ /***********************************************************************
+  *           get_committed_size
+  *
+@@ -2902,8 +3175,8 @@
+     IMAGE_SECTION_HEADER *sections = NULL, *sec;
+     IMAGE_DATA_DIRECTORY *imports, *dir;
+     NTSTATUS status = STATUS_CONFLICTING_ADDRESSES;
+-    int i;
+-    off_t pos;
++    int i, copy_fd = -2;
++    off_t pos, copy_pos = host_page_size;
+     struct stat st;
+     char *header_end;
+     char *ptr = view->base;
+@@ -3046,6 +3319,21 @@
+ 
+         if (!sec[i].PointerToRawData || !file_size) continue;
+ 
++        if (!removable && get_aligned_copy_size( &sec[i], align_mask, st.st_size ))
++        {
++            if (copy_fd == -2) copy_fd = open_aligned_copy( fd, &st, sec, nt->FileHeader.NumberOfSections,
++                                                              align_mask );
++            if (copy_fd != -1)
++            {
++                off_t start = copy_pos;
++
++                copy_pos += ROUND_SIZE( 0, file_size, host_page_mask );
++                if (map_file_into_view( view, copy_fd, sec[i].VirtualAddress, file_size, start,
++                                        VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY, FALSE ) == STATUS_SUCCESS)
++                    continue;
++            }
++        }
++
+         /* Note: if the section is not aligned properly map_file_into_view will magically
+          *       fall back to read(), so we don't need to check anything here.
+          */
+@@ -3145,6 +3433,7 @@
+     status = STATUS_SUCCESS;
+ 
+ done:
++    if (copy_fd >= 0) close( copy_fd );
+     free( sections );
+     return status;
+ }
