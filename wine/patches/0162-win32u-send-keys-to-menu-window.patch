@@ -1,0 +1,402 @@
+Subject: win32u, user32: Send the keys of an open menu to the menu's window.
+
+Windows sends Enter, Escape and the arrow keys as WM_KEYDOWN and all
+characters, including control characters and space, as WM_CHAR to the
+window of the current popup menu, and that window acts on them. A submenu
+passes Left and Right on to its parent menu if it has no use for them.
+Home and End do nothing. A character that belongs to no item, including
+space, is reported to the owner with WM_MENUCHAR; space doesn't execute
+the selected item.
+
+SOLIDWORKS replaces the window procedure of the list under its command
+search and passes the keys on to the search box. Wine handled them in the
+menu loop, so Backspace, Space, Ctrl+A and Left had no effect there.
+
+Menu bars without an open menu keep their behavior.
+
+Checked on Windows 11. Test: tests/native/test_menu_keys.c.
+
+diff --git a/dlls/win32u/menu.c b/dlls/win32u/menu.c
+--- a/dlls/win32u/menu.c
++++ b/dlls/win32u/menu.c
+@@ -103,6 +103,15 @@
+     HWND   hOwnerWnd;    /* where notifications are sent */
+     POINT  pt;
+ } MTRACKER;
++
++/* The keys of a menu loop go through the window of the menu, which finds the loop here */
++struct menu_loop
++{
++    MTRACKER         *tracker;
++    UINT              flags;
++    int               executed_menu_id;
++    struct menu_loop *prev;
++};
+ 
+ /* maximum allowed depth of any branch in the menu tree.
+  * This value is slightly larger than in windows (25) to
+@@ -2984,8 +2993,18 @@
+     }
+ }
+ 
++static BOOL is_menu_key( WPARAM key )
++{
++    return key == VK_RETURN || key == VK_ESCAPE || key == VK_UP || key == VK_DOWN || key == VK_LEFT || key == VK_RIGHT;
++}
++
++static void handle_menu_key( struct menu_loop *loop, HWND hwnd, UINT message, WPARAM key, LPARAM lparam );
++static void handle_menu_char( struct menu_loop *loop, WPARAM ch );
++
+ LRESULT popup_menu_window_proc( HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, BOOL ansi )
+ {
++    struct menu_loop *loop;
++
+     TRACE( "hwnd=%p msg=0x%04x wp=0x%04lx lp=0x%08lx\n", hwnd, message, (long)wparam, lparam );
+ 
+     switch(message)
+@@ -3034,6 +3053,20 @@
+ 
+     case MN_GETHMENU:
+         return (LRESULT)get_control_menu( hwnd );
++
++    case WM_KEYDOWN:
++    case WM_SYSKEYDOWN:
++        if (!(loop = get_user_thread_info()->menu_loop) || !is_menu_key( wparam ))
++            return default_window_proc( hwnd, message, wparam, lparam, ansi );
++        handle_menu_key( loop, hwnd, message, wparam, lparam );
++        return 0;
++
++    case WM_CHAR:
++    case WM_SYSCHAR:
++        if (!(loop = get_user_thread_info()->menu_loop))
++            return default_window_proc( hwnd, message, wparam, lparam, ansi );
++        handle_menu_char( loop, wparam );
++        return 0;
+ 
+     case WM_NCCREATE:
+         NtUserSetWindowFNID( hwnd, MAKE_FNID(NTUSER_WNDPROC_MENU) );
+@@ -4051,21 +4084,38 @@
+     return FALSE;
+ }
+ 
++/* use an arrow key in the current menu: open a submenu or go to another column */
++static BOOL menu_key_in_current( MTRACKER *pmt, UINT flags, UINT key )
++{
++    struct menu *menu = unsafe_menu_ptr( pmt->hTopMenu );
++    HMENU handle = pmt->hCurrentMenu;
++    UINT column;
++
++    if (key == VK_RIGHT && ((menu->wFlags & MF_POPUP) || handle != pmt->hTopMenu))
++    {
++        /* If already displaying a popup, try to display sub-popup */
++        pmt->hCurrentMenu = show_sub_popup( pmt->hOwnerWnd, handle, TRUE, flags );
++
++        /* if subpopup was displayed then we are done */
++        if (handle != pmt->hCurrentMenu) return TRUE;
++    }
++
++    /* Check to see if there's another column */
++    column = key == VK_RIGHT ? get_start_of_next_column( handle ) : get_start_of_prev_column( handle );
++    if (column == NO_SELECTED_ITEM) return FALSE;
++
++    TRACE( "Going to %d.\n", column );
++    select_item( pmt->hOwnerWnd, handle, column, TRUE, 0 );
++    return TRUE;
++}
++
+ static void menu_key_left( MTRACKER *pmt, UINT flags, UINT msg )
+ {
+     struct menu *menu;
+     HMENU tmp_menu, prev_menu;
+-    UINT  prevcol;
+ 
+     prev_menu = tmp_menu = pmt->hTopMenu;
+     menu = unsafe_menu_ptr( tmp_menu );
+-
+-    /* Try to move 1 column left (if possible) */
+-    if ((prevcol = get_start_of_prev_column( pmt->hCurrentMenu )) != NO_SELECTED_ITEM)
+-    {
+-        select_item( pmt->hOwnerWnd, pmt->hCurrentMenu, prevcol, TRUE, 0 );
+-        return;
+-    }
+ 
+     /* close topmost popup */
+     while (tmp_menu != pmt->hCurrentMenu)
+@@ -4097,29 +4147,10 @@
+ {
+     struct menu *menu = unsafe_menu_ptr( pmt->hTopMenu );
+     HMENU tmp_menu;
+-    UINT  nextcol;
+ 
+     TRACE( "menu_right_key called, cur %p (%s), top %p (%s).\n",
+            pmt->hCurrentMenu, debugstr_w(unsafe_menu_ptr( pmt->hCurrentMenu )->items[0].text ),
+            pmt->hTopMenu, debugstr_w( menu->items[0].text ));
+-
+-    if ((menu->wFlags & MF_POPUP) || (pmt->hCurrentMenu != pmt->hTopMenu))
+-    {
+-        /* If already displaying a popup, try to display sub-popup */
+-        tmp_menu = pmt->hCurrentMenu;
+-        pmt->hCurrentMenu = show_sub_popup( pmt->hOwnerWnd, tmp_menu, TRUE, flags );
+-
+-        /* if subpopup was displayed then we are done */
+-        if (tmp_menu != pmt->hCurrentMenu) return;
+-    }
+-
+-    /* Check to see if there's another column */
+-    if ((nextcol = get_start_of_next_column( pmt->hCurrentMenu )) != NO_SELECTED_ITEM)
+-    {
+-        TRACE( "Going to %d.\n", nextcol );
+-        select_item( pmt->hOwnerWnd, pmt->hCurrentMenu, nextcol, TRUE, 0 );
+-        return;
+-    }
+ 
+     if (!(menu->wFlags & MF_POPUP))  /* menu bar tracking */
+     {
+@@ -4218,10 +4249,84 @@
+     return -1;
+ }
+ 
++/* window of the menu that the current submenu belongs to, if that is a popup menu, too */
++static HWND get_parent_popup_window( MTRACKER *mt )
++{
++    HMENU sub, handle = mt->hTopMenu;
++    struct menu *menu;
++
++    if (handle == mt->hCurrentMenu) return 0;
++    while ((sub = get_sub_popup( handle )) && sub != mt->hCurrentMenu) handle = sub;
++    if (!sub || !(menu = unsafe_menu_ptr( handle )) || !(menu->wFlags & MF_POPUP)) return 0;
++    return menu->hWnd;
++}
++
++/* hwnd is the menu window that got the key, 0 for a menu bar */
++static void handle_menu_key( struct menu_loop *loop, HWND hwnd, UINT message, WPARAM key, LPARAM lparam )
++{
++    MTRACKER *mt = loop->tracker;
++    struct menu *menu;
++    HWND parent;
++
++    if (!(menu = unsafe_menu_ptr( mt->hCurrentMenu ))) return;
++
++    switch (key)
++    {
++    case VK_UP:
++    case VK_DOWN: /* If on menu bar, pull-down the menu */
++        if (!(menu->wFlags & MF_POPUP))
++            mt->hCurrentMenu = show_sub_popup( mt->hOwnerWnd, mt->hTopMenu, TRUE, loop->flags );
++        else  /* otherwise try to move selection */
++            move_selection( mt->hOwnerWnd, mt->hCurrentMenu, key == VK_UP ? ITEM_PREV : ITEM_NEXT );
++        break;
++
++    case VK_LEFT:
++    case VK_RIGHT:
++        if (!hwnd || hwnd == menu->hWnd)
++        {
++            if (menu_key_in_current( mt, loop->flags, key )) break;
++            /* a submenu passes the key on to the menu that it belongs to */
++            if ((parent = get_parent_popup_window( mt )))
++            {
++                send_message( parent, message, key, lparam );
++                break;
++            }
++        }
++        if (key == VK_LEFT) menu_key_left( mt, loop->flags, message );
++        else menu_right_key( mt, loop->flags, message );
++        break;
++
++    case VK_ESCAPE:
++        exit_menu = menu_key_escape( mt, loop->flags );
++        break;
++
++    case VK_RETURN:
++        loop->executed_menu_id = exec_focused_item( mt, mt->hCurrentMenu, loop->flags );
++        exit_menu = loop->executed_menu_id != -2;
++        break;
++    }
++}
++
++static void handle_menu_char( struct menu_loop *loop, WPARAM ch )
++{
++    MTRACKER *mt = loop->tracker;
++    UINT pos = find_item_by_key( mt->hOwnerWnd, mt->hCurrentMenu, LOWORD( ch ), FALSE );
++
++    if (pos == -2) exit_menu = TRUE;
++    else if (pos == -1) NtUserMessageBeep( 0 );
++    else
++    {
++        select_item( mt->hOwnerWnd, mt->hCurrentMenu, pos, TRUE, 0 );
++        loop->executed_menu_id = exec_focused_item( mt, mt->hCurrentMenu, loop->flags );
++        exit_menu = loop->executed_menu_id != -2;
++    }
++}
++
+ static BOOL track_menu( HMENU hmenu, UINT flags, int x, int y, HWND hwnd, const RECT *rect )
+ {
++    struct user_thread_info *thread_info = get_user_thread_info();
++    struct menu_loop loop;
+     BOOL enter_idle_sent = FALSE;
+-    int executed_menu_id = -1;
+     HWND capture_win;
+     struct menu *menu;
+     BOOL remove;
+@@ -4260,6 +4365,12 @@
+ 
+     if ((flags & TPM_POPUPMENU) && menu->nItems == 0)
+         return FALSE;
++
++    loop.tracker = &mt;
++    loop.flags = flags;
++    loop.executed_menu_id = -1;
++    loop.prev = thread_info->menu_loop;
++    thread_info->menu_loop = &loop;
+ 
+     while (!exit_menu)
+     {
+@@ -4335,12 +4446,12 @@
+                     /* Check if a menu was selected by the mouse */
+                     if (hmenu)
+                     {
+-                        executed_menu_id = menu_button_up( &mt, hmenu, flags);
+-                        TRACE( "executed_menu_id %d\n", executed_menu_id );
++                        loop.executed_menu_id = menu_button_up( &mt, hmenu, flags);
++                        TRACE( "executed_menu_id %d\n", loop.executed_menu_id );
+ 
+                         /* End the loop if executed_menu_id is an item ID
+                          * or if the job was done (executed_menu_id = 0). */
+-                        exit_menu = remove = executed_menu_id != -1;
++                        exit_menu = remove = loop.executed_menu_id != -1;
+                     }
+                     else
+                         /* No menu was selected by the mouse. If the function was called by
+@@ -4369,33 +4480,16 @@
+                     exit_menu = TRUE;
+                     break;
+ 
+-                case VK_HOME:
+-                case VK_END:
+-                    select_item( mt.hOwnerWnd, mt.hCurrentMenu, NO_SELECTED_ITEM, FALSE, 0 );
+-                    move_selection( mt.hOwnerWnd, mt.hCurrentMenu,
+-                                    msg.wParam == VK_HOME ? ITEM_NEXT : ITEM_PREV );
+-                    break;
+-
++                case VK_RETURN:
++                case VK_ESCAPE:
+                 case VK_UP:
+-                case VK_DOWN: /* If on menu bar, pull-down the menu */
+-                    menu = unsafe_menu_ptr( mt.hCurrentMenu );
+-                    if (!(menu->wFlags & MF_POPUP))
+-                        mt.hCurrentMenu = show_sub_popup( mt.hOwnerWnd, mt.hTopMenu, TRUE, flags );
+-                    else  /* otherwise try to move selection */
+-                        move_selection( mt.hOwnerWnd, mt.hCurrentMenu,
+-                                        msg.wParam == VK_UP ? ITEM_PREV : ITEM_NEXT );
+-                    break;
+-
++                case VK_DOWN:
+                 case VK_LEFT:
+-                    menu_key_left( &mt, flags, msg.message );
+-                    break;
+-
+                 case VK_RIGHT:
+-                    menu_right_key( &mt, flags, msg.message );
+-                    break;
+-
+-                case VK_ESCAPE:
+-                    exit_menu = menu_key_escape( &mt, flags );
++                    if (menu->wFlags & MF_POPUP)
++                        send_message( menu->hWnd, msg.message, msg.wParam, msg.lParam );
++                    else
++                        handle_menu_key( &loop, 0, msg.message, msg.wParam, msg.lParam );
+                     break;
+ 
+                 case VK_F1:
+@@ -4422,30 +4516,12 @@
+ 
+             case WM_CHAR:
+             case WM_SYSCHAR:
+-                {
+-                    UINT pos;
+-
+-                    if (msg.wParam == '\r' || msg.wParam == ' ')
+-                    {
+-                        executed_menu_id = exec_focused_item( &mt, mt.hCurrentMenu, flags );
+-                        exit_menu = executed_menu_id != -2;
+-                        break;
+-                    }
+-
+-                    /* Hack to avoid control chars... */
+-                    if (msg.wParam < 32) break;
+-
+-                    pos = find_item_by_key( mt.hOwnerWnd, mt.hCurrentMenu,
+-                                            LOWORD( msg.wParam ), FALSE );
+-                    if (pos == -2) exit_menu = TRUE;
+-                    else if (pos == -1) NtUserMessageBeep( 0 );
+-                    else
+-                    {
+-                        select_item( mt.hOwnerWnd, mt.hCurrentMenu, pos, TRUE, 0 );
+-                        executed_menu_id = exec_focused_item( &mt,mt.hCurrentMenu, flags );
+-                        exit_menu = executed_menu_id != -2;
+-                    }
+-                }
++                if (menu->wFlags & MF_POPUP)
++                    send_message( menu->hWnd, msg.message, msg.wParam, msg.lParam );
++                else if (msg.wParam == ' ')
++                    handle_menu_key( &loop, 0, msg.message, VK_RETURN, msg.lParam );
++                else if (msg.wParam >= 32)  /* Hack to avoid control chars... */
++                    handle_menu_char( &loop, msg.wParam );
+                 break;
+             }
+         }
+@@ -4464,6 +4540,7 @@
+         else mt.trackFlags &= ~TF_SKIPREMOVE;
+     }
+ 
++    thread_info->menu_loop = loop.prev;
+     set_capture_window( 0, GUI_INMENUMODE, NULL );
+ 
+     /* If dropdown is still painted and the close box is clicked on
+@@ -4495,8 +4572,8 @@
+     RtlSetLastWin32Error( ERROR_SUCCESS );
+     /* The return value is only used by NtUserTrackPopupMenuEx */
+     if (!(flags & TPM_RETURNCMD)) return TRUE;
+-    if (executed_menu_id == -1) executed_menu_id = 0;
+-    return executed_menu_id;
++    if (loop.executed_menu_id == -1) loop.executed_menu_id = 0;
++    return loop.executed_menu_id;
+ }
+ 
+ static BOOL init_tracking( HWND hwnd, HMENU handle, BOOL is_popup, UINT flags )
+diff --git a/dlls/win32u/ntuser_private.h b/dlls/win32u/ntuser_private.h
+--- a/dlls/win32u/ntuser_private.h
++++ b/dlls/win32u/ntuser_private.h
+@@ -133,6 +133,7 @@
+     struct mouse_tracking_info   *mouse_tracking_info;    /* NtUserTrackMouseEvent handling */
+     struct opengl_thread_data    *opengl_data;            /* OpenGL private thread data */
+     struct list                   known_pointers;         /* list of known pointers */
++    struct menu_loop             *menu_loop;              /* menu that is being tracked */
+ };
+ 
+ extern struct user_thread_info *get_user_thread_info(void);
+diff --git a/dlls/user32/menu.c b/dlls/user32/menu.c
+--- a/dlls/user32/menu.c
++++ b/dlls/user32/menu.c
+@@ -197,6 +197,10 @@
+     case WM_PRINTCLIENT:
+     case WM_ERASEBKGND:
+     case WM_SHOWWINDOW:
++    case WM_KEYDOWN:
++    case WM_SYSKEYDOWN:
++    case WM_CHAR:
++    case WM_SYSCHAR:
+     case MN_GETHMENU:
+     case WM_NCCREATE:
+         return NtUserMessageCall( hwnd, message, wParam, lParam,
+@@ -223,6 +227,10 @@
+     case WM_PRINTCLIENT:
+     case WM_ERASEBKGND:
+     case WM_SHOWWINDOW:
++    case WM_KEYDOWN:
++    case WM_SYSKEYDOWN:
++    case WM_CHAR:
++    case WM_SYSCHAR:
+     case MN_GETHMENU:
+     case WM_NCCREATE:
+         return NtUserMessageCall( hwnd, message, wParam, lParam,
