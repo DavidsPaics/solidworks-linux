@@ -1,0 +1,67 @@
+Subject: win32u: Return the character ranges of symbol fonts from GetFontUnicodeRanges
+
+It returned no ranges for fonts with a symbol character table, and left the number of
+glyphs uninitialized. The characters of these fonts are at 0xf0xx, but GDI also finds
+them at 0x00xx, so both are reported.
+
+diff --git a/dlls/win32u/freetype.c b/dlls/win32u/freetype.c
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -3606,6 +3606,27 @@
+ }
+ 
+ 
++/* add a character to a list of ranges; the characters must come in increasing order */
++static UINT add_char_to_ranges( GLYPHSET *gs, UINT num_ranges, UINT *prev, UINT ch )
++{
++    if (!num_ranges || ch != *prev + 1)
++    {
++        if (gs)
++        {
++            gs->ranges[num_ranges].wcLow = ch;
++            gs->ranges[num_ranges].cGlyphs = 0;
++        }
++        num_ranges++;
++    }
++    if (gs)
++    {
++        gs->ranges[num_ranges - 1].cGlyphs++;
++        gs->cGlyphsSupported++;
++    }
++    *prev = ch;
++    return num_ranges;
++}
++
+ /*************************************************************
+  * freetype_get_unicode_ranges
+  *
+@@ -3665,6 +3686,29 @@
+             char_code = pFT_Get_Next_Char(ft_face, char_code, &glyph_code);
+         }
+     }
++    else if (ft_face->charmap->encoding == FT_ENCODING_MS_SYMBOL)
++    {
++        FT_UInt glyph_code = 0;
++        FT_ULong char_code;
++        UINT prev = 0;
++
++        if (gs) gs->cGlyphsSupported = 0;
++
++        /* the characters of symbol fonts are at 0xf0xx, but they can also be used as 0x00xx */
++        for (char_code = 0; char_code < 0x100; char_code++)
++        {
++            if (!get_glyph_index_symbol( font, char_code )) continue;
++            num_ranges = add_char_to_ranges( gs, num_ranges, &prev, char_code );
++        }
++
++        char_code = pFT_Get_First_Char( ft_face, &glyph_code );
++        while (glyph_code)
++        {
++            if (char_code >= 0x100 && char_code < 0x10000)
++                num_ranges = add_char_to_ranges( gs, num_ranges, &prev, char_code );
++            char_code = pFT_Get_Next_Char( ft_face, char_code, &glyph_code );
++        }
++    }
+     else
+     {
+         DWORD encoding = RtlUlongByteSwap(ft_face->charmap->encoding);
