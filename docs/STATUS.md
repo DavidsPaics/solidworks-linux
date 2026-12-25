@@ -85,6 +85,7 @@ Linux container.
 | SOLIDWORKS closed without a message when Wine's desktop process had ended | Patch 0157 |
 | The scroll bar of the Plane page, and other controls made with WPF, looked like Windows 95 | Patch 0158 |
 | The text of a table cell vanished when the cell was opened for editing | Patch 0159 |
+| Ctrl+A did nothing in tables such as *File > Properties > Custom* | Patch 0160 |
 | Open and Save did not accept Linux paths such as `/home/user/part.sldprt` | Patch 0120 |
 | The file dialog of DriveWorksXpress had an empty title bar | Patch 0112 |
 | Part Reviewer lost the pictures of its buttons after the first click | Patch 0113 |

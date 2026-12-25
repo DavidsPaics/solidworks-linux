@@ -1,0 +1,33 @@
+Subject: comctl32_v6: Select everything on the character of Ctrl+A in edit controls
+
+Windows reacts to WM_CHAR 1, also without Ctrl, and ignores the key.
+The tables of SOLIDWORKS pass only the character to the edit control.
+
+diff --git a/dlls/comctl32_v6/edit.c b/dlls/comctl32_v6/edit.c
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -3087,6 +3087,10 @@
+ 				EDIT_WM_Clear(es);
+ 			}
+ 		}
++		break;
++	case 0x01: /* ^A, Windows reacts to the character, not to the key */
++		if (EDIT_EM_SetSel(es, 0, get_text_length(es), FALSE))
++		    EDIT_EM_ScrollCaret(es);
+ 		break;
+ 	case 0x03: /* ^C */
+ 		if (!(es->style & ES_PASSWORD))
+@@ -3416,13 +3420,6 @@
+             if ((es->style & ES_MULTILINE) && EDIT_IsInsideDialog(es))
+                 SendMessageW(es->hwndParent, WM_NEXTDLGCTL, shift, 0);
+             break;
+-        case 'A':
+-            if (control)
+-            {
+-                if (EDIT_EM_SetSel(es, 0, get_text_length(es), FALSE))
+-                    EDIT_EM_ScrollCaret(es);
+-            }
+-            break;
+ 	}
+         return TRUE;
+ }

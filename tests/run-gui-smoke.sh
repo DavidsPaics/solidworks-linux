@@ -183,6 +183,7 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o symbolranges.exe "$repo/tests/native/test_symbol_ranges.c" -lgdi32
     x86_64-w64-mingw32-gcc -O2 -Wall -o themename.exe "$repo/tests/native/test_theme_name.c" -luxtheme
     x86_64-w64-mingw32-gcc -O2 -Wall -o transresize.exe "$repo/tests/native/test_transparent_resize.c" -lgdi32
+    x86_64-w64-mingw32-gcc -O2 -Wall -o editctrla.exe "$repo/tests/native/test_edit_ctrl_a.c"
     x86_64-w64-mingw32-gcc -O2 -Wall -o desktopgone.exe "$repo/tests/native/test_desktop_gone.c" -lgdi32
     x86_64-w64-mingw32-gcc -O2 -Wall -o gluncover.exe "$repo/tests/native/test_gl_uncover.c" -lopengl32 -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -municode -O2 -Wall -o namelookup.exe "$repo/tests/native/test_name_lookup.c"
@@ -265,6 +266,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 30s "$1" ./symbolranges.exe
         timeout --kill-after=3s 30s "$1" ./themename.exe
         timeout --kill-after=3s 30s "$1" ./transresize.exe
+        timeout --kill-after=3s 30s "$1" ./editctrla.exe
         timeout --kill-after=3s 60s "$1" ./gluncover.exe
         timeout --kill-after=3s 60s "$1" ./namelookup.exe
         timeout --kill-after=3s 60s "$1" ./localserver.exe
