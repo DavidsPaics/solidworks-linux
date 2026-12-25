@@ -187,6 +187,7 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o pendingpaint.exe "$repo/tests/native/test_pending_paint.c" -lgdi32
     x86_64-w64-mingw32-gcc -O2 -Wall -o menukeys.exe "$repo/tests/native/test_menu_keys.c"
     x86_64-w64-mingw32-gcc -O2 -Wall -o menuletters.exe "$repo/tests/native/test_menu_letters.c"
+    x86_64-w64-mingw32-gcc -O2 -Wall -o menumove.exe "$repo/tests/native/test_menu_move.c"
     x86_64-w64-mingw32-gcc -O2 -Wall -o desktopgone.exe "$repo/tests/native/test_desktop_gone.c" -lgdi32
     x86_64-w64-mingw32-gcc -O2 -Wall -o gluncover.exe "$repo/tests/native/test_gl_uncover.c" -lopengl32 -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -municode -O2 -Wall -o namelookup.exe "$repo/tests/native/test_name_lookup.c"
@@ -201,7 +202,7 @@ elif [[ "$mode" == --x11 ]]; then
     else
         echo "Wine Gecko not found: skipping docopen, sharedname and browsermsg" >&2
     fi
-    timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
+    timeout --kill-after=5s 300s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
         set -e
         gecko=$2
         html() {  # tests that need Gecko
@@ -273,6 +274,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 30s "$1" ./pendingpaint.exe
         timeout --kill-after=3s 30s "$1" ./menukeys.exe
         timeout --kill-after=3s 30s "$1" ./menuletters.exe
+        timeout --kill-after=3s 30s "$1" ./menumove.exe
         timeout --kill-after=3s 60s "$1" ./gluncover.exe
         timeout --kill-after=3s 60s "$1" ./namelookup.exe
         timeout --kill-after=3s 60s "$1" ./localserver.exe
