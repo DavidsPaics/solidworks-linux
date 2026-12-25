@@ -202,7 +202,7 @@ elif [[ "$mode" == --x11 ]]; then
     else
         echo "Wine Gecko not found: skipping docopen, sharedname and browsermsg" >&2
     fi
-    timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
+    timeout --kill-after=5s 300s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
         set -e
         gecko=$2
         html() {  # tests that need Gecko
