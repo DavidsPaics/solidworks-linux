@@ -1,0 +1,22 @@
+Subject: win32u: Repaint transparent windows when their size changes
+
+Windows does not keep the old contents of a window with WS_EX_TRANSPARENT
+when its size changes; a window that is only moved keeps them. SOLIDWORKS
+lays out the text of a table cell in the WM_PAINT that follows.
+
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -4042,7 +4042,11 @@
+             winpos->flags &= ~SWP_NOCLIENTMOVE;
+     }
+ 
+-    if (winpos->flags & (SWP_NOCOPYBITS | SWP_NOREDRAW | SWP_SHOWWINDOW | SWP_HIDEWINDOW))
++    /* A transparent window that changes its size is painted again as a whole. SOLIDWORKS shrinks the
++     * edit window of a table cell, enlarges it again without a repaint, and lays out the text in the
++     * WM_PAINT that UpdateWindow sends then. */
++    if ((winpos->flags & (SWP_NOCOPYBITS | SWP_NOREDRAW | SWP_SHOWWINDOW | SWP_HIDEWINDOW)) ||
++        (!(winpos->flags & SWP_NOSIZE) && (get_window_long( winpos->hwnd, GWL_EXSTYLE ) & WS_EX_TRANSPARENT)))
+     {
+         SetRectEmpty( &valid_rects[0] );
+         SetRectEmpty( &valid_rects[1] );
