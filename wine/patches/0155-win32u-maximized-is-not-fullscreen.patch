@@ -1,0 +1,33 @@
+Subject: win32u: Do not treat maximized windows without a caption as full screen
+
+Without a taskbar, a maximized window covers the whole monitor. If the program draws
+its caption itself, the window has no WS_CAPTION, and it got the full screen state.
+Window managers show an active full screen window above topmost windows.
+
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2421,6 +2421,13 @@
+            rect->top <= info->rcMonitor.top && rect->bottom >= info->rcMonitor.bottom;
+ }
+ 
++/* A maximized window covers the whole monitor if there is no taskbar. A program that draws its caption itself has
++ * no WS_CAPTION, but a maximize button shows that the window isn't the full screen window of a game. */
++static BOOL is_maximized_without_caption( const MONITORINFO *info, DWORD style )
++{
++    return (style & WS_MAXIMIZE) && (style & WS_MAXIMIZEBOX) && EqualRect( &info->rcWork, &info->rcMonitor );
++}
++
+ /***********************************************************************
+  *           apply_window_pos
+  *
+@@ -2534,7 +2541,8 @@
+         else
+         {
+             MONITORINFO monitor_info = monitor_info_from_rect( new_rects->window, dpi );
+-            if (is_fullscreen( &monitor_info, &new_rects->visible )) swp_flags |= WINE_SWP_FULLSCREEN;
++            if (is_fullscreen( &monitor_info, &new_rects->visible ) &&
++                !is_maximized_without_caption( &monitor_info, win->dwStyle )) swp_flags |= WINE_SWP_FULLSCREEN;
+             if (is_fullscreen( &monitor_info, &new_rects->window )) swp_flags &= ~WINE_SWP_RESIZABLE;
+             monitor_rects = map_window_rects_virt_to_raw( *new_rects, dpi );
+         }
