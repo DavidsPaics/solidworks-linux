@@ -1,0 +1,52 @@
+Subject: comctl32: Hide a tooltip that another window covers.
+
+On Windows the other window is in front of it. Window managers keep managed windows below the tooltip, so it covered
+the menu that its button had opened.
+
+diff --git a/dlls/comctl32/tooltips.c b/dlls/comctl32/tooltips.c
+--- a/dlls/comctl32/tooltips.c
++++ b/dlls/comctl32/tooltips.c
+@@ -76,7 +76,8 @@
+  * mouse button messages hide the tip but leave ID_TIMERLEAVE running,
+  * this again will let us keep track of when the cursor leaves the
+  * tool.  A pressed button also kills ID_TIMERSHOW, and the tool gets
+- * no tip until the cursor has left it.
++ * no tip until the cursor has left it.  The same goes for a tip that
++ * another window covers when ID_TIMERLEAVE expires.
+  *
+  *
+  * infoPtr->nTool is the tool the mouse was on on the last relayed MM
+@@ -2053,6 +2054,23 @@
+     return res-1;
+ }
+ 
++/* Window managers keep managed windows below the tip, even one that a click has opened over it. */
++static BOOL
++TOOLTIPS_IsCovered (const TOOLTIPS_INFO *infoPtr)
++{
++    HWND hwnd = infoPtr->hwndSelf;
++    RECT tip, rect;
++
++    GetWindowRect (hwnd, &tip);
++    while ((hwnd = GetWindow (hwnd, GW_HWNDPREV)))
++    {
++        if (!IsWindowVisible (hwnd) || (GetWindowLongW (hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT)) continue;
++        if (GetWindowRect (hwnd, &rect) && IntersectRect (&rect, &rect, &tip)) return TRUE;
++    }
++    return FALSE;
++}
++
++
+ static LRESULT
+ TOOLTIPS_Timer (TOOLTIPS_INFO *infoPtr, INT iTimer)
+ {
+@@ -2092,6 +2110,9 @@
+ 		    TRACE("timer 1 started!\n");
+ 		}
+ 	    }
++	} else if (infoPtr->nCurrentTool != -1 && TOOLTIPS_IsCovered (infoPtr)) {
++	    infoPtr->bPressed = TRUE;
++	    TOOLTIPS_Hide (infoPtr);
+ 	}
+ 	break;
+ 
