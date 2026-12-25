@@ -1,0 +1,20 @@
+Subject: win32u: Do not grab the pointer for maximized windows without a caption
+
+Maximized windows do not count as full screen, but only if they have WS_CAPTION.
+A program that draws its caption itself has no such style. A maximize button shows
+that the window is not the full screen window of a game.
+
+diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -2845,8 +2845,8 @@
+     style = NtUserGetWindowLongW( hwnd, GWL_STYLE );
+     if (!(style & WS_VISIBLE)) return FALSE;
+     if ((style & (WS_POPUP | WS_CHILD)) == WS_CHILD) return FALSE;
+-    /* maximized windows don't count as full screen */
+-    if ((style & WS_MAXIMIZE) && (style & WS_CAPTION) == WS_CAPTION) return FALSE;
++    /* maximized windows don't count as full screen, even if the program draws the caption itself */
++    if ((style & WS_MAXIMIZE) && ((style & WS_CAPTION) == WS_CAPTION || (style & WS_MAXIMIZEBOX))) return FALSE;
+ 
+     ctx = set_thread_dpi_awareness_context( NTUSER_DPI_PER_MONITOR_AWARE );
+     if (!(ret = get_present_rect( hwnd, &window_rect, get_thread_dpi() )))

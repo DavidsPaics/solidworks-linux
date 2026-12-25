@@ -72,6 +72,9 @@ if [[ "$mode" == --caption ]]; then
         "$repo/tests/native/test_frame_position.c" -luser32 -lgdi32
     x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o test_maximize.exe \
         "$repo/tests/native/test_maximize.c" -luser32 -lgdi32
+    x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o test_fullscreen_clip.exe \
+        "$repo/tests/native/test_fullscreen_clip.c" -luser32
+    cc -O2 -Wall -o x11-pointer-grabbed "$repo/tests/native/x11_pointer_grabbed.c" -lX11
     timeout --kill-after=5s 180s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' bash -c '
         set -euo pipefail
         openbox > openbox.log 2>&1 &
@@ -97,6 +100,16 @@ if [[ "$mode" == --caption ]]; then
         done
         timeout --kill-after=3s 60s "$1" ./test_frame_position.exe
         timeout --kill-after=3s 60s "$1" ./test_maximize.exe
+        for window in maximized fullscreen; do
+            timeout --kill-after=3s 20s "$1" ./test_fullscreen_clip.exe "$window" > clip.log 2>&1 &
+            for ((i = 0; i < 150; i++)); do grep -q ready clip.log && break; sleep 0.1; done
+            grabbed=no
+            ./x11-pointer-grabbed || grabbed=yes
+            echo "$window window: pointer grabbed: $grabbed"
+            [[ "$window $grabbed" == "maximized no" || "$window $grabbed" == "fullscreen yes" ]] ||
+                { echo "FAIL pointer of the $window window" >&2; cat clip.log >&2; exit 1; }
+            wait $!
+        done
     ' bash "$wine"
 elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -o winrecover.exe "$repo/tests/native/winrecover.c" -luser32
