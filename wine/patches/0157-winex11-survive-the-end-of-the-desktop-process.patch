@@ -1,0 +1,66 @@
+Subject: winex11: Don't exit when the desktop process and its clip window are gone
+
+The window that confines the pointer belongs to explorer.exe. When that process had ended,
+the next request for the window failed with BadWindow, and Xlib's error handler ended the
+program. XGrabPointer returns GrabSuccess after such an error, so check for it.
+
+diff --git a/dlls/winex11.drv/x11drv.h b/dlls/winex11.drv/x11drv.h
+--- a/dlls/winex11.drv/x11drv.h
++++ b/dlls/winex11.drv/x11drv.h
+@@ -421,6 +421,7 @@
+     Window   selection_wnd;        /* window used for selection interactions */
+     unsigned long warp_serial;     /* serial number of last pointer warp request */
+     Window   clip_window;          /* window used for cursor clipping */
++    BOOL     clip_window_lost;     /* the desktop process and its clip window are gone */
+     BOOL     clipping_cursor;      /* whether thread is currently clipping the cursor */
+     Atom    *net_supported;        /* list of _NET_SUPPORTED atoms */
+     int      net_supported_count;  /* number of _NET_SUPPORTED atoms */
+diff --git a/dlls/winex11.drv/x11drv_main.c b/dlls/winex11.drv/x11drv_main.c
+--- a/dlls/winex11.drv/x11drv_main.c
++++ b/dlls/winex11.drv/x11drv_main.c
+@@ -201,12 +201,22 @@
+  */
+ static inline BOOL ignore_error( Display *display, XErrorEvent *event )
+ {
++    struct x11drv_thread_data *thread_data;
++
+     if ((event->request_code == X_SetInputFocus ||
+          event->request_code == X_ChangeWindowAttributes ||
+          event->request_code == X_ConfigureWindow ||
+          event->request_code == X_SendEvent) &&
+         (event->error_code == BadMatch ||
+          event->error_code == BadWindow)) return TRUE;
++
++    /* the clip window belongs to the desktop process, which may have ended */
++    if (event->error_code == BadWindow && (thread_data = x11drv_thread_data()) &&
++        display == thread_data->display && event->resourceid == thread_data->clip_window)
++    {
++        thread_data->clip_window_lost = TRUE;
++        return TRUE;
++    }
+ 
+     /* the clipboard display interacts with external windows, ignore all errors */
+     if (display == clipboard_display) return TRUE;
+diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
+--- a/dlls/winex11.drv/mouse.c
++++ b/dlls/winex11.drv/mouse.c
+@@ -501,7 +501,8 @@
+ 
+     if (!XGrabPointer( data->display, clip_window, False,
+                        PointerMotionMask | ButtonPressMask | ButtonReleaseMask,
+-                       GrabModeAsync, GrabModeAsync, clip_window, None, CurrentTime ))
++                       GrabModeAsync, GrabModeAsync, clip_window, None, CurrentTime ) &&
++        !data->clip_window_lost)  /* XGrabPointer returns GrabSuccess after an X error */
+         clipping_cursor = TRUE;
+ 
+     SERVER_START_REQ( set_cursor )
+@@ -562,7 +563,8 @@
+     if (!data || !data->clipping_cursor) return FALSE;
+     if (XGrabPointer( data->display, data->clip_window, False,
+                       PointerMotionMask | ButtonPressMask | ButtonReleaseMask,
+-                      GrabModeAsync, GrabModeAsync, data->clip_window, None, CurrentTime ) != GrabSuccess)
++                      GrabModeAsync, GrabModeAsync, data->clip_window, None, CurrentTime ) != GrabSuccess ||
++        data->clip_window_lost)
+         ungrab_clipping_window();
+     return TRUE;
+ }
