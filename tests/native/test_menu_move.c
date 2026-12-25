@@ -65,6 +65,7 @@ int main(void)
 {
     WNDCLASSA wc = {0};
     int i, failures = 0;
+    DWORD delay = 400;
 
     setvbuf(stdout, NULL, _IONBF, 0);
     wc.lpfnWndProc = owner_proc;
@@ -73,6 +74,9 @@ int main(void)
     owner = CreateWindowA(wc.lpszClassName, "", WS_POPUP, 0, 0, 10, 10, 0, 0, 0, NULL);
     ShowWindow(owner, SW_SHOW);
     SetForegroundWindow(owner);
+    /* open submenus as soon as the pointer is on their entry */
+    SystemParametersInfoA(SPI_GETMENUSHOWDELAY, 0, &delay, 0);
+    SystemParametersInfoA(SPI_SETMENUSHOWDELAY, 0, NULL, 0);
 
     for (test = 0; test < (int)(sizeof(tests) / sizeof(tests[0])); test++)
     {
@@ -106,6 +110,7 @@ int main(void)
         printf("%-4s %s: pointer on entry %d, selected %d\n", selected == last ? "ok" : "FAIL", tests[test].name, last, selected);
         if (selected != last) failures++;
     }
+    SystemParametersInfoA(SPI_SETMENUSHOWDELAY, delay, NULL, 0);
     printf("%d failures\n", failures);
     return failures != 0;
 }
