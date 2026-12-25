@@ -1,0 +1,700 @@
+Subject: comctl32, user32: Select items and text of combo boxes as Windows does.
+
+All measured on Windows 11, with user32 and comctl32 version 6:
+
+- All the text is selected whenever the focus comes in, also by a click into the
+  text, and nothing when it leaves. Before, only the first time.
+- Typed text never chooses an item, also with the list open. Before, the first
+  character after choosing an item was ignored, so the old item stayed chosen.
+- The pointer marks items of the open list without choosing them. When the list
+  closes, the last item chosen with the keys or by the program comes back. Enter
+  and F4 choose the marked item and send CBN_SELCHANGE. Before, Escape or losing
+  the focus left the marked item chosen without telling the parent, and a click
+  beside the list brought back the item from when the list was opened, even if
+  another one had been chosen with the keys or other text typed since.
+- F4, Alt+Up and Alt+Down accept the item: CBN_SELENDOK.
+- Keys that change nothing, e.g. Down at the last item, send no CBN_SELCHANGE.
+
+Different from Windows on purpose: when the list closes after typing, the text
+stays as typed. Windows empties it (Enter, F4) or completes it to the first item
+that matches, while CB_GETCURSEL returns the item from before.
+
+diff --git a/dlls/comctl32/comctl32.h b/dlls/comctl32/comctl32.h
+--- a/dlls/comctl32/comctl32.h
++++ b/dlls/comctl32/comctl32.h
+@@ -140,7 +140,6 @@
+     CBF_HOT          = 0x0800,
+     CBF_NOEDITNOTIFY = 0x1000,
+     CBF_NOLBSELECT   = 0x2000, /* do not change current selection */
+-    CBF_BEENFOCUSED  = 0x4000, /* has it ever had focus           */
+     CBF_EUI          = 0x8000,
+ };
+ 
+diff --git a/dlls/comctl32/tests/combo.c b/dlls/comctl32/tests/combo.c
+--- a/dlls/comctl32/tests/combo.c
++++ b/dlls/comctl32/tests/combo.c
+@@ -1242,20 +1242,20 @@
+ 
+     SendMessageA(hCombo, WM_SETFOCUS, 0, (LPARAM)hEdit);
+     ok(setsel_start == 0, "Unexpected EM_SETSEL start value; got %ld\n", setsel_start);
+-    todo_wine ok(setsel_end == INT_MAX, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
++    ok(setsel_end == INT_MAX, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
+     ok(hCBN_SetFocus == hCombo, "Wrong handle set by CBN_SETFOCUS; got %p\n", hCBN_SetFocus);
+     ok(GetFocus() == hEdit, "hEdit should have keyboard focus\n");
+ 
+     SendMessageA(hMainWnd, WM_NEXTDLGCTL, (WPARAM)hButton, TRUE);
+     ok(setsel_start == 0, "Unexpected EM_SETSEL start value; got %ld\n", setsel_start);
+-    todo_wine ok(setsel_end == 0, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
++    ok(setsel_end == 0, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
+     ok(hCBN_KillFocus == hCombo, "Wrong handle set by CBN_KILLFOCUS; got %p\n", hCBN_KillFocus);
+     ok(GetFocus() == hButton, "hButton should have keyboard focus\n");
+ 
+     SendMessageA(hCombo, WM_SETTEXT, 0, (LPARAM)wine_test);
+     SendMessageA(hMainWnd, WM_NEXTDLGCTL, (WPARAM)hCombo, TRUE);
+     ok(setsel_start == 0, "Unexpected EM_SETSEL start value; got %ld\n", setsel_start);
+-    todo_wine ok(setsel_end == INT_MAX, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
++    ok(setsel_end == INT_MAX, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
+     ok(hCBN_SetFocus == hCombo, "Wrong handle set by CBN_SETFOCUS; got %p\n", hCBN_SetFocus);
+     ok(GetFocus() == hEdit, "hEdit should have keyboard focus\n");
+     SendMessageA(hCombo, WM_GETTEXT, sizeof(buffer), (LPARAM)buffer);
+@@ -1263,7 +1263,7 @@
+ 
+     SendMessageA(hMainWnd, WM_NEXTDLGCTL, (WPARAM)hButton, TRUE);
+     ok(setsel_start == 0, "Unexpected EM_SETSEL start value; got %ld\n", setsel_start);
+-    todo_wine ok(setsel_end == 0, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
++    ok(setsel_end == 0, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
+     ok(hCBN_KillFocus == hCombo, "Wrong handle set by CBN_KILLFOCUS; got %p\n", hCBN_KillFocus);
+     ok(GetFocus() == hButton, "hButton should have keyboard focus\n");
+     len = SendMessageA(hCombo, CB_GETEDITSEL, 0, 0);
+diff --git a/dlls/comctl32_v6/combo.c b/dlls/comctl32_v6/combo.c
+--- a/dlls/comctl32_v6/combo.c
++++ b/dlls/comctl32_v6/combo.c
+@@ -1011,6 +1011,8 @@
+       SetCapture(lphc->hWndLBox);
+ }
+ 
++static LRESULT COMBO_Command( LPHEADCOMBO lphc, WPARAM wParam, HWND hWnd );
++
+ /***********************************************************************
+  *           CBRollUp
+  *
+@@ -1024,6 +1026,19 @@
+ 	 lphc->self, ok, (INT)(lphc->wState & CBF_DROPPED));
+ 
+    CB_NOTIFY( lphc, (ok) ? CBN_SELENDOK : CBN_SELENDCANCEL );
++
++   /* The pointer marks items without choosing them. Accepting such an item works like a click on it,
++    * otherwise the last item chosen with the keys or by the program comes back. */
++   if( IsWindow( hWnd ) && (lphc->wState & CBF_DROPPED) && CB_GETTYPE(lphc) != CBS_SIMPLE &&
++       SendMessageW( lphc->hWndLBox, LB_GETCURSEL, 0, 0 ) != lphc->droppedIndex )
++   {
++       if( ok )
++       {
++           COMBO_Command( lphc, MAKEWPARAM( 0, LBN_SELCHANGE ), lphc->hWndLBox );
++           return;
++       }
++       SendMessageW( lphc->hWndLBox, LB_SETCURSEL, lphc->droppedIndex, 0 );
++   }
+ 
+    if( IsWindow( hWnd ) && CB_GETTYPE(lphc) != CBS_SIMPLE )
+    {
+@@ -1102,6 +1117,10 @@
+        if( CB_GETTYPE(lphc) == CBS_DROPDOWNLIST )
+            SendMessageW(lphc->hWndLBox, LB_CARETON, 0, 0);
+ 
++       /* All the text is selected whenever the focus comes in, also by a click into the text. */
++       if( lphc->wState & CBF_EDIT )
++           SendMessageW(lphc->hWndEdit, EM_SETSEL, 0, MAXLONG);
++
+        /* This is wrong. Message sequences seem to indicate that this
+           is set *after* the notify. */
+        /* lphc->wState |= CBF_FOCUSED;  */
+@@ -1128,6 +1147,8 @@
+        {
+            if( CB_GETTYPE(lphc) == CBS_DROPDOWNLIST )
+                SendMessageW(lphc->hWndLBox, LB_CARETOFF, 0, 0);
++           if( lphc->wState & CBF_EDIT )
++               SendMessageW(lphc->hWndEdit, EM_SETSEL, 0, 0);
+ 
+ 	   lphc->wState &= ~CBF_FOCUSED;
+ 
+@@ -1186,7 +1207,8 @@
+ 		}
+ 		else
+ 		{
+-		  CBUpdateLBox( lphc, lphc->wState & CBF_DROPPED );
++		  /* Typed text never chooses an item, the list only moves to the first match. */
++		  CBUpdateLBox( lphc, FALSE );
+ 		}
+ 
+ 	        if (!(lphc->wState & CBF_NOEDITNOTIFY))
+@@ -1218,6 +1240,8 @@
+ 	   case LBN_SELCANCEL:
+ 
+                 TRACE("[%p]: lbox selection change [%x]\n", lphc->self, lphc->wState );
++
++                lphc->droppedIndex = SendMessageW( lphc->hWndLBox, LB_GETCURSEL, 0, 0 );
+ 
+                 /* do not roll up if selection is being tracked
+                  * by arrow keys in the dropdown listbox */
+@@ -1234,6 +1258,8 @@
+ 		   if( lphc->wState & CBF_EDIT )
+ 		       lphc->wState |= CBF_NOLBSELECT;
+ 		   CBPaintText( lphc, NULL );
++		   /* the edit field doesn't report this change: don't ignore the next one */
++		   lphc->wState &= ~CBF_NOLBSELECT;
+ 		}
+                 break;
+ 
+@@ -1757,15 +1783,7 @@
+ 
+     case WM_SETFOCUS:
+         if (lphc->wState & CBF_EDIT)
+-        {
+             SetFocus( lphc->hWndEdit );
+-            /* The first time focus is received, select all the text */
+-            if (!(lphc->wState & CBF_BEENFOCUSED))
+-            {
+-                SendMessageW(lphc->hWndEdit, EM_SETSEL, 0, -1);
+-                lphc->wState |= CBF_BEENFOCUSED;
+-            }
+-        }
+         else
+             COMBO_SetFocus( lphc );
+         return  TRUE;
+@@ -1840,7 +1858,7 @@
+     case WM_SYSKEYDOWN:
+         if ( KEYDATA_ALT & HIWORD(lParam) )
+             if( wParam == VK_UP || wParam == VK_DOWN )
+-                COMBO_FlipListbox( lphc, FALSE, FALSE );
++                COMBO_FlipListbox( lphc, TRUE, FALSE );
+         return  0;
+ 
+     case WM_KEYDOWN:
+@@ -1852,7 +1870,7 @@
+         }
+         else if ((wParam == VK_F4) && !(lphc->wState & CBF_EUI))
+         {
+-            COMBO_FlipListbox( lphc, FALSE, FALSE );
++            COMBO_FlipListbox( lphc, TRUE, FALSE );
+             return TRUE;
+         }
+         /* fall through */
+diff --git a/dlls/comctl32_v6/edit.c b/dlls/comctl32_v6/edit.c
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -3457,7 +3457,7 @@
+  *	The caret position has been set on the WM_LBUTTONDOWN message
+  *
+  */
+-static LRESULT EDIT_WM_LButtonDblClk(EDITSTATE *es)
++static LRESULT EDIT_WM_LButtonDblClk(EDITSTATE *es, INT x, INT y)
+ {
+ 	INT s;
+ 	INT e = es->selection_end;
+@@ -3467,6 +3467,15 @@
+ 
+ 	SetCapture(es->hwndSelf);
+ 	es->bCaptureState = TRUE;
++
++	/* The first click may have selected all the text of a combo box instead of setting the cursor. */
++	if (es->hwndListBox)
++	{
++	    BOOL after_wrap;
++
++	    EDIT_ConfinePoint(es, &x, &y);
++	    e = EDIT_CharFromPos(es, x, y, &after_wrap);
++	}
+ 
+ 	l = EDIT_EM_LineFromChar(es, e);
+ 	li = EDIT_EM_LineIndex(es, l);
+@@ -3488,6 +3497,13 @@
+ {
+ 	INT e;
+ 	BOOL after_wrap;
++
++	/* In a combo box, the press that brings the focus selects all the text and doesn't start a drag. */
++	if (es->hwndListBox && !(es->flags & EF_FOCUSED))
++	{
++	    SetFocus(es->hwndSelf);
++	    return 0;
++	}
+ 
+ 	SetCapture(es->hwndSelf);
+ 	es->bCaptureState = TRUE;
+@@ -4859,7 +4875,7 @@
+         break;
+ 
+     case WM_LBUTTONDBLCLK:
+-        result = EDIT_WM_LButtonDblClk(es);
++        result = EDIT_WM_LButtonDblClk(es, (short)LOWORD(lParam), (short)HIWORD(lParam));
+         break;
+ 
+     case WM_LBUTTONDOWN:
+diff --git a/dlls/comctl32_v6/listbox.c b/dlls/comctl32_v6/listbox.c
+--- a/dlls/comctl32_v6/listbox.c
++++ b/dlls/comctl32_v6/listbox.c
+@@ -1543,6 +1543,11 @@
+     return LB_OKAY;
+ }
+ 
++/* The list of a combo box: this item stays chosen when the list closes, whatever the pointer passes over. */
++static void remember_combo_item( LB_DESCR *descr )
++{
++    if (descr->lphc) descr->lphc->droppedIndex = descr->selected_item;
++}
+ 
+ /***********************************************************************
+  *           LISTBOX_MoveCaret
+@@ -1647,6 +1652,7 @@
+     }
+     else
+     {
++        if (descr->lphc && index <= descr->lphc->droppedIndex) descr->lphc->droppedIndex++;
+         if (index <= descr->selected_item)
+         {
+             descr->selected_item++;
+@@ -1754,6 +1760,11 @@
+         LISTBOX_SetTopItem( descr, 0, TRUE );
+ 
+     /* Move selection and focused item */
++    if (descr->lphc)
++    {
++        if (index == descr->lphc->droppedIndex) descr->lphc->droppedIndex = -1;
++        else if (index < descr->lphc->droppedIndex) descr->lphc->droppedIndex--;
++    }
+     if (!IS_MULTISELECT(descr))
+     {
+         if (index == descr->selected_item)
+@@ -2209,7 +2220,6 @@
+        /* MousePos is in client, resume normal processing */
+         if (msg == WM_LBUTTONDOWN)
+         {
+-           descr->lphc->droppedIndex = descr->nb_items ? descr->selected_item : -1;
+            return LISTBOX_HandleLButtonDown( descr, keys, x, y);
+         }
+         else if (descr->style & LBS_NOTIFY)
+@@ -2229,8 +2239,6 @@
+ 
+         if(!PtInRect(&screenRect, screenMousePos))
+         {
+-            LISTBOX_SetCaretIndex( descr, descr->lphc->droppedIndex, FALSE );
+-            LISTBOX_SetSelection( descr, descr->lphc->droppedIndex, FALSE, FALSE );
+             COMBO_FlipListbox( descr->lphc, FALSE, FALSE );
+         }
+         else
+@@ -2394,10 +2402,13 @@
+  */
+ static LRESULT LISTBOX_HandleKeyDown( LB_DESCR *descr, DWORD key )
+ {
+-    INT caret = -1;
++    INT caret = -1, old_selected = descr->selected_item;
+     BOOL bForceSelection = TRUE; /* select item pointed to by focus_item */
+     if ((IS_MULTISELECT(descr)) || (descr->selected_item == descr->focus_item))
+         bForceSelection = FALSE; /* only for single select list */
++
++    /* the pointer may have marked an item of the open list without choosing it */
++    if (descr->lphc && (descr->lphc->wState & CBF_DROPPED)) old_selected = descr->lphc->droppedIndex;
+ 
+     if (descr->style & LBS_WANTKEYBOARDINPUT)
+     {
+@@ -2486,7 +2497,9 @@
+             descr->selected_item = caret;
+         else
+             LISTBOX_SetSelection( descr, caret, TRUE, FALSE);
+-        if (descr->style & LBS_NOTIFY)
++        remember_combo_item( descr );
++        /* the list of a combo box doesn't report a key that changes nothing */
++        if ((descr->style & LBS_NOTIFY) && !(descr->lphc && descr->selected_item == old_selected))
+         {
+             if (descr->lphc && IsWindowVisible( descr->self ))
+             {
+@@ -2525,6 +2538,7 @@
+         if ((!IS_MULTISELECT(descr)) && descr->selected_item == -1)
+            LISTBOX_SetSelection( descr, caret, TRUE, FALSE);
+         LISTBOX_MoveCaret( descr, caret, TRUE );
++        remember_combo_item( descr );
+         if ((descr->style & LBS_NOTIFY) && descr->nb_items)
+             SEND_NOTIFICATION( descr, LBN_SELCHANGE );
+     }
+@@ -2665,6 +2679,7 @@
+     {
+     case LB_RESETCONTENT:
+         LISTBOX_ResetContent( descr );
++        remember_combo_item( descr );
+         LISTBOX_UpdateScroll( descr );
+         InvalidateRect( descr->self, NULL, TRUE );
+         return 0;
+@@ -2827,6 +2842,7 @@
+         {
+             LISTBOX_MoveCaret( descr, index, TRUE );
+             LISTBOX_SetSelection( descr, index, TRUE, FALSE );
++            remember_combo_item( descr );
+         }
+         return index;
+     }
+@@ -2850,6 +2866,7 @@
+         if (IS_MULTISELECT(descr)) return LB_ERR;
+         LISTBOX_SetCaretIndex( descr, wParam, TRUE );
+         ret = LISTBOX_SetSelection( descr, wParam, TRUE, FALSE );
++        remember_combo_item( descr );
+ 	if (ret != LB_ERR) ret = descr->selected_item;
+ 	return ret;
+ 
+@@ -3078,7 +3095,7 @@
+                 ( (lphc->wState & CBF_EUI) && !(lphc->wState & CBF_DROPPED)
+                   && (wParam == VK_DOWN || wParam == VK_UP)) )
+             {
+-                COMBO_FlipListbox( lphc, FALSE, FALSE );
++                COMBO_FlipListbox( lphc, TRUE, FALSE );
+                 return 0;
+             }
+         }
+diff --git a/dlls/user32/combo.c b/dlls/user32/combo.c
+--- a/dlls/user32/combo.c
++++ b/dlls/user32/combo.c
+@@ -997,6 +997,8 @@
+       NtUserSetCapture(lphc->hWndLBox);
+ }
+ 
++static LRESULT COMBO_Command( LPHEADCOMBO lphc, WPARAM wParam, HWND hWnd );
++
+ /***********************************************************************
+  *           CBRollUp
+  *
+@@ -1010,6 +1012,19 @@
+ 	 lphc->self, ok, (INT)(lphc->wState & CBF_DROPPED));
+ 
+    CB_NOTIFY( lphc, (ok) ? CBN_SELENDOK : CBN_SELENDCANCEL );
++
++   /* The pointer marks items without choosing them. Accepting such an item works like a click on it,
++    * otherwise the last item chosen with the keys or by the program comes back. */
++   if( IsWindow( hWnd ) && (lphc->wState & CBF_DROPPED) && CB_GETTYPE(lphc) != CBS_SIMPLE &&
++       SendMessageW( lphc->hWndLBox, LB_GETCURSEL, 0, 0 ) != lphc->droppedIndex )
++   {
++       if( ok )
++       {
++           COMBO_Command( lphc, MAKEWPARAM( 0, LBN_SELCHANGE ), lphc->hWndLBox );
++           return;
++       }
++       SendMessageW( lphc->hWndLBox, LB_SETCURSEL, lphc->droppedIndex, 0 );
++   }
+ 
+    if( IsWindow( hWnd ) && CB_GETTYPE(lphc) != CBS_SIMPLE )
+    {
+@@ -1088,6 +1103,10 @@
+        if( CB_GETTYPE(lphc) == CBS_DROPDOWNLIST )
+            SendMessageW(lphc->hWndLBox, LB_CARETON, 0, 0);
+ 
++       /* All the text is selected whenever the focus comes in, also by a click into the text. */
++       if( lphc->wState & CBF_EDIT )
++           SendMessageW(lphc->hWndEdit, EM_SETSEL, 0, MAXLONG);
++
+        /* This is wrong. Message sequences seem to indicate that this
+           is set *after* the notify. */
+        /* lphc->wState |= CBF_FOCUSED;  */
+@@ -1114,6 +1133,8 @@
+        {
+            if( CB_GETTYPE(lphc) == CBS_DROPDOWNLIST )
+                SendMessageW(lphc->hWndLBox, LB_CARETOFF, 0, 0);
++           if( lphc->wState & CBF_EDIT )
++               SendMessageW(lphc->hWndEdit, EM_SETSEL, 0, 0);
+ 
+  	   lphc->wState &= ~CBF_FOCUSED;
+ 
+@@ -1131,6 +1152,9 @@
+  */
+ static LRESULT COMBO_Command( LPHEADCOMBO lphc, WPARAM wParam, HWND hWnd )
+ {
++   HWND self = lphc->self;
++   BOOL update = FALSE;
++
+    if ( lphc->wState & CBF_EDIT && lphc->hWndEdit == hWnd )
+    {
+        /* ">> 8" makes gcc generate jump-table instead of cmp ladder */
+@@ -1172,11 +1196,15 @@
+ 		}
+ 		else
+ 		{
+-		  CBUpdateLBox( lphc, lphc->wState & CBF_DROPPED );
++		  update = TRUE;
+ 		}
+ 
+ 	        if (!(lphc->wState & CBF_NOEDITNOTIFY))
+ 		  CB_NOTIFY( lphc, CBN_EDITCHANGE );
++
++		/* Typed text never chooses an item, the list only moves to the first match.
++		 * Unlike in comctl32 version 6, the parent still sees the old item above. */
++		if (update && IsWindow( self )) CBUpdateLBox( lphc, FALSE );
+ 		break;
+ 
+ 	   case (EN_UPDATE >> 8):
+@@ -1204,6 +1232,8 @@
+ 	   case LBN_SELCANCEL:
+ 
+                 TRACE("[%p]: lbox selection change [%x]\n", lphc->self, lphc->wState );
++
++                lphc->droppedIndex = SendMessageW( lphc->hWndLBox, LB_GETCURSEL, 0, 0 );
+ 
+                 /* do not roll up if selection is being tracked
+                  * by arrow keys in the dropdown listbox */
+@@ -1220,6 +1250,8 @@
+ 		   if( lphc->wState & CBF_EDIT )
+ 		       lphc->wState |= CBF_NOLBSELECT;
+ 		   CBPaintText( lphc, NULL );
++		   /* the edit field doesn't report this change: don't ignore the next one */
++		   lphc->wState &= ~CBF_NOLBSELECT;
+ 		}
+                 break;
+ 
+@@ -1773,14 +1805,8 @@
+ 	case WM_GETFONT:
+ 		return  (LRESULT)lphc->hFont;
+ 	case WM_SETFOCUS:
+-               if( lphc->wState & CBF_EDIT ) {
++               if( lphc->wState & CBF_EDIT )
+                    NtUserSetFocus( lphc->hWndEdit );
+-                   /* The first time focus is received, select all the text */
+-                   if( !(lphc->wState & CBF_BEENFOCUSED) ) {
+-                       SendMessageW(lphc->hWndEdit, EM_SETSEL, 0, -1);
+-                       lphc->wState |= CBF_BEENFOCUSED;
+-                   }
+-               }
+ 		else
+ 		    COMBO_SetFocus( lphc );
+ 		return  TRUE;
+@@ -1853,7 +1879,7 @@
+ 	case WM_SYSKEYDOWN:
+ 		if( KEYDATA_ALT & HIWORD(lParam) )
+ 		    if( wParam == VK_UP || wParam == VK_DOWN )
+-			COMBO_FlipListbox( lphc, FALSE, FALSE );
++			COMBO_FlipListbox( lphc, TRUE, FALSE );
+                 return  0;
+ 
+ 	case WM_KEYDOWN:
+@@ -1865,7 +1891,7 @@
+ 		}
+                else if ((wParam == VK_F4) && !(lphc->wState & CBF_EUI))
+                {
+-                  COMBO_FlipListbox( lphc, FALSE, FALSE );
++                  COMBO_FlipListbox( lphc, TRUE, FALSE );
+                   return TRUE;
+                }
+                /* fall through */
+diff --git a/dlls/user32/controls.h b/dlls/user32/controls.h
+--- a/dlls/user32/controls.h
++++ b/dlls/user32/controls.h
+@@ -111,7 +111,6 @@
+ #define CBF_SELCHANGE           0x0400
+ #define CBF_NOEDITNOTIFY        0x1000
+ #define CBF_NOLBSELECT          0x2000  /* do not change current selection */
+-#define CBF_BEENFOCUSED         0x4000  /* has it ever had focus           */
+ #define CBF_EUI                 0x8000
+ 
+ /* combo state struct */
+diff --git a/dlls/user32/edit.c b/dlls/user32/edit.c
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -3610,7 +3610,7 @@
+  *	The caret position has been set on the WM_LBUTTONDOWN message
+  *
+  */
+-static LRESULT EDIT_WM_LButtonDblClk(EDITSTATE *es)
++static LRESULT EDIT_WM_LButtonDblClk(EDITSTATE *es, INT x, INT y)
+ {
+ 	INT s;
+ 	INT e = es->selection_end;
+@@ -3620,6 +3620,15 @@
+ 
+ 	NtUserSetCapture(es->hwndSelf);
+ 	es->bCaptureState = TRUE;
++
++	/* The first click may have selected all the text of a combo box instead of setting the cursor. */
++	if (es->hwndListBox)
++	{
++	    BOOL after_wrap;
++
++	    EDIT_ConfinePoint(es, &x, &y);
++	    e = EDIT_CharFromPos(es, x, y, &after_wrap);
++	}
+ 
+ 	l = EDIT_EM_LineFromChar(es, e);
+ 	li = EDIT_EM_LineIndex(es, l);
+@@ -3641,6 +3650,13 @@
+ {
+ 	INT e;
+ 	BOOL after_wrap;
++
++	/* In a combo box, the press that brings the focus selects all the text and doesn't start a drag. */
++	if (es->hwndListBox && !(es->flags & EF_FOCUSED))
++	{
++	    NtUserSetFocus(es->hwndSelf);
++	    return 0;
++	}
+ 
+ 	NtUserSetCapture(es->hwndSelf);
+ 	es->bCaptureState = TRUE;
+@@ -5016,7 +5032,7 @@
+ 		break;
+ 
+ 	case WM_LBUTTONDBLCLK:
+-		result = EDIT_WM_LButtonDblClk(es);
++		result = EDIT_WM_LButtonDblClk(es, (short)LOWORD(lParam), (short)HIWORD(lParam));
+ 		break;
+ 
+ 	case WM_LBUTTONDOWN:
+diff --git a/dlls/user32/listbox.c b/dlls/user32/listbox.c
+--- a/dlls/user32/listbox.c
++++ b/dlls/user32/listbox.c
+@@ -1567,6 +1567,11 @@
+     return LB_OKAY;
+ }
+ 
++/* The list of a combo box: this item stays chosen when the list closes, whatever the pointer passes over. */
++static void remember_combo_item( LB_DESCR *descr )
++{
++    if (descr->lphc) descr->lphc->droppedIndex = descr->selected_item;
++}
+ 
+ /***********************************************************************
+  *           LISTBOX_MoveCaret
+@@ -1673,6 +1678,7 @@
+     }
+     else
+     {
++        if (descr->lphc && index <= descr->lphc->droppedIndex) descr->lphc->droppedIndex++;
+         if (index <= descr->selected_item)
+         {
+             descr->selected_item++;
+@@ -1778,6 +1784,11 @@
+         LISTBOX_SetTopItem( descr, 0, TRUE );
+ 
+     /* Move selection and focused item */
++    if (descr->lphc)
++    {
++        if (index == descr->lphc->droppedIndex) descr->lphc->droppedIndex = -1;
++        else if (index < descr->lphc->droppedIndex) descr->lphc->droppedIndex--;
++    }
+     if (!IS_MULTISELECT(descr))
+     {
+         if (index == descr->selected_item)
+@@ -2238,7 +2249,6 @@
+        /* MousePos is in client, resume normal processing */
+         if (msg == WM_LBUTTONDOWN)
+         {
+-           descr->lphc->droppedIndex = descr->nb_items ? descr->selected_item : -1;
+            return LISTBOX_HandleLButtonDown( descr, keys, x, y);
+         }
+         else if (descr->style & LBS_NOTIFY)
+@@ -2258,8 +2268,6 @@
+ 
+         if(!PtInRect(&screenRect, screenMousePos))
+         {
+-            LISTBOX_SetCaretIndex( descr, descr->lphc->droppedIndex, FALSE );
+-            LISTBOX_SetSelection( descr, descr->lphc->droppedIndex, FALSE, FALSE );
+             COMBO_FlipListbox( descr->lphc, FALSE, FALSE );
+         }
+         else
+@@ -2423,10 +2431,13 @@
+  */
+ static LRESULT LISTBOX_HandleKeyDown( LB_DESCR *descr, DWORD key )
+ {
+-    INT caret = -1;
++    INT caret = -1, old_selected = descr->selected_item;
+     BOOL bForceSelection = TRUE; /* select item pointed to by focus_item */
+     if ((IS_MULTISELECT(descr)) || (descr->selected_item == descr->focus_item))
+         bForceSelection = FALSE; /* only for single select list */
++
++    /* the pointer may have marked an item of the open list without choosing it */
++    if (descr->lphc && (descr->lphc->wState & CBF_DROPPED)) old_selected = descr->lphc->droppedIndex;
+ 
+     if (descr->style & LBS_WANTKEYBOARDINPUT)
+     {
+@@ -2515,7 +2526,9 @@
+             descr->selected_item = caret;
+         else
+             LISTBOX_SetSelection( descr, caret, TRUE, FALSE);
+-        if (descr->style & LBS_NOTIFY)
++        remember_combo_item( descr );
++        /* the list of a combo box doesn't report a key that changes nothing */
++        if ((descr->style & LBS_NOTIFY) && !(descr->lphc && descr->selected_item == old_selected))
+         {
+             if (descr->lphc && IsWindowVisible( descr->self ))
+             {
+@@ -2554,6 +2567,7 @@
+         if ((!IS_MULTISELECT(descr)) && descr->selected_item == -1)
+            LISTBOX_SetSelection( descr, caret, TRUE, FALSE);
+         LISTBOX_MoveCaret( descr, caret, TRUE );
++        remember_combo_item( descr );
+         if ((descr->style & LBS_NOTIFY) && descr->nb_items)
+             SEND_NOTIFICATION( descr, LBN_SELCHANGE );
+     }
+@@ -2695,6 +2709,7 @@
+     {
+     case LB_RESETCONTENT:
+         LISTBOX_ResetContent( descr );
++        remember_combo_item( descr );
+         LISTBOX_UpdateScroll( descr );
+         NtUserInvalidateRect( descr->self, NULL, TRUE );
+         return 0;
+@@ -2950,6 +2965,7 @@
+         {
+             LISTBOX_MoveCaret( descr, index, TRUE );
+             LISTBOX_SetSelection( descr, index, TRUE, FALSE );
++            remember_combo_item( descr );
+         }
+         return index;
+     }
+@@ -2973,6 +2989,7 @@
+         if (IS_MULTISELECT(descr)) return LB_ERR;
+         LISTBOX_SetCaretIndex( descr, wParam, TRUE );
+         ret = LISTBOX_SetSelection( descr, wParam, TRUE, FALSE );
++        remember_combo_item( descr );
+         if (ret != LB_ERR)
+         {
+             ret = descr->selected_item;
+@@ -3214,7 +3231,7 @@
+                 ( (lphc->wState & CBF_EUI) && !(lphc->wState & CBF_DROPPED)
+                   && (wParam == VK_DOWN || wParam == VK_UP)) )
+             {
+-                COMBO_FlipListbox( lphc, FALSE, FALSE );
++                COMBO_FlipListbox( lphc, TRUE, FALSE );
+                 return 0;
+             }
+         }
+diff --git a/dlls/user32/tests/combo.c b/dlls/user32/tests/combo.c
+--- a/dlls/user32/tests/combo.c
++++ b/dlls/user32/tests/combo.c
+@@ -626,20 +626,20 @@
+ 
+     SendMessageA(hCombo, WM_SETFOCUS, 0, (LPARAM)hEdit);
+     ok(setsel_start == 0, "Unexpected EM_SETSEL start value; got %ld\n", setsel_start);
+-    todo_wine ok(setsel_end == INT_MAX, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
++    ok(setsel_end == INT_MAX, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
+     ok(hCBN_SetFocus == hCombo, "Wrong handle set by CBN_SETFOCUS; got %p\n", hCBN_SetFocus);
+     ok(GetFocus() == hEdit, "hEdit should have keyboard focus\n");
+ 
+     SendMessageA(hMainWnd, WM_NEXTDLGCTL, (WPARAM)hButton, TRUE);
+     ok(setsel_start == 0, "Unexpected EM_SETSEL start value; got %ld\n", setsel_start);
+-    todo_wine ok(setsel_end == 0, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
++    ok(setsel_end == 0, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
+     ok(hCBN_KillFocus == hCombo, "Wrong handle set by CBN_KILLFOCUS; got %p\n", hCBN_KillFocus);
+     ok(GetFocus() == hButton, "hButton should have keyboard focus\n");
+ 
+     SendMessageA(hCombo, WM_SETTEXT, 0, (LPARAM)wine_test);
+     SendMessageA(hMainWnd, WM_NEXTDLGCTL, (WPARAM)hCombo, TRUE);
+     ok(setsel_start == 0, "Unexpected EM_SETSEL start value; got %ld\n", setsel_start);
+-    todo_wine ok(setsel_end == INT_MAX, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
++    ok(setsel_end == INT_MAX, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
+     ok(hCBN_SetFocus == hCombo, "Wrong handle set by CBN_SETFOCUS; got %p\n", hCBN_SetFocus);
+     ok(GetFocus() == hEdit, "hEdit should have keyboard focus\n");
+     SendMessageA(hCombo, WM_GETTEXT, sizeof(buffer), (LPARAM)buffer);
+@@ -647,7 +647,7 @@
+ 
+     SendMessageA(hMainWnd, WM_NEXTDLGCTL, (WPARAM)hButton, TRUE);
+     ok(setsel_start == 0, "Unexpected EM_SETSEL start value; got %ld\n", setsel_start);
+-    todo_wine ok(setsel_end == 0, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
++    ok(setsel_end == 0, "Unexpected EM_SETSEL end value; got %ld\n", setsel_end);
+     ok(hCBN_KillFocus == hCombo, "Wrong handle set by CBN_KILLFOCUS; got %p\n", hCBN_KillFocus);
+     ok(GetFocus() == hButton, "hButton should have keyboard focus\n");
+     len = SendMessageA(hCombo, CB_GETEDITSEL, 0, 0);
