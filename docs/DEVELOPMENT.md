@@ -129,7 +129,7 @@ renderer the test exercised.
    assembly work. Still to do: saving to the platform. The connector is not on the SP5.4 media: the platform
    installs it through the 3DEXPERIENCE Launcher (`lib/3dexperience.sh`). The Launcher's service has to be
    marked interactive (service `Type` 0x110), or its confirmation box stays on a hidden desktop.
-4. Everything else: add-ins, per-document windows, a broad bug check.
+4. Everything else: add-ins, a broad bug check.
 
 ## Open investigations
 
@@ -308,36 +308,26 @@ Further checks on 2026-12-22, all on the Intel laptop:
   The distortion comes from SOLIDWORKS' choice of rectangle, so Windows should look the same. Not a Wine
   bug as far as can be seen.
 
-### Keys in the drop-down lists of the Options dialog's Units grid
-
-A click on a Decimals cell in Document Properties > Units opens an in-place combo box. Its list is
-SOLIDWORKS' own window: an unowned popup (`Afx:...:800`, created with the desktop as parent) with a
-`ComboLBox` (no `LBS_COMBOBOX`) inside. Choosing with the mouse works. Down, Up and Esc do nothing.
-Hooks showed:
-- Wine delivers `WM_KEYDOWN` to the list, which has the focus.
-- SOLIDWORKS' message loop never dispatches it. Its main frame's `PreTranslateMessage` (MFC tries the
-  main window's accelerators for keys in windows outside it) turns Down into `WM_COMMAND` 0x18526 for
-  the main frame, and Esc into 0x1810e for the document window.
-- The main frame is disabled by the modal dialog. Wine's `TranslateAccelerator` still sends the
-  command to it, because it only checks for a disabled window when the command is a menu item.
-
-The commands run: three Down presses in the list rotated the model view behind the modal dialog.
-Wine's own comment in `translate_accelerator` lists "window is disabled" among the reasons for not
-sending `WM_COMMAND`, but the code applies it only to menu items. What Windows does here (no
-`WM_COMMAND` to a disabled window? returning FALSE so the list gets the key?) needs a Windows test
-before changing `TranslateAccelerator`. Microsoft's documentation lists a disabled window only
-among the cases in which `WM_INITMENU`/`WM_INITMENUPOPUP` are not sent, which is what Wine does.
-
 ### Menu bar shows a cropped second copy of the ribbon
 
 Not investigated. Probably a surface or invalidation bug (compare patch 0008).
 
-### Per-document windows
-
-On Windows, SOLIDWORKS has one Alt+Tab entry for all open documents, the same as here. An entry for each
-document would be an extra, see [#63](https://github.com/DavidsPaics/solidworks-linux/issues/63). Not started.
-
 ## Findings and techniques
+
+### Keys that look wrong but are the same on Windows
+
+SOLIDWORKS handles these keys itself. All of them were compared with SOLIDWORKS 2026 SP5.4 on Windows 11:
+- *Document Properties > Units*, list of a *Decimals* cell open: Down rotates the model behind the
+  dialog, Enter runs a command there, and Escape clears the selection. The list has the focus, but SOLIDWORKS'
+  message loop turns the keys into commands for the main frame before the list gets them.
+  `TranslateAccelerator` also sends such a command to a disabled window on Windows (`accel.c`).
+- A new Boss-Extrude page: Escape does nothing while the number box still has its first focus.
+- *End Condition* list on a page: Escape closes the whole page, not only the list.
+- Boss-Extrude, Enter for the second time: sometimes only a tooltip disappears.
+
+The check programs are in
+[`windows-checks/`](https://github.com/UnusefulCache/solidworks-linux/tree/assets/windows-checks) on the
+`assets` branch of the fork UnusefulCache/solidworks-linux.
 
 ### SOLIDWORKS CAM and its database
 
