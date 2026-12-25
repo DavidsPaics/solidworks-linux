@@ -1,0 +1,71 @@
+Subject: winex11: Show OpenGL views in child windows again after they were covered
+
+Without a compositing manager the X server discards the covered part of a window.
+The window surface was copied to it again, but it has no content for client
+surfaces, and the program does not get a WM_PAINT message.
+
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -436,8 +436,29 @@
+         client_surface_update_locked( surface );
+         if (surface->offscreen) hdc = NtUserGetDCEx( hwnd, 0, DCX_CACHE | DCX_USESTYLE );
+         surface->funcs->present( surface, hdc );
++        surface->presented = TRUE;
+         if (hdc) NtUserReleaseDC( hwnd, hdc );
+     }
++    pthread_mutex_unlock( &surfaces_lock );
++}
++
++/* present the last content of the offscreen surfaces again, after the host has discarded a part of the toplevel window */
++void restore_client_surfaces( HWND toplevel )
++{
++    struct client_surface *surface;
++    HDC hdc;
++
++    pthread_mutex_lock( &surfaces_lock );
++
++    LIST_FOR_EACH_ENTRY( surface, &client_surfaces, struct client_surface, entry )
++    {
++        if (surface->toplevel != toplevel || !surface->offscreen || !surface->presented) continue;
++        if (!(hdc = NtUserGetDCEx( surface->hwnd, 0, DCX_CACHE | DCX_USESTYLE ))) continue;
++        TRACE( "%s\n", debugstr_client_surface( surface ) );
++        surface->funcs->present( surface, hdc );
++        NtUserReleaseDC( surface->hwnd, hdc );
++    }
++
+     pthread_mutex_unlock( &surfaces_lock );
+ }
+ 
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -919,6 +919,10 @@
+     release_win_data( data );
+ 
+     NtUserExposeWindowSurface( hwnd, flags, &rect );
++
++    /* the window surface has no content for client surfaces in child windows */
++    if (!event->count && event->window != root_window && !is_desktop_composited( event->display ))
++        restore_client_surfaces( hwnd );
+     return TRUE;
+ }
+ 
+diff --git a/include/wine/gdi_driver.h b/include/wine/gdi_driver.h
+--- a/include/wine/gdi_driver.h
++++ b/include/wine/gdi_driver.h
+@@ -280,12 +280,14 @@
+     RECT                               virtual_rect;   /* virtual size and position in the toplevel ancestor, relative to its visible rect */
+     RECT                               monitor_rect;   /* raw physical size and position in the toplevel ancestor, relative to its visible rect */
+     BOOL                               raw;            /* use the raw physical position and size for the host client surface */
++    BOOL                               presented;      /* has content that can be presented again */
+ };
+ 
+ W32KAPI void *client_surface_create( const struct client_surface_funcs *funcs, HWND hwnd, int format, BOOL raw );
+ W32KAPI void client_surface_add_ref( struct client_surface *surface );
+ W32KAPI void client_surface_release( struct client_surface *surface );
+ W32KAPI void client_surface_present( struct client_surface *surface );
++W32KAPI void restore_client_surfaces( HWND toplevel );
+ W32KAPI void update_client_surfaces( HWND hwnd );
+ W32KAPI void detach_client_surfaces( HWND hwnd );
+ 
