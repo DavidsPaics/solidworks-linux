@@ -79,6 +79,7 @@ Linux container.
 | The names in the tree of Appearances, Scenes, and Decals had gray boxes behind them | Patch 0150 |
 | On desktops without a compositor, menus and dialogs left copies of themselves in the model view | Patch 0151 |
 | Without a visible panel, dialogs couldn't be moved by their title bar while SOLIDWORKS was maximized (X11) | Patch 0152 |
+| The list of the *Appearances* button opened under the button's tooltip | Patches 0153, 0154 |
 | Open and Save did not accept Linux paths such as `/home/user/part.sldprt` | Patch 0120 |
 | The file dialog of DriveWorksXpress had an empty title bar | Patch 0112 |
 | Part Reviewer lost the pictures of its buttons after the first click | Patch 0113 |

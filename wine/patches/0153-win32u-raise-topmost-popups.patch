@@ -1,0 +1,18 @@
+Subject: win32u: Raise a topmost popup above the other popups of its topmost owner.
+
+With HWND_TOP it was placed directly above the owner, so below every window that was already there. A menu that a
+topmost toolbar opened stayed behind the tooltip of its button, and clicking such a window didn't raise it.
+
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -4164,6 +4164,9 @@
+ 
+                 if (list[i] == owner)
+                 {
++                    /* a topmost popup also goes above the other windows over its topmost owner */
++                    if (topmost && after == HWND_TOP &&
++                        (get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_TOPMOST)) break;
+                     if (i > 0) after = list[i-1];
+                     else after = topmost ? HWND_TOPMOST : HWND_TOP;
+                     break;
