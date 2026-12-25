@@ -1,0 +1,32 @@
+Subject: uxtheme: Report the color scheme of our theme as NormalColor
+
+Windows calls the color scheme of Aero "NormalColor". WPF looks for its styles by
+this name, and uses its Windows 95 look if it finds none.
+
+diff --git a/dlls/uxtheme/msstyles.c b/dlls/uxtheme/msstyles.c
+--- a/dlls/uxtheme/msstyles.c
++++ b/dlls/uxtheme/msstyles.c
+@@ -83,6 +83,7 @@
+     LPWSTR pszSizes;
+     LPWSTR pszSelectedSize = NULL;
+     LPWSTR tmp;
++    static WCHAR normal_color[] = L"NormalColor\0";
+ 
+     TRACE("Opening %s\n", debugstr_w(lpThemeFile));
+ 
+@@ -118,6 +119,15 @@
+         goto invalid_theme;
+     }
+     pszColors = LoadResource(hTheme, hrsc);
++
++    /* Windows calls the color scheme of Aero "NormalColor", our theme and the
++     * registry call it "Blue". WPF looks for its styles by this name, and uses
++     * its Windows 95 look if it finds none. */
++    if(!lstrcmpW(pszColors, L"Blue") && !pszColors[5])
++    {
++        if(pszColorName && !lstrcmpiW(pszColorName, pszColors)) pszColorName = NULL;
++        pszColors = normal_color;
++    }
+ 
+     if(!(hrsc = FindResourceW(hTheme, MAKEINTRESOURCEW(1), L"SIZENAMES"))) {
+         TRACE("Size names resource not found\n");
