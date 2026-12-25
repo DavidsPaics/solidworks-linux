@@ -1,0 +1,326 @@
+Subject: win32u: Wait for the menu show delay before switching submenus.
+
+When the mouse moves to another item, Windows selects it at once, but closes
+the open submenu and opens the next one after SPI_GETMENUSHOWDELAY. The time
+for closing starts when the mouse leaves the item with the open submenu. If
+the mouse gets into that submenu in time, it stays open, and its item is
+selected again. Clicks and keys don't wait. Menu bars switch at once.
+
+Unlike Windows, don't close the submenu if the mouse comes back to its item.
+
+diff --git a/dlls/win32u/menu.c b/dlls/win32u/menu.c
+--- a/dlls/win32u/menu.c
++++ b/dlls/win32u/menu.c
+@@ -102,6 +102,10 @@
+     HMENU  hTopMenu;     /* initial menu */
+     HWND   hOwnerWnd;    /* where notifications are sent */
+     POINT  pt;
++    HMENU  hHideMenu;    /* the mouse has left the item of this menu whose submenu is open */
++    DWORD  hide_time;    /* when to close that submenu */
++    HMENU  hShowMenu;    /* the mouse has selected an item of this menu */
++    DWORD  show_time;    /* when to open its submenu */
+ } MTRACKER;
+ 
+ /* The keys of a menu loop go through the window of the menu, which finds the loop here */
+@@ -760,6 +764,17 @@
+ 
+ static void update_shown_popup( HMENU handle, UINT index );
+ static void hide_sub_popups( HWND owner, HMENU hmenu, BOOL send_select, UINT flags );
++static HMENU get_sub_popup( HMENU hmenu );
++
++/* item whose submenu is open; while the mouse moves, another item can be selected already */
++static UINT get_open_item( const struct menu *menu )
++{
++    UINT i;
++
++    for (i = 0; i < menu->nItems; i++)
++        if ((menu->items[i].fType & MF_POPUP) && (menu->items[i].fState & MF_MOUSESELECT)) return i;
++    return NO_SELECTED_ITEM;
++}
+ 
+ /*******************************************************************
+  *           NtUserCheckMenuItem    (win32u.@)
+@@ -3232,12 +3247,16 @@
+     if (!(menu = unsafe_menu_ptr( hmenu ))) return FALSE;
+     if (menu->FocusedItem != NO_SELECTED_ITEM)
+     {
+-        menu->items[menu->FocusedItem].fState &= ~(MF_HILITE|MF_MOUSESELECT);
++        menu->items[menu->FocusedItem].fState &= ~MF_HILITE;
+         menu->FocusedItem = NO_SELECTED_ITEM;
+     }
+ 
+     menu->nScrollPos = 0;
+-    for (i = 0; i < menu->nItems; i++) menu->items[i].measured = FALSE;
++    for (i = 0; i < menu->nItems; i++)
++    {
++        menu->items[i].fState &= ~MF_MOUSESELECT;
++        menu->items[i].measured = FALSE;
++    }
+ 
+     /* FIXME: should use item rect */
+     SetRect( &rect, x, y, x, y );
+@@ -3356,7 +3375,7 @@
+     /* Clear previous highlighted item */
+     if (menu->FocusedItem != NO_SELECTED_ITEM)
+     {
+-        menu->items[menu->FocusedItem].fState &= ~(MF_HILITE|MF_MOUSESELECT);
++        menu->items[menu->FocusedItem].fState &= ~MF_HILITE;
+         draw_menu_item( menu->hWnd, menu, owner, hdc, &menu->items[menu->FocusedItem],
+                         !(menu->wFlags & MF_POPUP), ODA_SELECT );
+     }
+@@ -3446,11 +3465,10 @@
+         struct menu *submenu;
+         struct menu_item *item;
+         HMENU hsubmenu;
+-
+-        if (menu->FocusedItem == NO_SELECTED_ITEM) return;
+-
+-        item = &menu->items[menu->FocusedItem];
+-        if (!(item->fType & MF_POPUP) || !(item->fState & MF_MOUSESELECT)) return;
++        UINT pos;
++
++        if ((pos = get_open_item( menu )) == NO_SELECTED_ITEM) return;
++        item = &menu->items[pos];
+         item->fState &= ~MF_MOUSESELECT;
+         hsubmenu = item->hSubMenu;
+ 
+@@ -3699,6 +3717,8 @@
+  *
+  * Return TRUE if we can go on with menu tracking.
+  */
++static void switch_submenu( MTRACKER *pmt, HMENU handle, BOOL show, UINT flags );
++
+ static BOOL menu_button_down( MTRACKER *pmt, UINT message, HMENU pt_menu, UINT flags )
+ {
+     TRACE( "%p pt_menu=%p\n", pmt, pt_menu );
+@@ -3724,7 +3744,7 @@
+ 
+             /* If the popup menu is not already "popped" */
+             if (!(ptmenu->items[pos].fState & MF_MOUSESELECT))
+-                pmt->hCurrentMenu = show_sub_popup( pmt->hOwnerWnd, pt_menu, FALSE, flags );
++                switch_submenu( pmt, pt_menu, TRUE, flags );
+         }
+ 
+         /* A click on an item or anywhere on a popup keeps tracking going */
+@@ -3801,6 +3821,64 @@
+     if (call_end) NtUserEndMenu();
+ }
+ 
++static DWORD get_menu_show_delay(void)
++{
++    DWORD delay;
++
++    if (!NtUserSystemParametersInfo( SPI_GETMENUSHOWDELAY, 0, &delay, 0 )) delay = 400;
++    return delay;
++}
++
++/* close the submenu that is open, and open the one of the selected item if show is set */
++static void switch_submenu( MTRACKER *pmt, HMENU handle, BOOL show, UINT flags )
++{
++    struct menu *menu = unsafe_menu_ptr( handle );
++
++    pmt->hHideMenu = 0;
++    if (show) pmt->hShowMenu = 0;
++    if (!menu || !menu->hWnd) return;
++
++    if (get_sub_popup( handle ))
++    {
++        hide_sub_popups( pmt->hOwnerWnd, handle, FALSE, flags );
++        pmt->hCurrentMenu = handle;
++        if (menu->FocusedItem != NO_SELECTED_ITEM)
++            select_item( pmt->hOwnerWnd, handle, menu->FocusedItem, TRUE, 0 );
++    }
++    if (show) pmt->hCurrentMenu = show_sub_popup( pmt->hOwnerWnd, handle, FALSE, flags );
++}
++
++/* select the items whose submenus are open again, down to the given menu */
++static void select_open_items( MTRACKER *pmt, HMENU last )
++{
++    HMENU handle;
++    struct menu *menu;
++    UINT pos;
++
++    for (handle = pmt->hTopMenu; handle && handle != last; handle = get_sub_popup( handle ))
++    {
++        if (!(menu = unsafe_menu_ptr( handle )) || (pos = get_open_item( menu )) == NO_SELECTED_ITEM) return;
++        if (menu->FocusedItem != pos) select_item( pmt->hOwnerWnd, handle, pos, TRUE, 0 );
++    }
++}
++
++/* a key or a click makes the choice, or the mouse is somewhere else: don't open or close submenus any more */
++static void stop_menu_delay( MTRACKER *pmt )
++{
++    if (pmt->hHideMenu) select_open_items( pmt, pmt->hCurrentMenu );
++    pmt->hHideMenu = pmt->hShowMenu = 0;
++}
++
++/* the mouse has left the menus */
++static void menu_mouse_leave( MTRACKER *pmt )
++{
++    HMENU handle = pmt->hShowMenu;
++
++    stop_menu_delay( pmt );
++    if (handle && !get_sub_popup( handle ))
++        select_item( pmt->hOwnerWnd, handle, NO_SELECTED_ITEM, TRUE, pmt->hTopMenu );
++}
++
+ /***********************************************************************
+  *           menu_mouse_move
+  *
+@@ -3808,7 +3886,7 @@
+  */
+ static BOOL menu_mouse_move( MTRACKER* pmt, HMENU pt_menu, UINT flags )
+ {
+-    UINT id = NO_SELECTED_ITEM;
++    UINT id = NO_SELECTED_ITEM, open;
+     struct menu *ptmenu = NULL;
+ 
+     if (pt_menu)
+@@ -3822,12 +3900,36 @@
+ 
+     if (id == NO_SELECTED_ITEM)
+     {
++        pmt->hShowMenu = 0;
+         select_item( pmt->hOwnerWnd, pmt->hCurrentMenu, NO_SELECTED_ITEM, TRUE, pmt->hTopMenu );
+     }
+-    else if (ptmenu->FocusedItem != id)
+-    {
++    else if (!(ptmenu->wFlags & MF_POPUP))
++    {
++        pmt->hHideMenu = pmt->hShowMenu = 0;
++        if (ptmenu->FocusedItem == id) return TRUE;
+         switch_tracking( pmt, pt_menu, id, flags );
+         pmt->hCurrentMenu = show_sub_popup( pmt->hOwnerWnd, pt_menu, FALSE, flags );
++    }
++    else
++    {
++        if (pmt->hHideMenu != pt_menu) pmt->hHideMenu = 0;
++        if (pmt->hShowMenu != pt_menu) pmt->hShowMenu = 0;
++        select_open_items( pmt, pt_menu );
++        if (ptmenu->FocusedItem == id) return TRUE;
++        select_item( pmt->hOwnerWnd, pt_menu, id, TRUE, 0 );
++
++        if ((open = get_open_item( ptmenu )) == id)
++        {
++            pmt->hHideMenu = pmt->hShowMenu = 0;
++            return TRUE;
++        }
++        pmt->hShowMenu = pt_menu;
++        pmt->show_time = NtGetTickCount() + get_menu_show_delay();
++        if (open != NO_SELECTED_ITEM && !pmt->hHideMenu)
++        {
++            pmt->hHideMenu = pt_menu;
++            pmt->hide_time = pmt->show_time;
++        }
+     }
+     return TRUE;
+ }
+@@ -3956,17 +4058,11 @@
+  */
+ static HMENU get_sub_popup( HMENU hmenu )
+ {
+-    struct menu *menu;
+-    struct menu_item *item;
+-
+-    menu = unsafe_menu_ptr( hmenu );
+-
+-    if (!menu || menu->FocusedItem == NO_SELECTED_ITEM) return 0;
+-
+-    item = &menu->items[menu->FocusedItem];
+-    if ((item->fType & MF_POPUP) && (item->fState & MF_MOUSESELECT))
+-        return item->hSubMenu;
+-    return 0;
++    struct menu *menu = unsafe_menu_ptr( hmenu );
++    UINT pos;
++
++    if (!menu || (pos = get_open_item( menu )) == NO_SELECTED_ITEM) return 0;
++    return menu->items[pos].hSubMenu;
+ }
+ 
+ /***********************************************************************
+@@ -4179,13 +4275,10 @@
+ static HMENU menu_from_point( HMENU handle, POINT pt )
+ {
+    struct menu *menu = unsafe_menu_ptr( handle );
+-   UINT item = menu->FocusedItem;
+-   HMENU ret = 0;
++   HMENU sub = get_sub_popup( handle ), ret = 0;
+ 
+    /* try subpopup first (if any) */
+-   if (item != NO_SELECTED_ITEM && (menu->items[item].fType & MF_POPUP) &&
+-       (menu->items[item].fState & MF_MOUSESELECT))
+-       ret = menu_from_point( menu->items[item].hSubMenu, pt );
++   if (sub) ret = menu_from_point( sub, pt );
+ 
+    if (!ret)  /* check the current window (avoiding WM_HITTEST) */
+    {
+@@ -4293,6 +4386,7 @@
+     HWND parent;
+ 
+     if (!(menu = unsafe_menu_ptr( mt->hCurrentMenu ))) return;
++    stop_menu_delay( mt );
+ 
+     switch (key)
+     {
+@@ -4335,7 +4429,10 @@
+ {
+     MTRACKER *mt = loop->tracker;
+     BOOL execute;
+-    UINT pos = find_item_by_key( mt->hOwnerWnd, mt->hCurrentMenu, LOWORD( ch ), FALSE, &execute );
++    UINT pos;
++
++    stop_menu_delay( mt );
++    pos = find_item_by_key( mt->hOwnerWnd, mt->hCurrentMenu, LOWORD( ch ), FALSE, &execute );
+ 
+     if (pos == -2) exit_menu = TRUE;
+     else if (pos == -1) NtUserMessageBeep( 0 );
+@@ -4363,6 +4460,7 @@
+     MSG msg;
+ 
+     mt.trackFlags = 0;
++    mt.hHideMenu = mt.hShowMenu = 0;
+     mt.hCurrentMenu = hmenu;
+     mt.hTopMenu = hmenu;
+     mt.hOwnerWnd = get_full_window_handle( hwnd );
+@@ -4415,17 +4513,32 @@
+                 /* remove the message from the queue */
+                 NtUserPeekMessage( &msg, 0, msg.message, msg.message, PM_REMOVE );
+             }
++            else if (mt.hShowMenu && (int)(NtGetTickCount() - mt.show_time) >= 0)
++            {
++                switch_submenu( &mt, mt.hShowMenu, TRUE, flags );
++                if (!(menu = unsafe_menu_ptr( mt.hCurrentMenu ))) break;
++            }
++            else if (mt.hHideMenu && (int)(NtGetTickCount() - mt.hide_time) >= 0)
++            {
++                switch_submenu( &mt, mt.hHideMenu, FALSE, flags );
++                if (!(menu = unsafe_menu_ptr( mt.hCurrentMenu ))) break;
++            }
+             else
+             {
++                DWORD timeout = INFINITE, now = NtGetTickCount();
++
+                 if (!enter_idle_sent)
+                 {
+                     HWND win = (menu->wFlags & MF_POPUP) ? menu->hWnd : 0;
+                     enter_idle_sent = TRUE;
+                     send_message( mt.hOwnerWnd, WM_ENTERIDLE, MSGF_MENU, (LPARAM)win );
+                 }
+-                NtUserMsgWaitForMultipleObjectsEx( 0, NULL, INFINITE, QS_ALLINPUT, 0 );
++                if (mt.hShowMenu) timeout = max( (int)(mt.show_time - now), 0 );
++                if (mt.hHideMenu) timeout = min( timeout, (DWORD)max( (int)(mt.hide_time - now), 0 ));
++                NtUserMsgWaitForMultipleObjectsEx( 0, NULL, timeout, QS_ALLINPUT, 0 );
+             }
+         }
++        if (!menu) break;
+ 
+         /* check if NtUserEndMenu() tried to cancel us, by posting this message */
+         if (msg.message == WM_CANCELMODE)
+@@ -4497,6 +4610,7 @@
+                 case WM_MOUSEMOVE:
+                     /* the selected menu item must be changed every time the mouse moves. */
+                     if (hmenu) exit_menu |= !menu_mouse_move( &mt, hmenu, flags );
++                    else menu_mouse_leave( &mt );
+                     break;
+             }
+         }
