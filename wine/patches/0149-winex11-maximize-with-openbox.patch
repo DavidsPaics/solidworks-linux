@@ -1,0 +1,50 @@
+Subject: winex11: Make maximizing and restoring work with Openbox.
+
+Openbox only maximizes windows that can be resized. A maximized window that covers the monitor, or that drops
+WS_THICKFRAME while it is maximized, was announced as not resizable just before the state was requested. Openbox
+refused, and the window was restored.
+
+When the fullscreen state is taken away from a window that was maximized before, Openbox maximizes it again. Ask for
+the wanted state again, and send requests at once that were delayed until the Win32 state was updated.
+
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -478,6 +478,8 @@
+ static inline BOOL is_window_resizable( struct x11drv_win_data *data, DWORD style )
+ {
+     if (data->is_resizable) return TRUE;
++    /* Openbox needs the window to be resizable to maximize it */
++    if (style & WS_MAXIMIZE) return TRUE;
+     /* Metacity needs the window to be resizable to make it fullscreen */
+     return data->is_fullscreen;
+ }
+@@ -1989,6 +1991,7 @@
+         {
+             if (!--data->state_locks) TRACE( "Unlocked window %p/%lx state\n", data->hwnd, data->whole_window );
+             window_request_desired_state( data );
++            XFlush( data->display ); /* the thread may not process events again until the window manager answers */
+             release_win_data( data );
+         }
+         return FALSE;
+@@ -2099,6 +2102,8 @@
+     UINT *desired = &data->desired_state.net_wm_state, *pending = &data->pending_state.net_wm_state, *current = &data->current_state.net_wm_state;
+     unsigned long *expect_serial = &data->net_wm_state_serial;
+     const char *expected, *received, *prefix;
++    const UINT maximized = 1 << NET_WM_STATE_MAXIMIZED, fullscreen = 1 << NET_WM_STATE_FULLSCREEN;
++    BOOL leaves_fullscreen = *expect_serial && (*current & fullscreen) && !(*pending & fullscreen);
+     UINT wanted = *desired;
+ 
+     prefix = wine_dbg_sprintf( "window %p/%lx ", data->hwnd, data->whole_window );
+@@ -2117,6 +2122,11 @@
+         TRACE( "window %p/%lx is withdrawn, keeping _NET_WM_STATE %#x\n", data->hwnd, data->whole_window, wanted );
+         *desired = wanted;
+     }
++
++    /* Openbox maximizes a window again that was maximized before it became fullscreen, when we take
++     * the fullscreen state away. This is no request from the user either: ask for the state again. */
++    if (leaves_fullscreen && !(wanted & maximized) && (value & (maximized | fullscreen)) == maximized)
++        *desired = wanted;
+ 
+     /* send any pending changes from the desired state */
+     window_request_desired_state( data );

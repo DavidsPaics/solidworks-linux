@@ -111,7 +111,8 @@ opaque, translucent, transparent, and shaped Win32 popups.
 
 The caption mode needs the X11 tools plus Openbox and `xprop`. It drives a Win32 fixture with a
 client-drawn maximized caption. It checks click, double-click, the drag threshold, cursor position
-after restoring the window, Escape, and capture release before and during a drag.
+after restoring the window, Escape, and capture release before and during a drag. It also checks that
+Wine knows where Openbox put a window, and that windows can be maximized and restored.
 
 The GL mode uses Weston's headless GL renderer with XWayland and Wine's GLX backend. It prints
 the renderer the Win32 program sees and checks a legacy triangle, an OpenGL 4 core framebuffer
