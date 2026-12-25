@@ -1,0 +1,181 @@
+Subject: win32u: Move between menu items that share a letter instead of running the first.
+
+Rules measured on Windows 11:
+- A letter chooses the items that have it underlined. If there are none, it
+  chooses the items without an underlined letter whose text starts with it.
+- If there is one such item, it is run. If there are several, the next one
+  after the selected item is selected. Grayed items don't count. If all of
+  them are grayed, the menu is closed.
+- The answer MNC_SELECT to WM_MENUCHAR selects an item. An item that doesn't
+  exist is ignored.
+- TrackPopupMenu returns 0 if the menu is cancelled after a submenu was opened
+  with the keyboard. Wine returned -2.
+
+diff --git a/dlls/win32u/menu.c b/dlls/win32u/menu.c
+--- a/dlls/win32u/menu.c
++++ b/dlls/win32u/menu.c
+@@ -4202,49 +4202,73 @@
+    return ret;
+ }
+ 
++/* does the key choose this item, by its underlined letter or by the first letter of its text? */
++static BOOL is_key_of_item( const struct menu_item *item, WCHAR key, BOOL underlined )
++{
++    const WCHAR *p;
++
++    if (!item->text || (item->fType & MF_SEPARATOR)) return FALSE;
++    for (p = wcschr( item->text, '&' ); p && p[1] == '&'; p = wcschr( p + 2, '&' )) /* nothing */;
++    if (!p && get_system_metrics( SM_DBCSENABLED )) p = wcschr( item->text, '\036' ); /* Japanese Win16 */
++    if (underlined) return p && !wcsnicmp( p + 1, &key, 1 );
++    if (p) return FALSE;
++    for (p = item->text; *p == ' '; p++) /* nothing */;
++    return !wcsnicmp( p, &key, 1 );
++}
++
+ /***********************************************************************
+  *           find_item_by_key
+  *
+  * Find the menu item selected by a key press.
+  * Return item id, -1 if none, -2 if we should close the menu.
++ * If several items have the key, return the next one and set *execute to FALSE.
+  */
+-static UINT find_item_by_key( HWND owner, HMENU hmenu, WCHAR key, BOOL force_menu_char )
+-{
++static UINT find_item_by_key( HWND owner, HMENU hmenu, WCHAR key, BOOL force_menu_char, BOOL *execute )
++{
++    BOOL underlined = TRUE;
++    struct menu *menu;
++    LRESULT menuchar;
++
+     TRACE( "\tlooking for '%c' (0x%02x) in [%p]\n", (char)key, key, hmenu );
+ 
++    *execute = TRUE;
+     if (!is_menu( hmenu )) hmenu = get_sub_menu( get_win_sys_menu( owner ), 0 );
+-
+-    if (hmenu)
+-    {
+-        struct menu *menu = unsafe_menu_ptr( hmenu );
+-        struct menu_item *item = menu->items;
+-        LRESULT menuchar;
+-
+-        if (!force_menu_char)
+-        {
+-             BOOL cjk = get_system_metrics( SM_DBCSENABLED );
+-             UINT i;
+-
+-             for (i = 0; i < menu->nItems; i++, item++)
+-             {
+-                if (item->text)
+-                {
+-                    const WCHAR *p = item->text - 2;
+-                    do
+-                    {
+-                        const WCHAR *q = p + 2;
+-                        p = wcschr( q, '&' );
+-                        if (!p && cjk) p = wcschr( q, '\036' ); /* Japanese Win16 */
+-                    }
+-                    while (p && p[1] == '&');
+-                    if (p && !wcsnicmp( &p[1], &key, 1)) return i;
+-                }
+-             }
+-        }
+-        menuchar = send_message( owner, WM_MENUCHAR,
+-                                 MAKEWPARAM( key, menu->wFlags ), (LPARAM)hmenu );
+-        if (HIWORD(menuchar) == MNC_EXECUTE) return LOWORD( menuchar );
+-        if (HIWORD(menuchar) == MNC_CLOSE) return (UINT)-2;
++    if (!hmenu || !(menu = unsafe_menu_ptr( hmenu ))) return -1;
++
++    if (!force_menu_char) do
++    {
++        UINT i, start = menu->FocusedItem == NO_SELECTED_ITEM ? 0 : menu->FocusedItem + 1;
++        UINT found = NO_SELECTED_ITEM, count = 0;
++        BOOL grayed = FALSE;
++
++        for (i = 0; i < menu->nItems; i++)
++        {
++            UINT pos = (start + i) % menu->nItems;
++            struct menu_item *item = &menu->items[pos];
++
++            if (!is_key_of_item( item, key, underlined )) continue;
++            if (item->fState & (MF_GRAYED | MF_DISABLED)) grayed = TRUE;
++            else if (!count++) found = pos;
++        }
++        if (count)
++        {
++            *execute = count == 1;
++            return found;
++        }
++        if (grayed) return -2;
++    } while (!(underlined = !underlined));
++
++    menuchar = send_message( owner, WM_MENUCHAR, MAKEWPARAM( key, menu->wFlags ), (LPARAM)hmenu );
++    switch (HIWORD(menuchar))
++    {
++    case MNC_CLOSE:
++        return -2;
++    case MNC_SELECT:
++        *execute = FALSE;
++        /* fall through */
++    case MNC_EXECUTE:
++        if ((menu = unsafe_menu_ptr( hmenu )) && LOWORD(menuchar) < menu->nItems) return LOWORD(menuchar);
++        break;
+     }
+     return -1;
+ }
+@@ -4310,13 +4334,18 @@
+ static void handle_menu_char( struct menu_loop *loop, WPARAM ch )
+ {
+     MTRACKER *mt = loop->tracker;
+-    UINT pos = find_item_by_key( mt->hOwnerWnd, mt->hCurrentMenu, LOWORD( ch ), FALSE );
++    BOOL execute;
++    UINT pos = find_item_by_key( mt->hOwnerWnd, mt->hCurrentMenu, LOWORD( ch ), FALSE, &execute );
+ 
+     if (pos == -2) exit_menu = TRUE;
+     else if (pos == -1) NtUserMessageBeep( 0 );
+     else
+     {
+-        select_item( mt->hOwnerWnd, mt->hCurrentMenu, pos, TRUE, 0 );
++        struct menu *menu = unsafe_menu_ptr( mt->hCurrentMenu );
++
++        if (!menu || menu->FocusedItem != pos)
++            select_item( mt->hOwnerWnd, mt->hCurrentMenu, pos, TRUE, 0 );
++        if (!execute) return;
+         loop->executed_menu_id = exec_focused_item( mt, mt->hCurrentMenu, loop->flags );
+         exit_menu = loop->executed_menu_id != -2;
+     }
+@@ -4572,7 +4601,8 @@
+     RtlSetLastWin32Error( ERROR_SUCCESS );
+     /* The return value is only used by NtUserTrackPopupMenuEx */
+     if (!(flags & TPM_RETURNCMD)) return TRUE;
+-    if (loop.executed_menu_id == -1) loop.executed_menu_id = 0;
++    /* -2: the last key opened a submenu, and the menu was closed without choosing an item */
++    if (loop.executed_menu_id == -1 || loop.executed_menu_id == -2) loop.executed_menu_id = 0;
+     return loop.executed_menu_id;
+ }
+ 
+@@ -4649,6 +4679,7 @@
+ {
+     UINT flags = TPM_LEFTALIGN | TPM_LEFTBUTTON;
+     UINT item = NO_SELECTED_ITEM;
++    BOOL execute = TRUE;
+     HMENU menu;
+ 
+     TRACE( "hwnd %p wparam 0x%04x ch 0x%04x\n", hwnd, wparam, ch );
+@@ -4677,7 +4708,7 @@
+ 
+     if (ch && ch != ' ')
+     {
+-        item = find_item_by_key( hwnd, menu, ch, wparam & HTSYSMENU );
++        item = find_item_by_key( hwnd, menu, ch, wparam & HTSYSMENU, &execute );
+         if (item >= -2)
+         {
+             if (item == -1) NtUserMessageBeep( 0 );
+@@ -4693,7 +4724,7 @@
+     {
+         if( item == NO_SELECTED_ITEM )
+             move_selection( hwnd, menu, ITEM_NEXT );
+-        else
++        else if (execute)
+             NtUserPostMessage( hwnd, WM_KEYDOWN, VK_RETURN, 0 );
+     }
+ 
