@@ -1,0 +1,17 @@
+Subject: comctl32/treeview: Keep the background color of the program with a theme
+
+With the Explorer theme and buttons the tree was filled with COLOR_WINDOW, even
+if the program had set another color with TVM_SETBKCOLOR.
+
+diff --git a/dlls/comctl32/treeview.c b/dlls/comctl32/treeview.c
+--- a/dlls/comctl32/treeview.c
++++ b/dlls/comctl32/treeview.c
+@@ -2976,7 +2976,7 @@
+     if (infoPtr->dwStyle & TVS_HASBUTTONS && (theme = GetWindowTheme(infoPtr->hwnd)))
+     {
+         if (IsThemeBackgroundPartiallyTransparent(theme, TVP_GLYPH, 0))
+-            FillRect(hdc, rect, (HBRUSH)(COLOR_WINDOW + 1));
++            TREEVIEW_FillBkgnd(infoPtr, hdc, rect);
+     }
+ }
+ #endif
