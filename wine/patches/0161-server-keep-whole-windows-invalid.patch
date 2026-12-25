@@ -1,0 +1,94 @@
+Subject: server: Windows that need to be painted as a whole stay that way when they move
+
+Windows remembers that a whole window is invalid. When the window is moved
+or resized without a repaint, all of its new area is painted. If only a
+part is invalid, just that part stays invalid. SOLIDWORKS resizes its
+dialogs with such moves.
+
+diff --git a/server/window.c b/server/window.c
+--- a/server/window.c
++++ b/server/window.c
+@@ -112,6 +112,7 @@
+ #define PAINT_NONCLIENT          0x0040  /* needs WM_NCPAINT */
+ #define PAINT_DELAYED_ERASE      0x0080  /* still needs erase after WM_ERASEBKGND */
+ #define PAINT_PIXEL_FORMAT_CHILD 0x0100  /* at least one child has a custom pixel format */
++#define PAINT_WHOLE              0x0200  /* the whole window needs to be painted, whatever size it gets */
+ 
+ /* growable array of user handles */
+ struct user_handle_array
+@@ -1640,7 +1641,7 @@
+             inc_window_paint_count( win, -1 );
+             free_region( win->update_region );
+         }
+-        win->paint_flags &= ~(PAINT_ERASE | PAINT_DELAYED_ERASE | PAINT_NONCLIENT);
++        win->paint_flags &= ~(PAINT_ERASE | PAINT_DELAYED_ERASE | PAINT_NONCLIENT | PAINT_WHOLE);
+         win->update_region = NULL;
+         if (region) free_region( region );
+     }
+@@ -1657,6 +1658,24 @@
+     }
+     set_update_region( win, region );
+     return 1;
++}
++
++
++/* check if all of the client area that can be seen needs to be painted */
++static bool is_client_area_invalid( struct window *win )
++{
++    struct region *tmp, *client;
++    bool ret = false;
++
++    if (!win->update_region) return false;
++    if (!(client = crop_region_to_win_rect( win, NULL, 0 ))) return false;
++    if ((tmp = create_empty_region()))
++    {
++        ret = subtract_region( tmp, client, win->update_region ) && is_region_empty( tmp );
++        free_region( tmp );
++    }
++    free_region( client );
++    return ret;
+ }
+ 
+ 
+@@ -1779,6 +1798,7 @@
+             offset_region( child->update_region, offset_x, offset_y );
+             if (subtract_region( tmp, win->update_region, child->update_region ))
+             {
++                win->paint_flags &= ~PAINT_WHOLE;
+                 set_update_region( win, tmp );
+                 tmp = NULL;
+             }
+@@ -1802,6 +1822,7 @@
+         if (!(tmp = crop_region_to_win_rect( win, region, frame ))) return;
+ 
+         if (!add_update_region( win, tmp )) return;
++        if (is_client_area_invalid( win )) win->paint_flags |= PAINT_WHOLE;
+ 
+         if (flags & RDW_FRAME) win->paint_flags |= PAINT_NONCLIENT;
+         if (flags & RDW_ERASE) win->paint_flags |= PAINT_ERASE;
+@@ -1822,6 +1843,7 @@
+                     free_region( tmp );
+                     return;
+                 }
++                win->paint_flags &= ~PAINT_WHOLE;
+                 set_update_region( win, tmp );
+             }
+             if (flags & RDW_NOFRAME) validate_non_client( win );
+@@ -2158,9 +2180,14 @@
+         goto done;
+     }
+ 
+-    /* crop update region to the new window rect */
+-
+-    if (win->update_region)
++    /* crop update region to the new window rect; a window that needs to be painted as a whole stays that way,
++     * also when nothing else gets repainted here */
++
++    if (win->update_region && (win->paint_flags & PAINT_WHOLE))
++    {
++        set_update_region( win, crop_region_to_win_rect( win, NULL, !!(win->paint_flags & PAINT_NONCLIENT) ));
++    }
++    else if (win->update_region)
+     {
+         if (get_window_visible_rect( win, &rect, 1 ))
+         {
