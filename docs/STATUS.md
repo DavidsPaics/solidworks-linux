@@ -76,6 +76,7 @@ Linux container.
 | Crash in *Tools > Defeature* with the silhouette method | Patch 0140 |
 | The document window was too low and showed a title bar after Defeature | Patch 0141 |
 | The shortcut bar (S key) had a white square after its last button | Patch 0142 |
+| The names in the tree of Appearances, Scenes, and Decals had gray boxes behind them | Patch 0150 |
 | Open and Save did not accept Linux paths such as `/home/user/part.sldprt` | Patch 0120 |
 | The file dialog of DriveWorksXpress had an empty title bar | Patch 0112 |
 | Part Reviewer lost the pictures of its buttons after the first click | Patch 0113 |
