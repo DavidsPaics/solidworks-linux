@@ -180,6 +180,7 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o treebackground.exe "$repo/tests/native/test_tree_background.c" -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -municode -o topmostpopups.exe "$repo/tests/native/test_topmost_popups.c" -luser32
     x86_64-w64-mingw32-gcc -O2 -Wall -o tooltipcovered.exe "$repo/tests/native/test_tooltip_covered.c" -lcomctl32 -luser32
+    x86_64-w64-mingw32-gcc -O2 -Wall -o symbolranges.exe "$repo/tests/native/test_symbol_ranges.c" -lgdi32
     x86_64-w64-mingw32-gcc -O2 -Wall -o gluncover.exe "$repo/tests/native/test_gl_uncover.c" -lopengl32 -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -municode -O2 -Wall -o namelookup.exe "$repo/tests/native/test_name_lookup.c"
     x86_64-w64-mingw32-gcc -municode -O2 -Wall -o localserver.exe "$repo/tests/native/test_local_server.c" -lole32 -luuid
@@ -258,6 +259,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 30s "$1" ./treebackground.exe
         timeout --kill-after=3s 30s "$1" ./topmostpopups.exe
         timeout --kill-after=3s 30s "$1" ./tooltipcovered.exe
+        timeout --kill-after=3s 30s "$1" ./symbolranges.exe
         timeout --kill-after=3s 60s "$1" ./gluncover.exe
         timeout --kill-after=3s 60s "$1" ./namelookup.exe
         timeout --kill-after=3s 60s "$1" ./localserver.exe
