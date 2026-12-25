@@ -89,6 +89,7 @@ Linux container.
 | Buttons were cut off after resizing *File > Properties* | Patch 0161 |
 | Backspace, Space, Ctrl+A and Left did not work in the command search while its list was open | Patch 0162 |
 | A letter that several menu entries share always ran the first one | Patch 0163 |
+| The wrong menu entry stayed highlighted after a quick pointer movement | Patch 0164 |
 | Open and Save did not accept Linux paths such as `/home/user/part.sldprt` | Patch 0120 |
 | The file dialog of DriveWorksXpress had an empty title bar | Patch 0112 |
 | Part Reviewer lost the pictures of its buttons after the first click | Patch 0113 |

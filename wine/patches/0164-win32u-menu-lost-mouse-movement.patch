@@ -1,0 +1,31 @@
+Subject: win32u: Don't lose mouse movements while a submenu is opened.
+
+The menu loop looked at a WM_MOUSEMOVE, handled it, and removed it from the
+queue afterwards. The server merges a new movement into the one in the queue,
+so the menu could remove a movement that it hadn't seen. Then the wrong item
+stayed selected until the next movement.
+
+diff --git a/dlls/win32u/menu.c b/dlls/win32u/menu.c
+--- a/dlls/win32u/menu.c
++++ b/dlls/win32u/menu.c
+@@ -4436,6 +4436,11 @@
+             break;
+         }
+ 
++        /* A new movement of the mouse replaces the one that is still in the queue. Remove it before
++         * handling it, so that we don't lose a movement that happens while a submenu is opened. */
++        if (msg.message == WM_MOUSEMOVE)
++            NtUserPeekMessage( &msg, 0, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_REMOVE );
++
+         mt.pt = msg.pt;
+         if (msg.hwnd == menu->hWnd || msg.message != WM_TIMER) enter_idle_sent = FALSE;
+ 
+@@ -4564,7 +4569,7 @@
+         if (!exit_menu) remove = TRUE;
+ 
+         /* finally remove message from the queue */
+-        if (remove && !(mt.trackFlags & TF_SKIPREMOVE))
++        if (remove && msg.message != WM_MOUSEMOVE && !(mt.trackFlags & TF_SKIPREMOVE))
+             NtUserPeekMessage( &msg, 0, msg.message, msg.message, PM_REMOVE );
+         else mt.trackFlags &= ~TF_SKIPREMOVE;
+     }
