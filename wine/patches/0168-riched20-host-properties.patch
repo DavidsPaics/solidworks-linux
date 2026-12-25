@@ -1,0 +1,562 @@
+Subject: riched20: Follow the host's properties in windowless controls.
+
+The text service read the character and paragraph format once, when it was created.
+VBA forms set the font, the colour and the alignment of a control later and announce
+it with OnTxPropertyBitsChange, which was ignored. Like on Windows, the new formats
+now apply to the whole text.
+
+TxGetViewInset, TxGetAcceleratorPos and TxGetMaxLength were never called. The margins
+are read again for every drawing, the position of the shortcut letter and the length
+limit when the host announces a change. TxGetNaturalSize includes the margins and the
+selection bar.
+
+Disabled text in the automatic colour is drawn in the shadow colour, with a copy in
+the highlight colour one pixel to the right and below.
+
+WM_SYSCOLORCHANGE and WM_SETTINGCHANGE are handled. VBA forms send the first one when
+a colour is set. Labels and buttons keep the old colour if it returns S_FALSE.
+
+diff --git a/dlls/riched20/caret.c b/dlls/riched20/caret.c
+--- a/dlls/riched20/caret.c
++++ b/dlls/riched20/caret.c
+@@ -1124,13 +1124,13 @@
+ 
+   cursor_from_virtual_coords( editor, x, y, &editor->pCursors[0], FALSE );
+ 
+-  if (x >= editor->rcFormat.left || is_shift)
++  if (x >= editor->rcFormat.left - editor->inset.left || is_shift)
+   {
+     if (clickNum > 1)
+     {
+       editor->pCursors[1] = editor->pCursors[0];
+       if (is_shift) {
+-          if (x >= editor->rcFormat.left)
++          if (x >= editor->rcFormat.left - editor->inset.left)
+               ME_SelectByType(editor, stWord);
+           else
+               ME_SelectByType(editor, stParagraph);
+diff --git a/dlls/riched20/editor.c b/dlls/riched20/editor.c
+--- a/dlls/riched20/editor.c
++++ b/dlls/riched20/editor.c
+@@ -236,7 +236,6 @@
+ #define STACK_SIZE_DEFAULT  100
+ #define STACK_SIZE_MAX     1000
+ 
+-#define TEXT_LIMIT_DEFAULT 32767
+  
+ WINE_DEFAULT_DEBUG_CHANNEL(richedit);
+ 
+@@ -2893,14 +2892,14 @@
+     cursor = cursor_ibeam;
+ 
+     if ((editor->nSelectionType == stLine && editor->bMouseCaptured) ||
+-        (!editor->bEmulateVersion10 && y < editor->rcFormat.top && x < editor->rcFormat.left))
++        (!editor->bEmulateVersion10 && y < editor->rcFormat.top && x < editor->rcFormat.left - editor->inset.left))
+         cursor = cursor_reverse;
+     else if (y < editor->rcFormat.top || y > editor->rcFormat.bottom)
+     {
+         if (editor->bEmulateVersion10) cursor = cursor_arrow;
+         else cursor = cursor_ibeam;
+     }
+-    else if (x < editor->rcFormat.left) cursor = cursor_reverse;
++    else if (x < editor->rcFormat.left - editor->inset.left) cursor = cursor_reverse;
+     else if (cursor_from_coords( editor, x, y, &pos ))
+     {
+         ME_Run *run = pos.run;
+@@ -2979,6 +2978,20 @@
+         DestroyMenu( menu );
+     }
+     return TRUE;
++}
++
++void editor_update_text_limit( ME_TextEditor *editor )
++{
++    DWORD length;
++
++    if (ITextHost_TxGetMaxLength( editor->texthost, &length ) != S_OK) length = TEXT_LIMIT_DEFAULT;
++    editor->nTextLimit = min( length, INT_MAX );
++}
++
++void editor_update_accelerator( ME_TextEditor *editor )
++{
++    editor->accel_pos = -1;
++    ITextHost_TxGetAcceleratorPos( editor->texthost, &editor->accel_pos );
+ }
+ 
+ ME_TextEditor *ME_MakeEditor(ITextHost *texthost, BOOL bEmulateVersion10)
+@@ -3007,7 +3020,7 @@
+   ITextHost_TxGetPropertyBits( ed->texthost, TXTBIT_RICHTEXT | TXTBIT_MULTILINE | TXTBIT_READONLY |
+                                TXTBIT_USEPASSWORD | TXTBIT_HIDESELECTION | TXTBIT_SAVESELECTION |
+                                TXTBIT_AUTOWORDSEL | TXTBIT_VERTICAL | TXTBIT_WORDWRAP | TXTBIT_ALLOWBEEP |
+-                               TXTBIT_DISABLEDRAG,
++                               TXTBIT_DISABLEDRAG | TXTBIT_SHOWACCELERATOR,
+                                &ed->props );
+   ITextHost_TxGetScrollBars( ed->texthost, &ed->scrollbars );
+   ed->pBuffer = ME_MakeText();
+@@ -3034,7 +3047,7 @@
+   ed->nUDArrowX = -1;
+   ed->nEventMask = 0;
+   ed->nModifyStep = 0;
+-  ed->nTextLimit = TEXT_LIMIT_DEFAULT;
++  editor_update_text_limit( ed );
+   list_init( &ed->undo_stack );
+   list_init( &ed->redo_stack );
+   ed->nUndoStackSize = 0;
+@@ -3065,6 +3078,7 @@
+ 
+   ME_CheckCharOffsets(ed);
+   SetRectEmpty(&ed->rcFormat);
++  SetRectEmpty( &ed->inset );
+   hr = ITextHost_TxGetSelectionBarWidth( ed->texthost, &selbarwidth );
+   /* FIXME: Convert selbarwidth from HIMETRIC to pixels */
+   if (hr == S_OK && selbarwidth) ed->selofs = SELECTIONBAR_WIDTH;
+@@ -3074,6 +3088,10 @@
+   ed->password_char = 0;
+   if (ed->props & TXTBIT_USEPASSWORD)
+     ITextHost_TxGetPasswordChar( ed->texthost, &ed->password_char );
++
++  /* Later on, only the position counts. */
++  ed->accel_pos = -1;
++  if (ed->props & TXTBIT_SHOWACCELERATOR) editor_update_accelerator( ed );
+ 
+   ed->bWordWrap = (ed->props & TXTBIT_WORDWRAP) && (ed->props & TXTBIT_MULTILINE);
+ 
+@@ -4039,6 +4057,13 @@
+     if (ME_KeyDown(editor, LOWORD(wParam)))
+       return 0;
+     goto do_default;
++  case WM_SYSCOLORCHANGE:
++    /* The colours are read when drawing. VBA forms send this when a colour of a control
++     * is changed, and labels and buttons restore the old one if it isn't handled. */
++    ITextHost_TxInvalidateRect( editor->texthost, NULL, FALSE );
++    return 0;
++  case WM_SETTINGCHANGE:
++    return 0;
+   case WM_CHAR:
+     return handle_wm_char( editor, wParam, lParam );
+   case WM_UNICHAR:
+diff --git a/dlls/riched20/editor.h b/dlls/riched20/editor.h
+--- a/dlls/riched20/editor.h
++++ b/dlls/riched20/editor.h
+@@ -157,6 +157,7 @@
+ void ME_GetSelectionCharFormat(ME_TextEditor *editor, CHARFORMAT2W *pFmt);
+ void ME_GetDefaultCharFormat(ME_TextEditor *editor, CHARFORMAT2W *pFmt);
+ void ME_SetDefaultCharFormat(ME_TextEditor *editor, CHARFORMAT2W *mod);
++void editor_update_host_char_fmt( ME_TextEditor *editor );
+ static inline ME_DisplayItem *run_get_di( ME_Run *run )
+ {
+     return (ME_DisplayItem *)((ptrdiff_t)run - offsetof(ME_DisplayItem, member));
+@@ -208,6 +209,7 @@
+ void editor_get_selection_para_fmt( ME_TextEditor *editor, PARAFORMAT2 *fmt );
+ void editor_mark_rewrap_all( ME_TextEditor *editor );
+ void editor_set_default_para_fmt(ME_TextEditor *editor, PARAFORMAT2 *pFmt);
++void editor_update_host_para_fmt( ME_TextEditor *editor );
+ BOOL editor_set_selection_para_fmt( ME_TextEditor *editor, const PARAFORMAT2 *fmt );
+ void ME_MakeFirstParagraph(ME_TextEditor *editor, HDC hdc);
+ void ME_DumpParaStyle(ME_Paragraph *s);
+@@ -272,6 +274,8 @@
+ 
+ /* editor.c */
+ ME_TextEditor *ME_MakeEditor(ITextHost *texthost, BOOL bEmulateVersion10);
++void editor_update_accelerator( ME_TextEditor *editor );
++void editor_update_text_limit( ME_TextEditor *editor );
+ void ME_DestroyEditor(ME_TextEditor *editor);
+ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
+                                LPARAM lParam, HRESULT* phresult );
+diff --git a/dlls/riched20/editstr.h b/dlls/riched20/editstr.h
+--- a/dlls/riched20/editstr.h
++++ b/dlls/riched20/editstr.h
+@@ -96,6 +96,7 @@
+ } ME_DIType;
+ 
+ #define SELECTIONBAR_WIDTH 8
++#define TEXT_LIMIT_DEFAULT 32767
+ 
+ /******************************** run flags *************************/
+ #define MERF_STYLEFLAGS 0x0FFF
+@@ -432,6 +433,8 @@
+   /*for IME */
+   int imeStartIndex;
+   DWORD selofs; /* The size of the selection bar on the left side of control */
++  RECT inset; /* margins between the client area and the text, in pixels, without the selection bar */
++  LONG accel_pos; /* the character to underline as a keyboard shortcut, or -1 */
+   ME_SelectionType nSelectionType;
+ 
+   /* Track previous notified selection */
+diff --git a/dlls/riched20/paint.c b/dlls/riched20/paint.c
+--- a/dlls/riched20/paint.c
++++ b/dlls/riched20/paint.c
+@@ -30,6 +30,14 @@
+     return editor->back_style != TXTBACK_TRANSPARENT;
+ }
+ 
++static void fill_area( HDC hdc, const RECT *update, int left, int top, int right, int bottom )
++{
++    RECT rc = { left, top, right, bottom };
++
++    if (IntersectRect( &rc, &rc, update ))
++        PatBlt( hdc, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, PATCOPY );
++}
++
+ void editor_draw( ME_TextEditor *editor, HDC hDC, const RECT *update )
+ {
+   ME_Paragraph *para;
+@@ -37,16 +45,16 @@
+   ME_Cell *cell;
+   int ys, ye;
+   HRGN oldRgn;
+-  RECT rc, client;
++  RECT client;
++  BOOL has_margins = editor->inset.left || editor->inset.top || editor->inset.right || editor->inset.bottom;
+   HBRUSH brush = CreateSolidBrush( ITextHost_TxGetSysColor( editor->texthost, COLOR_WINDOW ) );
+ 
+   ME_InitContext( &c, editor, hDC );
+-  if (!update)
+-  {
+-      client = c.rcView;
+-      client.left -= editor->selofs;
+-      update = &client;
+-  }
++  client.left = c.rcView.left - editor->selofs - editor->inset.left;
++  client.top = c.rcView.top - editor->inset.top;
++  client.right = c.rcView.right + editor->inset.right;
++  client.bottom = c.rcView.bottom + editor->inset.bottom;
++  if (!update) update = &client;
+ 
+   oldRgn = CreateRectRgn(0, 0, 0, 0);
+   if (!GetClipRgn(hDC, oldRgn))
+@@ -55,6 +63,7 @@
+     oldRgn = NULL;
+   }
+   IntersectClipRect( hDC, update->left, update->top, update->right, update->bottom );
++  if (has_margins) IntersectClipRect( hDC, c.rcView.left, c.rcView.top, c.rcView.right, c.rcView.bottom );
+ 
+   brush = SelectObject( hDC, brush );
+   SetBkMode(hDC, TRANSPARENT);
+@@ -83,26 +92,20 @@
+       draw_paragraph( &c, para );
+     para = para_next( para );
+   }
++  if (has_margins)
++  {
++    SelectClipRgn( hDC, oldRgn );
++    IntersectClipRect( hDC, update->left, update->top, update->right, update->bottom );
++  }
+   if (editor_opaque( editor ))
+   {
+-    if (c.pt.y + editor->nTotalLength < c.rcView.bottom)
+-    { /* space after the end of the text */
+-      rc.top = c.pt.y + editor->nTotalLength;
+-      rc.left = c.rcView.left;
+-      rc.bottom = c.rcView.bottom;
+-      rc.right = c.rcView.right;
+-      if (IntersectRect( &rc, &rc, update ))
+-        PatBlt(hDC, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, PATCOPY);
+-    }
+-    if (editor->selofs)
+-    { /* selection bar */
+-      rc.left = c.rcView.left - editor->selofs;
+-      rc.top = c.rcView.top;
+-      rc.right = c.rcView.left;
+-      rc.bottom = c.rcView.bottom;
+-      if (IntersectRect( &rc, &rc, update ))
+-        PatBlt( hDC, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, PATCOPY );
+-    }
++    /* space after the end of the text */
++    fill_area( hDC, update, c.rcView.left, c.pt.y + editor->nTotalLength, c.rcView.right, c.rcView.bottom );
++    /* margins, the left one with the selection bar */
++    fill_area( hDC, update, client.left, client.top, c.rcView.left, client.bottom );
++    fill_area( hDC, update, c.rcView.right, client.top, client.right, client.bottom );
++    fill_area( hDC, update, c.rcView.left, client.top, c.rcView.right, c.rcView.top );
++    fill_area( hDC, update, c.rcView.left, c.rcView.bottom, c.rcView.right, client.bottom );
+   }
+ 
+   DeleteObject( SelectObject( hDC, brush ) );
+@@ -203,12 +206,21 @@
+     return offs;
+ }
+ 
++/* Disabled text is embossed, unless it has a colour of its own. */
++static BOOL is_embossed( const ME_Style *style )
++{
++    return (style->fmt.dwMask & CFM_DISABLED) && (style->fmt.dwEffects & CFE_DISABLED) &&
++           (style->fmt.dwMask & CFM_COLOR) && (style->fmt.dwEffects & CFE_AUTOCOLOR);
++}
++
+ static COLORREF get_text_color( ME_Context *c, ME_Style *style, BOOL highlight )
+ {
+     COLORREF color;
+ 
+     if (highlight)
+         color = ITextHost_TxGetSysColor( c->editor->texthost, COLOR_HIGHLIGHTTEXT );
++    else if (is_embossed( style ))
++        color = ITextHost_TxGetSysColor( c->editor->texthost, COLOR_3DSHADOW );
+     else if ((style->fmt.dwMask & CFM_LINK) && (style->fmt.dwEffects & CFE_LINK))
+         color = RGB(0,0,255);
+     else if ((style->fmt.dwMask & CFM_COLOR) && (style->fmt.dwEffects & CFE_AUTOCOLOR))
+@@ -345,6 +357,16 @@
+     return;
+ }
+ 
++static void draw_glyphs( ME_Context *c, ME_Run *run, int x, int y, UINT flags, const RECT *rect, const WCHAR *text )
++{
++    if (run->para->nFlags & MEPF_COMPLEX)
++        ScriptTextOut( c->hDC, &run->style->script_cache, x, y, flags, rect,
++                       &run->script_analysis, NULL, 0, run->glyphs, run->num_glyphs, run->advances,
++                       NULL, run->offsets );
++    else
++        ExtTextOutW( c->hDC, x, y, flags, rect, text, run->len, NULL );
++}
++
+ static void draw_text( ME_Context *c, ME_Run *run, int x, int y, BOOL selected, RECT *sel_rect )
+ {
+     COLORREF text_color = get_text_color( c, run->style, selected );
+@@ -366,12 +388,14 @@
+     old_text = SetTextColor( c->hDC, text_color );
+     if (paint_bg) old_back = SetBkColor( c->hDC, back_color );
+ 
+-    if (run->para->nFlags & MEPF_COMPLEX)
+-        ScriptTextOut( c->hDC, &run->style->script_cache, x, y, paint_bg ? ETO_OPAQUE : 0, sel_rect,
+-                       &run->script_analysis, NULL, 0, run->glyphs, run->num_glyphs, run->advances,
+-                       NULL, run->offsets );
+-    else
+-        ExtTextOutW( c->hDC, x, y, paint_bg ? ETO_OPAQUE : 0, sel_rect, text, run->len, NULL );
++    if (!selected && is_embossed( run->style ))
++    {
++        SetTextColor( c->hDC, ITextHost_TxGetSysColor( c->editor->texthost, COLOR_3DHILIGHT ) );
++        draw_glyphs( c, run, x + 1, y + 1, paint_bg ? ETO_OPAQUE : 0, sel_rect, text );
++        SetTextColor( c->hDC, text_color );
++        draw_glyphs( c, run, x, y, 0, sel_rect, text );
++    }
++    else draw_glyphs( c, run, x, y, paint_bg ? ETO_OPAQUE : 0, sel_rect, text );
+ 
+     if (paint_bg) SetBkColor( c->hDC, old_back );
+     SetTextColor( c->hDC, old_text );
+@@ -446,6 +470,19 @@
+     PatBlt( hDC, sel_rect.left, ymin, sel_rect.right - sel_rect.left, cy, DSTINVERT );
+ }
+ 
++/* Underline the character that is the keyboard shortcut of the control. */
++static void draw_accelerator( ME_Context *c, ME_Run *run, int x, int y, int offset )
++{
++    HPEN pen;
++
++    if (offset < 0 || offset >= run->len) return;
++
++    pen = SelectObject( c->hDC, CreatePen( PS_SOLID, 1, get_text_color( c, run->style, FALSE ) ) );
++    MoveToEx( c->hDC, x + ME_PointFromCharContext( c, run, offset, TRUE ), y + 1, NULL );
++    LineTo( c->hDC, x + ME_PointFromCharContext( c, run, offset + 1, TRUE ), y + 1 );
++    DeleteObject( SelectObject( c->hDC, pen ) );
++}
++
+ static void ME_DebugWrite(HDC hDC, const POINT *pt, LPCWSTR szText) {
+   int align = SetTextAlign(hDC, TA_LEFT|TA_TOP);
+   HGDIOBJ hFont = SelectObject(hDC, GetStockObject(DEFAULT_GUI_FONT));
+@@ -491,8 +528,12 @@
+   if (run->nFlags & MERF_GRAPHICS)
+     draw_ole( c, x, y, run, (runofs >= nSelFrom) && (runofs < nSelTo) );
+   else
++  {
+     draw_text_with_style( c, run, x, y, nSelFrom - runofs, nSelTo - runofs,
+                           c->pt.y + run->para->pt.y + row->pt.y, row->nHeight );
++    if (c->editor->accel_pos >= 0)
++      draw_accelerator( c, run, x, y - calc_y_offset( c, run->style ), c->editor->accel_pos - runofs );
++  }
+ }
+ 
+ /* The documented widths are in points (72 dpi), but converting them to
+diff --git a/dlls/riched20/para.c b/dlls/riched20/para.c
+--- a/dlls/riched20/para.c
++++ b/dlls/riched20/para.c
+@@ -955,6 +955,20 @@
+   }
+ }
+ 
++/* The host has changed its paragraph format: it applies to the whole text. */
++void editor_update_host_para_fmt( ME_TextEditor *editor )
++{
++    const PARAFORMAT *host_fmt;
++    ME_Paragraph *para;
++
++    if (ITextHost_TxGetParaFormat( editor->texthost, &host_fmt ) != S_OK || !host_fmt) return;
++    if (!(host_fmt->dwMask & PFM_ALIGNMENT)) return;
++
++    for (para = editor_first_para( editor ); para_next( para ); para = para_next( para ))
++        para->fmt.wAlignment = host_fmt->wAlignment;
++    editor_mark_rewrap_all( editor );
++}
++
+ void editor_set_default_para_fmt( ME_TextEditor *editor, PARAFORMAT2 *pFmt )
+ {
+     const PARAFORMAT2 *host_fmt;
+diff --git a/dlls/riched20/style.c b/dlls/riched20/style.c
+--- a/dlls/riched20/style.c
++++ b/dlls/riched20/style.c
+@@ -538,3 +538,27 @@
+     ME_ReleaseStyle( style );
+     editor_mark_rewrap_all( editor );
+ }
++
++/* The host has changed its character format: it applies to the whole text. */
++void editor_update_host_char_fmt( ME_TextEditor *editor )
++{
++    const CHARFORMATW *host_fmt;
++    ME_Style *def = editor->pBuffer->pDefaultStyle, *style;
++    CHARFORMAT2W fmt;
++    ME_Run *run;
++
++    if (ITextHost_TxGetCharFormat( editor->texthost, &host_fmt ) != S_OK || !host_fmt) return;
++    memset( &fmt, 0, sizeof(fmt) );
++    fmt.cbSize = sizeof(fmt);
++    if (!cfany_to_cf2w( &fmt, (const CHARFORMAT2W *)host_fmt )) return;
++
++    ME_SetDefaultCharFormat( editor, &fmt );
++    for (run = para_first_run( editor_first_para( editor ) ); run; run = run_next_all_paras( run ))
++    {
++        if (run->style == def) continue;
++        style = ME_ApplyStyle( editor, run->style, &fmt );
++        ME_ReleaseStyle( run->style );
++        run->style = style;
++    }
++    ME_ClearTempStyle( editor );
++}
+diff --git a/dlls/riched20/txthost.c b/dlls/riched20/txthost.c
+--- a/dlls/riched20/txthost.c
++++ b/dlls/riched20/txthost.c
+@@ -409,7 +409,7 @@
+ DEFINE_THISCALL_WRAPPER(ITextHostImpl_TxGetMaxLength,8)
+ HRESULT __thiscall ITextHostImpl_TxGetMaxLength( ITextHost2 *iface, DWORD *length )
+ {
+-    *length = INFINITE;
++    *length = TEXT_LIMIT_DEFAULT;
+     return S_OK;
+ }
+ 
+diff --git a/dlls/riched20/txtsrv.c b/dlls/riched20/txtsrv.c
+--- a/dlls/riched20/txtsrv.c
++++ b/dlls/riched20/txtsrv.c
+@@ -129,7 +129,30 @@
+     return hr;
+ }
+ 
+-static HRESULT update_client_rect( struct text_services *services, const RECT *client )
++/* The host's margins between the client area and the text, in pixels of the DC. */
++static void update_inset( struct text_services *services, HDC draw )
++{
++    ME_TextEditor *editor = services->editor;
++    RECT inset;
++    HDC dc = draw;
++
++    if (ITextHost_TxGetViewInset( editor->texthost, &inset ) != S_OK ||
++        (!inset.left && !inset.top && !inset.right && !inset.bottom))
++    {
++        SetRectEmpty( &editor->inset );
++        return;
++    }
++
++    if (!dc && !(dc = ITextHost_TxGetDC( editor->texthost ))) return;
++    /* The host uses HIMETRIC, 1/100 mm. */
++    editor->inset.left = MulDiv( inset.left, GetDeviceCaps( dc, LOGPIXELSX ), 2540 );
++    editor->inset.top = MulDiv( inset.top, GetDeviceCaps( dc, LOGPIXELSY ), 2540 );
++    editor->inset.right = MulDiv( inset.right, GetDeviceCaps( dc, LOGPIXELSX ), 2540 );
++    editor->inset.bottom = MulDiv( inset.bottom, GetDeviceCaps( dc, LOGPIXELSY ), 2540 );
++    if (!draw) ITextHost_TxReleaseDC( editor->texthost, dc );
++}
++
++static HRESULT update_client_rect( struct text_services *services, const RECT *client, HDC draw )
+ {
+     RECT rect;
+     HRESULT hr;
+@@ -142,7 +165,11 @@
+     }
+     else rect = *client;
+ 
+-    rect.left += services->editor->selofs;
++    update_inset( services, draw );
++    rect.left += services->editor->selofs + services->editor->inset.left;
++    rect.top += services->editor->inset.top;
++    rect.right -= services->editor->inset.right;
++    rect.bottom -= services->editor->inset.bottom;
+ 
+     if (EqualRect( &rect, &services->editor->rcFormat )) return S_FALSE;
+     services->editor->rcFormat = rect;
+@@ -170,7 +197,7 @@
+ 
+     if (view_id == TXTVIEW_ACTIVE && services->editor->freeze_count) return E_UNEXPECTED;
+ 
+-    hr = update_client_rect( services, (RECT *)bounds );
++    hr = update_client_rect( services, (RECT *)bounds, draw );
+     if (FAILED( hr )) return hr;
+     if (hr == S_OK) rewrap = TRUE;
+ 
+@@ -261,7 +288,7 @@
+     TRACE( "%p: %s\n", services, wine_dbgstr_rect( client ) );
+ 
+     services->editor->in_place_active = TRUE;
+-    hr = update_client_rect( services, client );
++    hr = update_client_rect( services, client, NULL );
+     if (FAILED( hr ))
+     {
+         services->editor->in_place_active = old_active;
+@@ -377,7 +404,7 @@
+ 
+     SetRect( &rect, 0, 0, *width, *height );
+ 
+-    hr = update_client_rect( services, &rect );
++    hr = update_client_rect( services, &rect, draw );
+     if (FAILED( hr )) return hr;
+     if (hr == S_OK) rewrap = TRUE;
+ 
+@@ -391,8 +418,9 @@
+         wrap_marked_paras_dc( services->editor, dc, FALSE );
+     }
+ 
+-    *width = services->editor->nTotalWidth;
+-    *height = services->editor->nTotalLength;
++    *width = services->editor->nTotalWidth + services->editor->selofs +
++             services->editor->inset.left + services->editor->inset.right;
++    *height = services->editor->nTotalLength + services->editor->inset.top + services->editor->inset.bottom;
+ 
+     if (!draw) ITextHost_TxReleaseDC( services->editor->texthost, dc );
+     return S_OK;
+@@ -453,11 +481,37 @@
+         }
+     }
+ 
+-    if (mask & TXTBIT_CLIENTRECTCHANGE)
+-    {
+-        hr = update_client_rect( services, NULL );
++    if (mask & (TXTBIT_CLIENTRECTCHANGE | TXTBIT_VIEWINSETCHANGE))
++    {
++        hr = update_client_rect( services, NULL, NULL );
+         if (SUCCEEDED( hr )) repaint = TRUE;
+     }
++
++    if (mask & TXTBIT_CHARFORMATCHANGE)
++    {
++        editor_update_host_char_fmt( services->editor );
++        repaint = TRUE;
++    }
++
++    if (mask & TXTBIT_PARAFORMATCHANGE)
++    {
++        editor_update_host_para_fmt( services->editor );
++        repaint = TRUE;
++    }
++
++    if (mask & TXTBIT_SHOWACCELERATOR)
++    {
++        editor_update_accelerator( services->editor );
++        repaint = TRUE;
++    }
++
++    if (mask & TXTBIT_BACKSTYLECHANGE)
++    {
++        ITextHost_TxGetBackStyle( services->editor->texthost, &services->editor->back_style );
++        ITextHost_TxInvalidateRect( services->editor->texthost, NULL, TRUE );
++    }
++
++    if (mask & TXTBIT_MAXLENGTHCHANGE) editor_update_text_limit( services->editor );
+ 
+     if (mask & TXTBIT_USEPASSWORD)
+     {

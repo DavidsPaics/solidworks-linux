@@ -1,0 +1,224 @@
+Subject: riched20: Tell the host about ignored keys, don't select the end of plain text.
+
+TxSendMessage returns S_MSG_KEY_IGNORED when an arrow key, Home, End or Backspace
+can't do anything, and for characters in a read-only control. VBA forms then use
+the key to go to the next control.
+
+In plain text, a selection ends with the last character. The end of the last
+paragraph can be selected in rich text only.
+
+Remove the "Style dump" message box that Ctrl+W opened.
+
+diff --git a/dlls/riched20/caret.c b/dlls/riched20/caret.c
+--- a/dlls/riched20/caret.c
++++ b/dlls/riched20/caret.c
+@@ -38,6 +38,11 @@
+   cursor->nOffset = final_eop ? cursor->run->len : 0;
+ }
+ 
++/* The end of the last paragraph can be selected in rich text only. */
++static BOOL can_select_end( ME_TextEditor *editor )
++{
++  return !(editor->mode & TM_PLAINTEXT);
++}
+ 
+ int ME_GetSelectionOfs(ME_TextEditor *editor, LONG *from, LONG *to)
+ {
+@@ -133,6 +138,7 @@
+ {
+   int selectionEnd = 0;
+   const int len = ME_GetTextLength(editor);
++  const int max_end = can_select_end( editor ) ? len + 1 : len;
+ 
+   /* all negative values are effectively the same */
+   if (from < 0)
+@@ -144,8 +150,8 @@
+   if (from == 0 && to == -1)
+   {
+     ME_SetCursorToStart(editor, &editor->pCursors[1]);
+-    ME_SetCursorToEnd(editor, &editor->pCursors[0], TRUE);
+-    return len + 1;
++    ME_SetCursorToEnd(editor, &editor->pCursors[0], can_select_end( editor ));
++    return max_end;
+   }
+ 
+   /* if both values are equal and also out of bound, that means to */
+@@ -176,7 +182,7 @@
+ 
+     /* adjust to if it's a negative value */
+     if (to < 0)
+-      to = len + 1;
++      to = max_end;
+ 
+     /* flip from and to if they are reversed */
+     if (from>to)
+@@ -191,7 +197,7 @@
+       selectionEnd = 1;
+     /* special case with to too big */
+     else if (to > len)
+-      to = len + 1;
++      to = max_end;
+   }
+ 
+   if (selectionEnd)
+@@ -866,7 +872,7 @@
+     case stDocument:
+       /* Select everything with cursor anchored from the start of the text */
+       ME_SetCursorToStart(editor, &editor->pCursors[1]);
+-      ME_SetCursorToEnd(editor, &editor->pCursors[0], TRUE);
++      ME_SetCursorToEnd(editor, &editor->pCursors[0], can_select_end( editor ));
+       break;
+     default: assert(0);
+   }
+@@ -1010,7 +1016,7 @@
+ 
+   if (row) return row_cursor( editor, row, x, result ) && isExact;
+ 
+-  ME_SetCursorToEnd(editor, result, TRUE);
++  ME_SetCursorToEnd(editor, result, can_select_end( editor ));
+   return FALSE;
+ }
+ 
+@@ -1257,7 +1263,7 @@
+         row = row_next_all_paras( row );
+         if (!row)
+         {
+-            if (extend) ME_SetCursorToEnd( editor, cursor, TRUE );
++            if (extend) ME_SetCursorToEnd( editor, cursor, can_select_end( editor ) );
+             return;
+         }
+         new_para = row_para( row );
+@@ -1436,13 +1442,13 @@
+       if (ctrl)
+         success = ME_MoveCursorWords(editor, &tmp_curs, -1);
+       else
+-        success = ME_MoveCursorChars(editor, &tmp_curs, -1, extend);
++        success = ME_MoveCursorChars(editor, &tmp_curs, -1, extend && can_select_end( editor ));
+       break;
+     case VK_RIGHT:
+       if (ctrl)
+         success = ME_MoveCursorWords(editor, &tmp_curs, +1);
+       else
+-        success = ME_MoveCursorChars(editor, &tmp_curs, +1, extend);
++        success = ME_MoveCursorChars(editor, &tmp_curs, +1, extend && can_select_end( editor ));
+       break;
+     case VK_UP:
+       cursor_move_line( editor, &tmp_curs, TRUE, extend );
+diff --git a/dlls/riched20/editor.c b/dlls/riched20/editor.c
+--- a/dlls/riched20/editor.c
++++ b/dlls/riched20/editor.c
+@@ -2713,25 +2713,25 @@
+     default:
+       if (nKey != VK_SHIFT && nKey != VK_CONTROL && nKey && nKey != VK_MENU)
+           editor->nUDArrowX = -1;
+-      if (ctrl_is_down)
+-      {
+-        if (nKey == 'W')
+-        {
+-          CHARFORMAT2W chf;
+-          char buf[2048];
+-          chf.cbSize = sizeof(chf);
+-          
+-          ME_GetSelectionCharFormat(editor, &chf);
+-          ME_DumpStyleToBuf(&chf, buf);
+-          MessageBoxA(NULL, buf, "Style dump", MB_OK);
+-        }
+-        if (nKey == 'Q')
+-        {
+-          ME_CheckCharOffsets(editor);
+-        }
+-      }
+   }
+   return FALSE;
++}
++
++/* Keys that are reported as ignored when they can't move the cursor or delete anything. */
++static BOOL is_cursor_key( WORD key )
++{
++    switch (key)
++    {
++    case VK_LEFT:
++    case VK_RIGHT:
++    case VK_UP:
++    case VK_DOWN:
++    case VK_HOME:
++    case VK_END:
++    case VK_BACK:
++        return TRUE;
++    }
++    return FALSE;
+ }
+ 
+ static LRESULT handle_wm_char( ME_TextEditor *editor, WCHAR wstr, LPARAM flags )
+@@ -4054,9 +4054,17 @@
+     TRACE("editor wnd command = %d\n", LOWORD(wParam));
+     return 0;
+   case WM_KEYDOWN:
+-    if (ME_KeyDown(editor, LOWORD(wParam)))
+-      return 0;
+-    goto do_default;
++  {
++    int cursor = ME_GetCursorOfs( &editor->pCursors[0] ), anchor = ME_GetCursorOfs( &editor->pCursors[1] );
++
++    if (!ME_KeyDown(editor, LOWORD(wParam)))
++      goto do_default;
++    /* A host can use the key for something else, e.g. to go to the next control. */
++    if (is_cursor_key( LOWORD(wParam) ) && cursor == ME_GetCursorOfs( &editor->pCursors[0] ) &&
++        anchor == ME_GetCursorOfs( &editor->pCursors[1] ))
++      *phresult = S_MSG_KEY_IGNORED;
++    return 0;
++  }
+   case WM_SYSCOLORCHANGE:
+     /* The colours are read when drawing. VBA forms send this when a colour of a control
+      * is changed, and labels and buttons restore the old one if it isn't handled. */
+@@ -4065,6 +4073,7 @@
+   case WM_SETTINGCHANGE:
+     return 0;
+   case WM_CHAR:
++    if (editor->props & TXTBIT_READONLY) *phresult = S_MSG_KEY_IGNORED;
+     return handle_wm_char( editor, wParam, lParam );
+   case WM_UNICHAR:
+       if (wParam == UNICODE_NOCHAR) return TRUE;
+diff --git a/dlls/riched20/tests/richole.c b/dlls/riched20/tests/richole.c
+--- a/dlls/riched20/tests/richole.c
++++ b/dlls/riched20/tests/richole.c
+@@ -4207,7 +4207,7 @@
+   SendMessageW(hwnd, EM_SETSEL, 0, -1);
+   hr = ITextSelection_GetText(selection, &bstr);
+   ok(hr == S_OK, "Got hr %#lx.\n", hr);
+-  todo_wine ok(lstrlenW(bstr) == lstrlenW(expected_string), "Got wrong length: %d.\n", lstrlenW(bstr));
++  ok(lstrlenW(bstr) == lstrlenW(expected_string), "Got wrong length: %d.\n", lstrlenW(bstr));
+   todo_wine ok(!lstrcmpW(bstr, expected_string), "Got text: %s.\n", wine_dbgstr_w(bstr));
+   SysFreeString(bstr);
+   SendMessageW(hwnd, EM_SETSEL, 3, 4);
+diff --git a/dlls/riched20/tests/txtsrv.c b/dlls/riched20/tests/txtsrv.c
+--- a/dlls/riched20/tests/txtsrv.c
++++ b/dlls/riched20/tests/txtsrv.c
+@@ -1308,7 +1308,6 @@
+ 
+     CHECK_CALLED(ITextHostImpl_TxViewChange);
+     ok(en_change_sent == 0, "got %d\n", en_change_sent);
+-    todo_wine
+     ok(en_selchange_sent == 0, "got %d\n", en_selchange_sent);
+ 
+     hr = ITextServices_TxSendMessage(txtserv, EM_EXGETSEL, 0, (LPARAM)&range, &result); ok( hr == S_OK, "got %08lx\n", hr ); trace("getsel: %lu, %lu\n", range.cpMin, range.cpMax);
+@@ -1342,7 +1341,6 @@
+ 
+     CHECK_CALLED(ITextHostImpl_TxViewChange);
+     ok(en_change_sent == 1, "got %d\n", en_change_sent);
+-    todo_wine
+     ok(en_selchange_sent == 0, "got %d\n", en_selchange_sent);
+ 
+     if (winetest_debug > 1) trace("TxSendMessage EM_SETSEL 0 20");
+diff --git a/include/textserv.h b/include/textserv.h
+--- a/include/textserv.h
++++ b/include/textserv.h
+@@ -32,6 +32,8 @@
+ EXTERN_C const IID IID_ITextServices;
+ EXTERN_C const IID IID_ITextHost;
+ EXTERN_C const IID IID_ITextHost2;
++
++#define S_MSG_KEY_IGNORED MAKE_SCODE(SEVERITY_SUCCESS, FACILITY_ITF, 0x201)
+ 
+ /*****************************************************************************
+  * ITextServices interface
