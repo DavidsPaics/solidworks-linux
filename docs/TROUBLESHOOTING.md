@@ -99,6 +99,33 @@ Update with `./update.sh`: older versions could ignore very short clicks of abou
 click a little slower, and please open an issue with your distribution, desktop and mouse or touchpad.
 What is known so far is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
+## DrawCompare does nothing
+
+DrawCompare is a separate 32-bit program. Without the Visual Basic 6 runtime
+(`MSVBVM60.DLL`), its registration can fail during installation. Close SOLIDWORKS
+and eDrawings, then run this from the project directory to repeat registration
+using the runtime already in the prefix.
+
+```bash
+scripts/setup-drawcompare.sh
+```
+
+If the runtime is missing, use the following command **only if you agree to
+Microsoft's licence terms**. It runs `winetricks -q vb6run` in the same prefix
+before registering DrawCompare. This can also install shared 32-bit libraries
+such as `oleaut32.dll`. The normal installer and updater skip this step.
+
+```bash
+scripts/setup-drawcompare.sh --install-vb6
+```
+
+The script checks which executable Wine will start. If it finds a conflict,
+use the `reg query` command it prints to inspect the `LocalServer32` value.
+A stale 64-bit entry can take precedence over the correct 32-bit one.
+
+After registration, restart SOLIDWORKS, open *Tools > Compare > DrawCompare*,
+select two drawings and click *Compare Drawings*.
+
 ## "Operation failed due to geometric condition" on a cut made by a script
 
 Check the angles the script passes. 2π written as `6.283185307` makes a "full" revolve stop just short of

@@ -141,6 +141,9 @@ If you installed before one of them was included, update with `./update.sh` and 
 scripts/03b-install-from-media.sh ~/Downloads/"SOLIDWORKS Downloads"/"SOLIDWORKS 2026 SP05.4" flow plastics cam marketplace
 ```
 
+If *Tools > Compare > DrawCompare* does nothing, see
+[registering DrawCompare](docs/TROUBLESHOOTING.md#drawcompare-does-nothing).
+
 ### 3DEXPERIENCE
 
 `install.sh` asks whether you want to use a 3DEXPERIENCE platform. To add it later, run
