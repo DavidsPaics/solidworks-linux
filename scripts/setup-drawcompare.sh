@@ -44,9 +44,17 @@ servers=("$sw"/[s]wVBAServer/[d]rawcompare.exe)
 exe=${servers[0]}
 
 has_vb6() {
-    local dll
-    for dll in "${exe%/*}"/[m]svbvm60.dll "$C/windows/syswow64"/[m]svbvm60.dll; do
-        [[ -f "$dll" && -s "$dll" ]] && return 0
+    local dir
+    local -a dlls
+    # An empty file beside the server hides a working system DLL. Winetricks can
+    # also skip an empty system DLL if it has already recorded a vb6run install.
+    for dir in "${exe%/*}" "$C/windows/syswow64"; do
+        dlls=("$dir"/[m]svbvm60.dll)
+        (( ${#dlls[@]} )) || continue
+        (( ${#dlls[@]} == 1 )) || swl_die "multiple copies of MSVBVM60.DLL in $dir"
+        [[ -f "${dlls[0]}" && -r "${dlls[0]}" && -s "${dlls[0]}" ]] ||
+            swl_die "empty or unreadable runtime at ${dlls[0]}. Move it aside and try again."
+        return 0
     done
     return 1
 }

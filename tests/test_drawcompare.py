@@ -118,13 +118,25 @@ class DrawCompareTests(unittest.TestCase):
         system32 = self.runtime.parents[1] / "system32"
         system32.mkdir()
         (system32 / self.runtime.name).write_text("64-bit")
-        self.runtime.touch()
         self.assertEqual(self.setup_drawcompare(error="--install-vb6"), [])
         calls = ["register", "/reg:64", "/reg:32"]
         self.assertEqual(self.setup_drawcompare("--install-vb6"), ["winetricks -q vb6run", *calls])
         self.assertEqual(self.setup_drawcompare("--install-vb6"), calls)
         self.runtime.rename(self.exe.with_name("msvbvm60.dll"))
         self.assertEqual(self.setup_drawcompare(), calls)
+
+    def test_bad_runtime_is_reported_before_install_or_registration(self):
+        self.runtime.touch()
+        self.assertEqual(self.setup_drawcompare("--install-vb6", error=str(self.runtime)), [])
+        self.assertEqual(self.runtime.read_bytes(), b"")
+        self.runtime.write_text("dll")
+        local = self.exe.with_name("msvbvm60.dll")
+        local.touch()
+        self.assertEqual(self.setup_drawcompare("--install-vb6", error=str(local)), [])
+        self.assertEqual(local.read_bytes(), b"")
+        local.unlink()
+        self.runtime.with_name("msvbvm60.dll").write_text("other")
+        self.assertEqual(self.setup_drawcompare(error="multiple copies"), [])
 
     def test_failed_or_incomplete_runtime_install_stops_before_registration(self):
         for status, error in (("fail", "could not install"), ("partial", "still missing")):
