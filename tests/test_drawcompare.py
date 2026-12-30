@@ -97,6 +97,10 @@ class DrawCompareTests(unittest.TestCase):
         fcntl.flock(fd, fcntl.LOCK_EX)
         self.assertEqual(self.setup_drawcompare("--install-vb6", error="another operation"), [])
 
+    def test_cannot_install_without_the_session_lock(self):
+        (self.prefix / ".swl-closing").mkdir()
+        self.assertEqual(self.setup_drawcompare("--install-vb6", error="could not lock"), [])
+
     def test_live_update_claim_is_respected_but_stale_claim_is_ignored(self):
         claim = self.prefix / ".swl-in-use.update"
         start = Path("/proc/self/stat").read_text().rsplit(") ", 1)[1].split()[19]
@@ -113,6 +117,20 @@ class DrawCompareTests(unittest.TestCase):
                 self.assertEqual(self.setup_drawcompare("--install-vb6", error="SOLIDWORKS is open"), [])
             finally:
                 app.terminate()
+
+    def test_launch_and_update_cannot_start_during_runtime_install(self):
+        # Attempt the same claims as the launchers while Winetricks is still running.
+        tools = Path(self.env["SWL_WINE_DIR"]) / "bin"
+        (tools / "winetricks").write_text("""#!/bin/bash
+            for app in solidworks edrawings 3dexperience update; do
+                message=$(bash -ec 'source lib/common.sh; swl_claim_prefix "$1"' bash "$app" 2>&1) && exit 1
+                [[ $message == *"DrawCompare setup is still running"* ]] || exit 1
+            done
+            echo dll > "$RUNTIME"
+        """)
+        self.assertEqual(self.setup_drawcompare("--install-vb6"), ["register", "/reg:64", "/reg:32"])
+        subprocess.run(["bash", "-ec", "source lib/common.sh; swl_claim_prefix solidworks"],
+                       cwd=REPO, env=self.env, check=True, timeout=5)
 
     def test_no_download_without_consent_or_when_already_installed(self):
         system32 = self.runtime.parents[1] / "system32"

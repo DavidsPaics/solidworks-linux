@@ -66,8 +66,7 @@ if ! has_vb6; then
 else
     install_vb6=0
 fi
-swl_prefix_claimed && swl_die "the prefix is in use. Close the applications and wait for any update to finish."
-swl_require_closed
+swl_require_closed drawcompare
 swl_use_wine
 export WINEDEBUG="${WINEDEBUG:--all}"
 # Let the launcher's watcher stop services after registration, including on failure.
