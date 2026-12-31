@@ -92,6 +92,9 @@ Linux container.
 | The wrong menu entry stayed highlighted after a quick pointer movement | Patch 0164 |
 | Submenus disappeared on the diagonal way into them | Patch 0165 |
 | SOLIDWORKS hung in the macro editor when a parameter tip should appear | Patch 0166 |
+| In forms of macros, Tab and Enter did not leave a text box, and selected text was not highlighted | Patch 0167 |
+| Forms of macros ignored bold text, sizes, colors, alignment and the disabled look | Patch 0168 |
+| In forms of macros, the arrow keys did not go to the next control | Patch 0169 |
 | Open and Save did not accept Linux paths such as `/home/user/part.sldprt` | Patch 0120 |
 | The file dialog of DriveWorksXpress had an empty title bar | Patch 0112 |
 | Part Reviewer lost the pictures of its buttons after the first click | Patch 0113 |

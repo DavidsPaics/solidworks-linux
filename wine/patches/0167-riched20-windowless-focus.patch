@@ -1,0 +1,81 @@
+Subject: riched20: Let windowless controls take the focus and show their selection.
+
+OnTxUIActivate and OnTxUIDeactivate returned E_NOTIMPL. The text boxes of VBA forms
+take that as a failed change of the focus, so Tab, Shift+Tab and Enter don't leave
+a text box, and Tab ends up in its text.
+
+Selected text is drawn through a clipping region that was made from logical
+coordinates. A region needs device coordinates, so nothing was highlighted when the
+origin of the DC is moved, as in the off-screen picture that VBA forms draw into.
+
+diff --git a/dlls/riched20/paint.c b/dlls/riched20/paint.c
+--- a/dlls/riched20/paint.c
++++ b/dlls/riched20/paint.c
+@@ -393,7 +393,7 @@
+                    (c->editor->bHaveFocus || !(c->editor->props & TXTBIT_HIDESELECTION)));
+   BOOL old_style_selected = FALSE;
+   RECT sel_rect;
+-  HRGN clip = NULL, sel_rgn = NULL;
++  HRGN clip = NULL;
+ 
+   yOffset = calc_y_offset( c, run->style );
+ 
+@@ -409,7 +409,6 @@
+     }
+     else
+     {
+-      sel_rgn = CreateRectRgnIndirect( &sel_rect );
+       clip = CreateRectRgn( 0, 0, 0, 0 );
+       if (GetClipRgn( hDC, clip ) != 1)
+       {
+@@ -421,7 +420,7 @@
+ 
+   select_style( c, run->style );
+ 
+-  if (sel_rgn) ExtSelectClipRgn( hDC, sel_rgn, RGN_DIFF );
++  if (selected) ExcludeClipRect( hDC, sel_rect.left, sel_rect.top, sel_rect.right, sel_rect.bottom );
+ 
+   if (!(run->style->fmt.dwEffects & CFE_AUTOBACKCOLOR)
+       && (run->style->fmt.dwMask & CFM_BACKCOLOR) )
+@@ -434,14 +433,13 @@
+   else
+     draw_text( c, run, x, y - yOffset, FALSE, NULL );
+ 
+-  if (sel_rgn)
++  if (selected)
+   {
+     ExtSelectClipRgn( hDC, clip, RGN_COPY );
+-    ExtSelectClipRgn( hDC, sel_rgn, RGN_AND );
++    IntersectClipRect( hDC, sel_rect.left, sel_rect.top, sel_rect.right, sel_rect.bottom );
+     draw_text( c, run, x, y - yOffset, TRUE, &sel_rect );
+     ExtSelectClipRgn( hDC, clip, RGN_COPY );
+     if (clip) DeleteObject( clip );
+-    DeleteObject( sel_rgn );
+   }
+ 
+   if (old_style_selected)
+diff --git a/dlls/riched20/txtsrv.c b/dlls/riched20/txtsrv.c
+--- a/dlls/riched20/txtsrv.c
++++ b/dlls/riched20/txtsrv.c
+@@ -286,8 +286,8 @@
+ {
+     struct text_services *services = impl_from_ITextServices( iface );
+ 
+-    FIXME( "%p: STUB\n", services );
+-    return E_NOTIMPL;
++    TRACE( "%p\n", services );
++    return S_OK;
+ }
+ 
+ DEFINE_THISCALL_WRAPPER(fnTextSrv_OnTxUIDeactivate,4)
+@@ -295,8 +295,8 @@
+ {
+     struct text_services *services = impl_from_ITextServices( iface );
+ 
+-    FIXME( "%p: STUB\n", services );
+-    return E_NOTIMPL;
++    TRACE( "%p\n", services );
++    return S_OK;
+ }
+ 
+ DEFINE_THISCALL_WRAPPER(fnTextSrv_TxGetText,8)
