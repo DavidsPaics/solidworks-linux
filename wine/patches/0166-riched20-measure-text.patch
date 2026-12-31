@@ -1,0 +1,199 @@
+Subject: riched20: Let programs measure text through ITextRange.
+
+Implement ITextRange::GetPoint() and support tomLine in MoveEnd(). Ask for
+the width of the client area in EN_REQUESTRESIZE, as Windows does, instead
+of that of the text.
+
+VBA's macro editor measures its parameter tips with these. It repeated the
+two failing calls for ever.
+
+diff --git a/dlls/riched20/richole.c b/dlls/riched20/richole.c
+--- a/dlls/riched20/richole.c
++++ b/dlls/riched20/richole.c
+@@ -2305,6 +2305,42 @@
+     return textrange_movestart(me, This->child.reole->editor, unit, count, delta);
+ }
+ 
++/* move a position to the start of the count-th line after or before it, or to the end of the text */
++static LONG move_by_lines(ME_TextEditor *editor, LONG pos, LONG count, LONG length, LONG *moved)
++{
++    ME_Cursor cursor;
++    ME_Row *row;
++
++    *moved = 0;
++    cursor_from_char_ofs( editor, pos, &cursor );
++    row = row_from_cursor( &cursor );
++
++    while (count < 0)
++    {
++        row_first_cursor( row, &cursor );
++        if (ME_GetCursorOfs( &cursor ) >= pos)
++        {
++            if (!(row = row_prev_all_paras( row ))) break;
++            row_first_cursor( row, &cursor );
++        }
++        pos = ME_GetCursorOfs( &cursor );
++        (*moved)--;
++        count++;
++    }
++    while (count > 0 && pos < length)
++    {
++        if ((row = row_next_all_paras( row )))
++        {
++            row_first_cursor( row, &cursor );
++            pos = ME_GetCursorOfs( &cursor );
++        }
++        else pos = length;
++        (*moved)++;
++        count--;
++    }
++    return pos;
++}
++
+ static HRESULT textrange_moveend(ITextRange *range, ME_TextEditor *editor, LONG unit, LONG count, LONG *delta)
+ {
+     LONG old_start, old_end, new_start, new_end;
+@@ -2332,6 +2368,17 @@
+         new_end = old_end + moved;
+         if (new_end < new_start)
+             new_start = new_end;
++        if (delta)
++            *delta = moved;
++        break;
++    }
++    case tomLine:
++    {
++        LONG moved, length;
++
++        ITextRange_GetStoryLength( range, &length );
++        new_end = move_by_lines( editor, old_end, count, length, &moved );
++        new_start = min( old_start, new_end );
+         if (delta)
+             *delta = moved;
+         break;
+@@ -2605,16 +2652,64 @@
+     return E_NOTIMPL;
+ }
+ 
++/* width of the character before a position, or of the character at it if a line starts there */
++static int get_char_width(ME_TextEditor *editor, LONG pos)
++{
++    ME_Cursor cursor, first;
++
++    cursor_from_char_ofs( editor, pos, &cursor );
++    row_first_cursor( row_from_cursor( &cursor ), &first );
++    if (ME_GetCursorOfs( &first ) < pos) cursor_from_char_ofs( editor, pos - 1, &cursor );
++    if (cursor.run->nFlags & MERF_ENDPARA) return 0;
++    return abs( ME_PointFromChar( editor, cursor.run, cursor.nOffset + 1, TRUE ) -
++                ME_PointFromChar( editor, cursor.run, cursor.nOffset, TRUE ));
++}
++
++static HRESULT textrange_getpoint(ITextRange *range, ME_TextEditor *editor, LONG type, LONG *x, LONG *y)
++{
++    ME_Cursor cursor;
++    LONG pos;
++    ME_Row *row;
++    POINT pt;
++
++    if (!x || !y) return E_INVALIDARG;
++
++    if (type & tomStart) ITextRange_GetStart( range, &pos );
++    else ITextRange_GetEnd( range, &pos );
++    cursor_from_char_ofs( editor, pos, &cursor );
++    row = row_from_cursor( &cursor );
++
++    pt.x = cursor.run->pt.x + ME_PointFromChar( editor, cursor.run, cursor.nOffset, TRUE );
++    pt.x += editor->rcFormat.left - editor->horz_si.nPos;
++    pt.y = cursor.para->pt.y + row->pt.y + editor->rcFormat.top - editor->vert_si.nPos;
++
++    if ((type & TA_CENTER) == TA_CENTER) pt.x += get_char_width( editor, pos ) / 2;
++    else if (type & TA_RIGHT) pt.x += get_char_width( editor, pos );
++    if ((type & TA_BASELINE) == TA_BASELINE) pt.y += row->nBaseline;
++    else if (type & TA_BASELINE) pt.y += row->nHeight;
++
++    if (pt.x < editor->rcFormat.left || pt.x > editor->rcFormat.right ||
++        pt.y < editor->rcFormat.top || pt.y > editor->rcFormat.bottom)
++    {
++        *x = *y = 0;
++        return S_FALSE;
++    }
++    if (!(type & tomClientCoord)) ITextHost_TxClientToScreen( editor->texthost, &pt );
++    *x = pt.x;
++    *y = pt.y;
++    return S_OK;
++}
++
+ static HRESULT WINAPI ITextRange_fnGetPoint(ITextRange *me, LONG type, LONG *cx, LONG *cy)
+ {
+     ITextRangeImpl *This = impl_from_ITextRange(me);
+ 
+-    FIXME("(%p)->(%ld %p %p): stub\n", This, type, cx, cy);
++    TRACE("(%p)->(%ld %p %p)\n", This, type, cx, cy);
+ 
+     if (!This->child.reole)
+         return CO_E_RELEASED;
+ 
+-    return E_NOTIMPL;
++    return textrange_getpoint(me, This->child.reole->editor, type, cx, cy);
+ }
+ 
+ static HRESULT WINAPI ITextRange_fnSetPoint(ITextRange *me, LONG x, LONG y, LONG type,
+@@ -5438,13 +5533,18 @@
+ static HRESULT WINAPI ITextSelection_fnGetPoint(ITextSelection *me, LONG type, LONG *cx, LONG *cy)
+ {
+     struct text_selection *This = impl_from_ITextSelection(me);
+-
+-    FIXME("(%p)->(%ld %p %p): stub\n", This, type, cx, cy);
++    ITextRange *range = NULL;
++    HRESULT hr;
++
++    TRACE("(%p)->(%ld %p %p)\n", This, type, cx, cy);
+ 
+     if (!This->services)
+         return CO_E_RELEASED;
+ 
+-    return E_NOTIMPL;
++    ITextSelection_QueryInterface(me, &IID_ITextRange, (void**)&range);
++    hr = textrange_getpoint(range, This->services->editor, type, cx, cy);
++    ITextRange_Release(range);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI ITextSelection_fnSetPoint(ITextSelection *me, LONG x, LONG y, LONG type,
+diff --git a/dlls/riched20/wrap.c b/dlls/riched20/wrap.c
+--- a/dlls/riched20/wrap.c
++++ b/dlls/riched20/wrap.c
+@@ -1150,7 +1150,6 @@
+       info.nmhdr.idFrom = 0;
+       info.nmhdr.code = EN_REQUESTRESIZE;
+       info.rc = rc;
+-      info.rc.right = editor->nTotalWidth;
+       info.rc.bottom = editor->nTotalLength;
+ 
+       editor->nEventMask &= ~ENM_REQUESTRESIZE;
+diff --git a/dlls/riched20/txthost.c b/dlls/riched20/txthost.c
+--- a/dlls/riched20/txthost.c
++++ b/dlls/riched20/txthost.c
+@@ -477,11 +477,21 @@
+ 
+     switch (iNotify)
+     {
++        case EN_REQUESTRESIZE:
++        {
++            REQRESIZE *info = pv;
++            if (info)  /* the text area is smaller than the client area */
++            {
++                info->rc.left = host->client_rect.left;
++                info->rc.top = host->client_rect.top;
++                info->rc.right = host->client_rect.right;
++            }
++        }
++        /* fall through */
+         case EN_DROPFILES:
+         case EN_LINK:
+         case EN_OLEOPFAILED:
+         case EN_PROTECTED:
+-        case EN_REQUESTRESIZE:
+         case EN_SAVECLIPBOARD:
+         case EN_SELCHANGE:
+         case EN_STOPNOUNDO:
