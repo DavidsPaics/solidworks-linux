@@ -119,8 +119,10 @@ such as `oleaut32.dll`. The normal installer and updater skip this step.
 scripts/setup-drawcompare.sh --install-vb6
 ```
 
-An empty DLL beside DrawCompare can hide a working system copy. If the script
-identifies an empty file, move it aside and run the command again.
+An empty or damaged DLL beside DrawCompare can hide a working system copy.
+If registration fails, look for a Wine `import_dll` error naming the library
+that failed to load. If the script identifies an empty file, move it aside
+and run the command again.
 
 The script checks which executable Wine will start. If it finds a conflict,
 use the `reg query` command it prints to inspect the `LocalServer32` value.

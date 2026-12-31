@@ -36,6 +36,7 @@ class DrawCompareTests(unittest.TestCase):
             "TRACE": str(self.trace), "RUNTIME": str(self.runtime), "SERVER": str(self.exe),
             "REG32": self.winpath, "REG64": "", "KEY": KEY, "PATH": f"{tools}:/usr/bin:/bin",
             "LONG_PATH": self.winpath, "REG_STATUS": "0", "QUERY_STATUS": "0", "INSTALL": "",
+            "VALUE_TYPE": "REG_SZ", "PATH_STATUS": "0",
         }
         for name, body in {
             "winetricks": r'''
@@ -45,6 +46,7 @@ class DrawCompareTests(unittest.TestCase):
             "wine": r'''
                 if [ "$1" = "$SERVER" ] && [ "$2" = /RegServer ]; then
                     echo register >> "$TRACE"
+                    [ "$REG_STATUS" != 53 ] || echo "WINEDEBUG=$WINEDEBUG" >> "$TRACE"
                     exit "$REG_STATUS"
                 fi
                 [ "$1 $2 $3 $4" = "reg query $KEY /ve" ] || exit 2
@@ -52,9 +54,10 @@ class DrawCompareTests(unittest.TestCase):
                 [ "$QUERY_STATUS" = 0 ] || exit "$QUERY_STATUS"
                 case "$5" in /reg:64) value=$REG64 ;; /reg:32) value=$REG32 ;; *) exit 2 ;; esac
                 [ -n "$value" ] || exit 1
-                printf '    (Standard)    REG_SZ    %s\r\n' "$value"''',
+                printf '    (Standard)    %s    %s\r\n' "$VALUE_TYPE" "$value"''',
             "winepath": r'''
                 [ "$1" = -u ] || exit 2
+                [ "$PATH_STATUS" = 0 ] || exit "$PATH_STATUS"
                 case "$2" in "$LONG_PATH"|C:\\SHORT.EXE) echo "$SERVER" ;; *) echo /wrong ;; esac''',
         }.items():
             (tools / name).write_text("#!/bin/sh\n" + body + "\n")
@@ -161,6 +164,12 @@ class DrawCompareTests(unittest.TestCase):
             calls = self.setup_drawcompare("--install-vb6", INSTALL=status, error=error)
             self.assertEqual(calls, ["winetricks -q vb6run"])
 
+    def test_loader_errors_are_visible_unless_silenced(self):
+        self.runtime.write_text("dll")
+        for setting in ("", "-all", "+loaddll"):
+            calls = self.setup_drawcompare(REG_STATUS="53", WINEDEBUG=setting, error="exit 53")
+            self.assertEqual(calls, ["register", "WINEDEBUG=" + (setting or "-all,err+module")])
+
     def test_checks_registration_even_after_successful_exit(self):
         self.runtime.write_text("dll")
         self.assertEqual(self.setup_drawcompare(REG_STATUS="1", error="/RegServer failed"), ["register"])
@@ -177,6 +186,20 @@ class DrawCompareTests(unittest.TestCase):
         self.runtime.write_text("dll")
         self.setup_drawcompare(REG32=f'"{self.winpath}" /Embedding')
         self.assertEqual(self.setup_drawcompare(REG64=r"C:\SHORT.EXE"), ["register", "/reg:64"])
+
+    def test_path_lookup_failure_is_not_a_registration_conflict(self):
+        self.runtime.write_text("dll")
+        self.setup_drawcompare(PATH_STATUS="124", error="could not resolve the 32-bit")
+        self.assertEqual(self.setup_drawcompare(REG64=self.winpath, PATH_STATUS="1",
+                                                error="could not resolve the 64-bit"),
+                         ["register", "/reg:64"])
+
+    def test_expandable_values_must_already_contain_a_literal_path(self):
+        self.runtime.write_text("dll")
+        self.setup_drawcompare(REG64=self.winpath, VALUE_TYPE="REG_EXPAND_SZ")
+        variable = self.winpath.replace(r"C:\Program Files", "%ProgramFiles%")
+        self.setup_drawcompare(REG64=variable, VALUE_TYPE="REG_EXPAND_SZ", error="64-bit")
+        self.setup_drawcompare(REG64=self.winpath, VALUE_TYPE="REG_MULTI_SZ", error="64-bit")
 
 
 if __name__ == "__main__":

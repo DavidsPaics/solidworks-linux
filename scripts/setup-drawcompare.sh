@@ -68,7 +68,8 @@ else
 fi
 swl_require_closed drawcompare
 swl_use_wine
-export WINEDEBUG="${WINEDEBUG:--all}"
+# A missing or damaged dependency otherwise leaves only an exit code from /RegServer.
+export WINEDEBUG="${WINEDEBUG:--all,err+module}"
 # Let the launcher's watcher stop services after registration, including on failure.
 ( trap '' HUP; swl_end_background_when_closed </dev/null >/dev/null 2>&1 & )
 
@@ -91,11 +92,13 @@ timeout -k 5s 60s wine "$exe" /RegServer || {
 # The default value's label is localised. VB6 may use a quoted or short (8.3) path.
 points_to_drawcompare() {
     local value path_re command_re registered
-    value=$(sed -n 's/^.*[[:space:]]REG_SZ[[:space:]]\+//p' <<< "$1" | tr -d '\r')
+    # Wine accepts a literal path stored as REG_EXPAND_SZ but does not expand %variables% here.
+    value=$(sed -nE 's/^.*[[:space:]]REG_(EXPAND_)?SZ[[:space:]]+//p' <<< "$1" | tr -d '\r')
     path_re='[Cc]:\\[^"]+\.[Ee][Xx][Ee]'
     command_re="^(\"$path_re\"|$path_re)([[:space:]]|$)"
     [[ $value =~ $command_re ]] || return 1
-    registered=$(timeout -k 5s 15s winepath -u "${BASH_REMATCH[1]//\"/}") || return 1
+    registered=$(timeout -k 5s 15s winepath -u "${BASH_REMATCH[1]//\"/}") ||
+        swl_die "winepath could not resolve the $view-bit DrawCompare path"
     [[ "$registered" -ef "$exe" ]]
 }
 
