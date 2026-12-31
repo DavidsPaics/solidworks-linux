@@ -97,6 +97,8 @@ Linux container.
 | In forms of macros, the arrow keys did not go to the next control | Patch 0169 |
 | Closing the macro editor asked *Save changes to apc?* instead of naming the file | Patch 0170 |
 | *Print3D* offered the paper printer as a 3D printer | Patch 0171 |
+| Passing the pointer over an open list and pressing Esc or Tab changed the chosen entry, without telling SOLIDWORKS | Patch 0172 |
+| Fields with a list: typed text was added to the old text, and could be ignored | Patch 0172 |
 | Open and Save did not accept Linux paths such as `/home/user/part.sldprt` | Patch 0120 |
 | The file dialog of DriveWorksXpress had an empty title bar | Patch 0112 |
 | Part Reviewer lost the pictures of its buttons after the first click | Patch 0113 |
