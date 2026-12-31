@@ -1,0 +1,275 @@
+Subject: ole32: Implement IRootStorage.
+
+The outermost storage of a file has this interface, unless it is in simple mode.
+The macro engine of VBA hosts uses it to find the file a macro belongs to:
+closing the editor asked "Save changes to apc?", the name of an inner storage.
+
+SwitchToFile copies the file to a new one and goes on working there. Changes that
+aren't committed yet end up in the new file only.
+
+diff --git a/dlls/ole32/filelockbytes.c b/dlls/ole32/filelockbytes.c
+--- a/dlls/ole32/filelockbytes.c
++++ b/dlls/ole32/filelockbytes.c
+@@ -121,6 +121,62 @@
+   *pLockBytes = &This->ILockBytes_iface;
+ 
+   return S_OK;
++}
++
++/******************************************************************************
++ *      FileLockBytesImpl_CopyTo
++ *
++ * Write the whole content to another, empty file.
++ */
++HRESULT FileLockBytesImpl_CopyTo(ILockBytes *iface, HANDLE file)
++{
++    FileLockBytesImpl *This = impl_from_ILockBytes(iface);
++    LARGE_INTEGER start = {{0}};
++    HRESULT hr = S_OK;
++    DWORD size, written;
++    char *buffer;
++
++    if (!SetFilePointerEx(This->hfile, start, NULL, FILE_BEGIN))
++        return STG_E_SEEKERROR;
++
++    if (!(buffer = HeapAlloc(GetProcessHeap(), 0, 65536)))
++        return E_OUTOFMEMORY;
++
++    for (;;)
++    {
++        if (!ReadFile(This->hfile, buffer, 65536, &size, NULL))
++        {
++            hr = STG_E_READFAULT;
++            break;
++        }
++        if (!size)
++            break;
++        if (!WriteFile(file, buffer, size, &written, NULL) || written != size)
++        {
++            hr = GetLastError() == ERROR_DISK_FULL ? STG_E_MEDIUMFULL : STG_E_WRITEFAULT;
++            break;
++        }
++    }
++
++    HeapFree(GetProcessHeap(), 0, buffer);
++    return hr;
++}
++
++/******************************************************************************
++ *      FileLockBytesImpl_Swap
++ *
++ * Use another file from now on and hand out the previous one.
++ */
++void FileLockBytesImpl_Swap(ILockBytes *iface, HANDLE *file, WCHAR **name)
++{
++    FileLockBytesImpl *This = impl_from_ILockBytes(iface);
++    HANDLE prev_file = This->hfile;
++    WCHAR *prev_name = This->pwcsName;
++
++    This->hfile = *file;
++    This->pwcsName = *name;
++    *file = prev_file;
++    *name = prev_name;
+ }
+ 
+ /* ILockByte Interfaces */
+diff --git a/dlls/ole32/storage32.c b/dlls/ole32/storage32.c
+--- a/dlls/ole32/storage32.c
++++ b/dlls/ole32/storage32.c
+@@ -1255,6 +1255,10 @@
+   {
+     *ppvObject = &This->IDirectWriterLock_iface;
+   }
++  else if (IsEqualGUID(&IID_IRootStorage, riid) && This->rootStorage && !(This->openFlags & STGM_SIMPLE))
++  {
++    *ppvObject = &This->IRootStorage_iface;
++  }
+   else
+   {
+     TRACE("<-- E_NOINTERFACE\n");
+@@ -5340,6 +5344,7 @@
+    */
+   This->bigBlockSize   = sector_size;
+   This->smallBlockSize = DEF_SMALL_BLOCK_SIZE;
++  This->fileBased = fileBased;
+   if (hFile)
+     hr = FileLockBytesImpl_Construct(hFile, openFlags, pwcsName, &This->lockBytes);
+   else
+@@ -6929,6 +6934,123 @@
+     (TransactedSnapshotImpl**)result);
+ }
+ 
++static inline StorageBaseImpl *impl_from_IRootStorage(IRootStorage *iface)
++{
++  return CONTAINING_RECORD(iface, StorageBaseImpl, IRootStorage_iface);
++}
++
++static HRESULT WINAPI rootstorage_QueryInterface(IRootStorage *iface, REFIID riid, void **obj)
++{
++  StorageBaseImpl *This = impl_from_IRootStorage(iface);
++  return IStorage_QueryInterface(&This->IStorage_iface, riid, obj);
++}
++
++static ULONG WINAPI rootstorage_AddRef(IRootStorage *iface)
++{
++  StorageBaseImpl *This = impl_from_IRootStorage(iface);
++  return IStorage_AddRef(&This->IStorage_iface);
++}
++
++static ULONG WINAPI rootstorage_Release(IRootStorage *iface)
++{
++  StorageBaseImpl *This = impl_from_IRootStorage(iface);
++  return IStorage_Release(&This->IStorage_iface);
++}
++
++/* Copy the file to a new one and go on working there. Changes that aren't
++ * committed yet stay pending; they get into the new file only. */
++static HRESULT WINAPI rootstorage_SwitchToFile(IRootStorage *iface, LPOLESTR filename)
++{
++  StorageImpl *storage = impl_from_IRootStorage(iface)->rootStorage;
++  ULONG locked_bytes[ARRAY_SIZE(storage->locked_bytes)];
++  DWORD len, mode = storage->base.openFlags;
++  HANDLE file;
++  WCHAR *name;
++  HRESULT hr;
++
++  TRACE("%p, %s.\n", iface, debugstr_w(filename));
++
++  if (!storage->fileBased)
++    return STG_E_NOTFILEBASEDSTORAGE;
++
++  if (!filename)
++    return STG_E_INVALIDNAME;
++
++  if (STGM_ACCESS_MODE(mode) == STGM_READ)
++    return STG_E_ACCESSDENIED;
++
++  if (!(len = GetFullPathNameW(filename, 0, NULL, NULL)))
++    return STG_E_INVALIDNAME;
++  if (!(name = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR))))
++    return E_OUTOFMEMORY;
++  GetFullPathNameW(filename, len, name, NULL);
++
++  file = CreateFileW(name, GetAccessModeFromSTGM(mode), GetShareModeFromSTGM(mode), NULL,
++                     CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS, 0);
++  if (file == INVALID_HANDLE_VALUE)
++  {
++    switch (GetLastError())
++    {
++      case ERROR_FILE_EXISTS:
++      case ERROR_ALREADY_EXISTS:
++        hr = STG_E_FILEALREADYEXISTS;
++        break;
++
++      case ERROR_PATH_NOT_FOUND:
++        hr = STG_E_PATHNOTFOUND;
++        break;
++
++      case ERROR_INVALID_NAME:
++        hr = STG_E_INVALIDNAME;
++        break;
++
++      default:
++        hr = STG_E_ACCESSDENIED;
++    }
++    HeapFree(GetProcessHeap(), 0, name);
++    return hr;
++  }
++
++  hr = StorageBaseImpl_LockTransaction(&storage->base, FALSE);
++  if (SUCCEEDED(hr))
++  {
++    hr = StorageImpl_Flush(&storage->base);
++    if (SUCCEEDED(hr))
++      hr = FileLockBytesImpl_CopyTo(storage->lockBytes, file);
++    StorageBaseImpl_UnlockTransaction(&storage->base, FALSE);
++  }
++
++  if (SUCCEEDED(hr))
++  {
++    FileLockBytesImpl_Swap(storage->lockBytes, &file, &name);
++    memcpy(locked_bytes, storage->locked_bytes, sizeof(locked_bytes));
++    memset(storage->locked_bytes, 0, sizeof(storage->locked_bytes));
++
++    hr = StorageImpl_GrabLocks(storage, mode);
++    if (FAILED(hr))
++    {
++      FileLockBytesImpl_Swap(storage->lockBytes, &file, &name);
++      memcpy(storage->locked_bytes, locked_bytes, sizeof(locked_bytes));
++    }
++  }
++
++  /* closing the previous file releases its locks */
++  CloseHandle(file);
++  if (FAILED(hr))
++    DeleteFileW(name);
++  HeapFree(GetProcessHeap(), 0, name);
++
++  return hr;
++}
++
++static const IRootStorageVtbl rootstorage_vtbl =
++{
++  rootstorage_QueryInterface,
++  rootstorage_AddRef,
++  rootstorage_Release,
++  rootstorage_SwitchToFile
++};
++
+ static HRESULT Storage_Construct(
+   HANDLE       hFile,
+   LPCOLESTR    pwcsName,
+@@ -6956,6 +7078,12 @@
+   }
+   else
+     *result = &newStorage->base;
++
++  if (SUCCEEDED(hr))
++  {
++    (*result)->IRootStorage_iface.lpVtbl = &rootstorage_vtbl;
++    (*result)->rootStorage = newStorage;
++  }
+ 
+ end:
+   return hr;
+diff --git a/dlls/ole32/storage32.h b/dlls/ole32/storage32.h
+--- a/dlls/ole32/storage32.h
++++ b/dlls/ole32/storage32.h
+@@ -158,6 +158,8 @@
+ };
+ 
+ HRESULT FileLockBytesImpl_Construct(HANDLE hFile, DWORD openFlags, LPCWSTR pwcsName, ILockBytes **pLockBytes);
++HRESULT FileLockBytesImpl_CopyTo(ILockBytes *iface, HANDLE file);
++void FileLockBytesImpl_Swap(ILockBytes *iface, HANDLE *file, WCHAR **name);
+ 
+ /*************************************************************************
+  * Ole Convert support
+@@ -187,6 +189,7 @@
+   IStorage IStorage_iface;
+   IPropertySetStorage IPropertySetStorage_iface; /* interface for adding a properties stream */
+   IDirectWriterLock IDirectWriterLock_iface;
++  IRootStorage IRootStorage_iface;
+   LONG ref;
+ 
+   /*
+@@ -233,6 +236,12 @@
+    */
+   StorageBaseImpl *transactedChild;
+   enum swmr_mode lockingrole;
++
++  /*
++   * Only set for the outermost storage: the object that reads and writes the
++   * file. Same as this object in direct mode.
++   */
++  StorageImpl *rootStorage;
+ };
+ 
+ /* virtual methods for StorageBaseImpl objects */
+@@ -414,6 +423,7 @@
+   ULONG locks_supported;
+ 
+   ILockBytes* lockBytes;
++  BOOL fileBased;
+ 
+   ULONG locked_bytes[8];
+ };

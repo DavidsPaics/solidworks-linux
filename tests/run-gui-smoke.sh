@@ -191,6 +191,7 @@ elif [[ "$mode" == --x11 ]]; then
     x86_64-w64-mingw32-gcc -O2 -Wall -o menudelay.exe "$repo/tests/native/test_menu_delay.c"
     x86_64-w64-mingw32-gcc -O2 -Wall -o richmeasure.exe "$repo/tests/native/test_richedit_measure.c" -lole32 -loleaut32 -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o richservice.exe "$repo/tests/native/test_richedit_service.c" -lole32 -lgdi32
+    x86_64-w64-mingw32-gcc -O2 -Wall -o rootstorage.exe "$repo/tests/native/test_root_storage.c" -lole32 -luuid
     x86_64-w64-mingw32-gcc -O2 -Wall -o desktopgone.exe "$repo/tests/native/test_desktop_gone.c" -lgdi32
     x86_64-w64-mingw32-gcc -O2 -Wall -o gluncover.exe "$repo/tests/native/test_gl_uncover.c" -lopengl32 -lgdi32 -luser32
     x86_64-w64-mingw32-gcc -municode -O2 -Wall -o namelookup.exe "$repo/tests/native/test_name_lookup.c"
@@ -281,6 +282,7 @@ elif [[ "$mode" == --x11 ]]; then
         timeout --kill-after=3s 60s "$1" ./menudelay.exe
         timeout --kill-after=3s 60s "$1" ./richmeasure.exe
         timeout --kill-after=3s 60s "$1" ./richservice.exe
+        timeout --kill-after=3s 60s "$1" ./rootstorage.exe
         timeout --kill-after=3s 60s "$1" ./gluncover.exe
         timeout --kill-after=3s 60s "$1" ./namelookup.exe
         timeout --kill-after=3s 60s "$1" ./localserver.exe
