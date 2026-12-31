@@ -1,0 +1,35 @@
+Subject: winspool: Support PRINTER_ENUM_CATEGORY_3D.
+
+It asks for 3D printers only. The printers of the host print on paper, so the
+list is empty. The page Print3D of SOLIDWORKS offered the paper printer, with a
+print volume of 0 x 0 x 0, instead of a custom 3D printer.
+
+diff --git a/dlls/winspool.drv/info.c b/dlls/winspool.drv/info.c
+--- a/dlls/winspool.drv/info.c
++++ b/dlls/winspool.drv/info.c
+@@ -4055,6 +4055,13 @@
+ 	return FALSE;
+     }
+ 
++    /* all printers of the host print on paper */
++    if (dwType & PRINTER_ENUM_CATEGORY_3D)
++    {
++        TRACE("no 3D printers\n");
++        return TRUE;
++    }
++
+     if (create_printers_reg_key( system_printers_key, &printers_key ))
+     {
+         ERR("Can't create Printers key\n");
+diff --git a/include/winspool.h b/include/winspool.h
+--- a/include/winspool.h
++++ b/include/winspool.h
+@@ -70,6 +70,8 @@
+ #define PRINTER_ENUM_ICON7       0x00400000
+ #define PRINTER_ENUM_ICON8       0x00800000
+ #define PRINTER_ENUM_HIDE        0x01000000
++#define PRINTER_ENUM_CATEGORY_ALL 0x02000000
++#define PRINTER_ENUM_CATEGORY_3D 0x04000000
+ 
+ 
+ /* various printer statuses */

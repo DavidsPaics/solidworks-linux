@@ -96,6 +96,7 @@ Linux container.
 | Forms of macros ignored bold text, sizes, colors, alignment and the disabled look | Patch 0168 |
 | In forms of macros, the arrow keys did not go to the next control | Patch 0169 |
 | Closing the macro editor asked *Save changes to apc?* instead of naming the file | Patch 0170 |
+| *Print3D* offered the paper printer as a 3D printer | Patch 0171 |
 | Open and Save did not accept Linux paths such as `/home/user/part.sldprt` | Patch 0120 |
 | The file dialog of DriveWorksXpress had an empty title bar | Patch 0112 |
 | Part Reviewer lost the pictures of its buttons after the first click | Patch 0113 |
