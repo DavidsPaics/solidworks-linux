@@ -117,21 +117,23 @@ build_helper() (  # <name of scripts/*.c> <deadline or 0> <linker flags...>
 
 # Only a second launch has a deadline.
 run_before() (  # <deadline in SECONDS, or 0> <command...>
-    local deadline=$1 remaining output
+    local deadline=$1 remaining output status=0
     local -a options=()
     shift
     if (( deadline == 0 )); then exec "$@"; fi
     # Stop the whole compiler job, but signal a Wine helper alone. A file
     # handler it has started belongs to the user.
     case "$1" in wine|winepath) options=(--foreground) ;; esac
-    # A child inheriting stdout would hold the command substitution's pipe
-    # open even after timeout has reaped the helper.
-    output=$(mktemp) || return 1
-    trap 'rm -f -- "$output"' EXIT
+    # A file viewer can inherit both streams. Don't let it hold open the
+    # command substitution's pipe or a file manager's capture of stderr.
+    output=$(mktemp -d) || return 1
+    trap 'rm -f -- "$output/out" "$output/err"; rmdir -- "$output"' EXIT
     remaining=$((deadline - SECONDS))
     (( remaining > 0 )) || return 124
-    timeout "${options[@]}" --kill-after=3 "$remaining" "$@" >"$output" || return $?
-    cat -- "$output"
+    timeout "${options[@]}" --kill-after=3 "$remaining" "$@" >"$output/out" 2>"$output/err" || status=$?
+    cat -- "$output/err" >&2
+    (( status == 0 )) || return "$status"
+    cat -- "$output/out"
 )
 
 session_timeout() {

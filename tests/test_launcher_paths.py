@@ -563,11 +563,11 @@ case "$MODE" in
     missing) exit 2 ;;
     transient) grep -q '^sleep ' "$CALLS" || exit 2 ;;
     viewer)
-        # A file handler keeps stdout open until the test releases its lock.
-        (flock -w 3 "$WINEPREFIX/viewer" true || echo "viewer timed out" >> "$CALLS") 2>/dev/null &
+        # A file handler inherits both streams until the test releases its lock.
+        (flock -w 3 "$WINEPREFIX/viewer" true || echo "viewer timed out" >> "$CALLS") &
         ;;
     stuck-helper) exec sleep 30 ;;
-    failed) exit 1 ;;
+    failed) echo "helper error" >&2; exit 1 ;;
     busy) exit 3 ;;
 esac
 printf '00AB1234\r\n'
@@ -589,13 +589,15 @@ printf '00AB1234\r\n'
         self.env["SESSION"] = str(session.pid)
         return session
 
-    def launch(self, mode, *args, error=None):
+    def launch(self, mode, *args, error=None, diagnostic=None):
         self.calls.write_text("")
         result = subprocess.run([self.launcher, *args], env=self.env | {"MODE": mode},
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 1 if error else 0, result.stderr)
         if error:
             self.assertIn(error, result.stderr)
+        if diagnostic:
+            self.assertIn(diagnostic, result.stderr)
         return self.calls.read_text().splitlines()
 
     def test_existing_session_opens_files_or_just_activates(self):
@@ -608,7 +610,7 @@ printf '00AB1234\r\n'
         self.assertEqual(self.launch("open", self.part), [self.started])
         self.assertIsNone(other.poll())
 
-    def test_handoff_does_not_wait_for_a_child_that_inherits_stdout(self):
+    def test_handoff_does_not_wait_for_a_child_that_inherits_output_streams(self):
         self.start_session()
         with (self.prefix / "viewer").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -629,9 +631,12 @@ printf '00AB1234\r\n'
 
     def test_retry_after_a_missing_snapshot(self):
         self.start_session()
-        self.assertEqual(self.launch("transient", self.part),
-                         [self.handoff, "sleep 1", self.handoff, "focus 00AB1234"])
-        self.assertEqual((self.prefix / "paths").read_text().splitlines(), [str(self.part)])
+        assembly = self.part.with_name("ģeometrija (β) [2] #4.SLDASM")
+        assembly.touch()
+        request = f"{self.handoff} WIN:{assembly}"
+        self.assertEqual(self.launch("transient", self.part, assembly),
+                         [request, "sleep 1", request, "focus 00AB1234"])
+        self.assertEqual((self.prefix / "paths").read_text().splitlines(), [str(self.part), str(assembly)])
 
     def test_persistent_mismatch_waits_between_attempts_and_stops(self):
         session = self.start_session()
@@ -681,9 +686,9 @@ sleep() {
 
     def test_helper_errors_never_resubmit_files(self):
         session = self.start_session()
-        for mode, error in (("busy", "timed out"), ("failed", "does not respond")):
+        for mode, error, diagnostic in (("busy", "timed out", None), ("failed", "does not respond", "helper error")):
             with self.subTest(mode=mode):
-                self.assertEqual(self.launch(mode, self.part, error=error), [self.handoff])
+                self.assertEqual(self.launch(mode, self.part, error=error, diagnostic=diagnostic), [self.handoff])
                 self.assertIsNone(session.poll())
 
     def test_blocked_commands_time_out_without_ending_the_session(self):
