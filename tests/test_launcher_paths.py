@@ -543,6 +543,12 @@ sleep() { echo "sleep $1" >> "$CALLS"; SECONDS=$((SECONDS + 60)); }
             'import os, sys\nwith open(os.environ["CALLS"], "a") as f: print("focus", sys.argv[1], file=f)\n')
         for name, body in {
             "notify-send": "exit 0",
+            "flock": f'''
+if [[ "$MODE" == pending-lock && "$1" == -w ]]; then
+    mark_pending
+fi
+exec {shlex.quote(shutil.which("flock"))} "$@"
+''',
             "x86_64-w64-mingw32-gcc": r'''
 echo "build" >> "$CALLS"
 if [[ "$MODE" == pending-build ]]; then wait_for_cancel; fi
@@ -580,10 +586,13 @@ printf '00AB1234\r\n'
         }.items():
             script = root / "fakebin" / name
             script.write_text(r'''#!/usr/bin/env bash
-wait_for_cancel() {
+mark_pending() {
     exec 8>"$WINEPREFIX/pending"
     flock 8
     echo "waiting" >> "$CALLS"
+}
+wait_for_cancel() {
+    mark_pending
     exec sleep 5
 }
 ''' + body + "\n")
@@ -635,14 +644,15 @@ wait_for_cancel() {
     def cancel_during(self, mode):
         self.calls.write_text("")
         with subprocess.Popen([self.launcher, self.part], env=self.env | {"MODE": mode},
-                              stderr=subprocess.DEVNULL) as launcher:
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as launcher:
             try:
                 deadline = time.monotonic() + 3
                 while "waiting" not in self.calls.read_text().splitlines():
                     self.assertLess(time.monotonic(), deadline, f"{mode} did not start")
                     time.sleep(0.02)
                 launcher.terminate()  # Signal just the launcher, not the process group.
-                self.assertEqual(launcher.wait(timeout=3), 143)
+                launcher.communicate(timeout=3)
+                self.assertEqual(launcher.returncode, 143)
                 with (self.prefix / "pending").open() as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             finally:
@@ -697,14 +707,21 @@ wait_for_cancel() {
         self.assertEqual(self.launch("open", self.part, error="timed out"), ["sleep 0.5"] * 3)
         self.assertFalse((self.prefix / "paths").exists())
 
+    def test_cancelling_a_launcher_waiting_for_cleanup_releases_its_pipes(self):
+        # A leftover flock would keep the file manager's pipes open until cleanup finished.
+        with (self.prefix / ".swl-closing").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.cancel_during("pending-lock")
+        self.assertEqual(self.calls.read_text().splitlines(), ["waiting"])
+        self.assertFalse((self.prefix / ".swl-in-use.solidworks").exists())
+
     def test_initial_lock_wait_counts_towards_the_deadline(self):
         self.claim_prefix()
         # A competing launcher wins the prefix just as cleanup finishes.
         with self.common.open("a") as script:
             script.write(r'''
 flock() {
-    [[ $1 == -w ]] || return 1
-    SECONDS=$((SECONDS + $2))
+    if [[ $1 == -n ]]; then SECONDS=$((SECONDS + 60)); return 1; fi
     command flock "$@"
 }
 ''')

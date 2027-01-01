@@ -121,7 +121,7 @@ build_helper() {  # <name of scripts/*.c> <deadline or 0> <linker flags...>
 
 # Only a second launch has a deadline.
 run_before() {  # <deadline in SECONDS, or 0> <command...> sets command_output
-    local deadline=$1 remaining output status=0 job cancelled=0
+    local deadline=$1 remaining output status=0 cancelled=0
     local -a options=()
     shift
     if (( deadline == 0 )); then command_output=$("$@"); return; fi
@@ -133,19 +133,8 @@ run_before() {  # <deadline in SECONDS, or 0> <command...> sets command_output
     output=$(mktemp -d) || return 1
     remaining=$((deadline - SECONDS))
     if (( remaining <= 0 )); then rmdir -- "$output"; return 124; fi
-    # A file manager may cancel just the launcher. Wait in this shell so
-    # the pending helper cannot deliver the file after cancellation.
-    trap 'cancelled=143' TERM
-    trap 'cancelled=129' HUP
-    trap 'cancelled=130' INT
-    timeout "${options[@]}" --kill-after=3 "$remaining" "$@" >"$output/out" 2>"$output/err" &
-    job=$!
-    if (( ! cancelled )); then wait "$job" || status=$?; fi
-    if (( cancelled )); then
-        kill "$job" 2>/dev/null || true
-        wait "$job" || true
-    fi
-    trap - TERM HUP INT
+    swl_run_cancellable timeout "${options[@]}" --kill-after=3 "$remaining" "$@" \
+        >"$output/out" 2>"$output/err" || status=$?
     cat -- "$output/err" >&2
     if (( status == 0 )); then command_output=$(<"$output/out"); fi
     rm -f -- "$output/out" "$output/err"
