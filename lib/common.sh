@@ -467,13 +467,25 @@ swl_prefix_busy() { swl_prefix_program >/dev/null; }
 # this waits until a cleanup in progress is done, and then records this process. `exec` keeps the
 # process ID and start time, so the launcher's claim holds until SOLIDWORKS itself has ended.
 # There can be only one SOLIDWORKS: the claim for it fails while another one is open or starting.
-swl_claim_prefix() {  # <solidworks|edrawings|3dexperience|update>
+swl_claim_prefix() {  # <solidworks|edrawings|3dexperience|update|drawcompare>
     local lock stat status=0
     [[ -d "$WINEPREFIX" ]] || return 0
-    exec {lock}>"$WINEPREFIX/.swl-closing" || return 0
+    exec {lock}>"$WINEPREFIX/.swl-closing" || {
+        [[ "$1" != drawcompare ]] || swl_die "could not lock $WINEPREFIX"
+        return 0
+    }
     if ! flock -n "$lock"; then
         swl_log "waiting for the previous session to finish closing"
-        flock -w 60 "$lock" || swl_warn "the previous session is still closing"
+        flock -w 60 "$lock" || {
+            [[ "$1" != drawcompare ]] || swl_die "the previous session is still closing"
+            swl_warn "the previous session is still closing"
+        }
+    fi
+    # Winetricks can replace shared DLLs. Check both directions under the same
+    # lock so a launcher cannot slip in between checking and claiming the prefix.
+    swl_claimed drawcompare && swl_die "DrawCompare setup is still running. Wait for it to finish."
+    if [[ "$1" == drawcompare ]] && swl_prefix_claimed; then
+        swl_die "the prefix is in use. Close the applications and wait for any update to finish."
     fi
     if [[ "$1" == solidworks ]] && { swl_claimed "$1" || swl_solidworks_runs; }; then
         status=1
@@ -489,14 +501,17 @@ swl_claim_prefix() {  # <solidworks|edrawings|3dexperience|update>
 swl_solidworks_runs() { [[ "$(swl_prefix_processes)" =~ \ [Ss][Ll][Dd][Ww][Oo][Rr][Kk][Ss]\.[Ee][Xx][Ee]($|$'\n') ]]; }
 
 # Is the process with this claim still running? Starts no process, so it can be polled.
-swl_claimed() {  # <solidworks|edrawings|3dexperience|update>
+swl_claimed() {  # <solidworks|edrawings|3dexperience|update|drawcompare>
     local pid start stat
     read -r pid start 2>/dev/null < "$WINEPREFIX/.swl-in-use.$1" || return 1
     read -r stat 2>/dev/null < "/proc/$pid/stat" || return 1
     set -- ${stat##*) }
     [[ "$1" != Z && "${20}" == "$start" ]]
 }
-swl_prefix_claimed() { swl_claimed solidworks || swl_claimed edrawings || swl_claimed 3dexperience || swl_claimed update; }
+swl_prefix_claimed() {
+    swl_claimed solidworks || swl_claimed edrawings || swl_claimed 3dexperience ||
+        swl_claimed update || swl_claimed drawcompare
+}
 
 # End the programs that SOLIDWORKS left running, then wait until Wine and the licence service have shut
 # down in their normal way.
@@ -556,7 +571,7 @@ swl_end_background_when_closed() {
 # a few seconds to exit after SOLIDWORKS has closed, so wait for those.
 swl_require_closed() {
     local program i
-    swl_claim_prefix update
+    swl_claim_prefix "${1:-update}"
     for ((i = 0; i < 20; i++)); do
         program=$(swl_prefix_program) || return 0
         [[ "${program,,}" != sldworks.exe ]] || swl_die "SOLIDWORKS is open. Close it and run this again."
