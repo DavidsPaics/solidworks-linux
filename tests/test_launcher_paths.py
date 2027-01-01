@@ -3,6 +3,7 @@
 import fcntl
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -514,7 +515,7 @@ exec sleep 30
 
 class SecondStartTests(unittest.TestCase):
     def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="user's files ")))
         self.launcher = root / "bin/solidworks"
         self.common = root / "lib/common.sh"
         self.helper = root / "data/tools/open-in-running.exe"
@@ -534,7 +535,8 @@ class SecondStartTests(unittest.TestCase):
             "swl_prepare_webview2_runtime", "swl_gl_identity", "swl_gst_registry", "swl_realview",
             "swl_sw_settings", "swl_remove_old_icons", "swl_remove_old_image_copies", "swl_end_background_when_closed"))
         # Keep the real process and prefix checks. Advance the clock by a minute per poll.
-        self.common.write_text(f"source '{REPO}/lib/common.sh'\nSWL_REPO='{root}'\n{stubs}" + r'''
+        self.common.write_text(f"source {shlex.quote(str(REPO))}/lib/common.sh\n"
+                               f"SWL_REPO={shlex.quote(str(root))}\n{stubs}" + r'''
 sleep() { echo "sleep $1" >> "$CALLS"; SECONDS=$((SECONDS + 60)); }
 ''')
         (root / "scripts/activate-window.py").write_text(
@@ -654,6 +656,19 @@ printf '00AB1234\r\n'
         self.helper.unlink()
         self.assertEqual(self.launch("open", self.part, error="timed out"), ["sleep 0.5"] * 3)
         self.assertFalse((self.prefix / "paths").exists())
+
+    def test_initial_lock_wait_counts_towards_the_deadline(self):
+        self.claim_prefix()
+        # A competing launcher wins the prefix just as cleanup finishes.
+        with self.common.open("a") as script:
+            script.write(r'''
+flock() {
+    [[ $1 == -w ]] || return 1
+    SECONDS=$((SECONDS + $2))
+    command flock "$@"
+}
+''')
+        self.assertEqual(self.launch("open", self.part, error="timed out"), ["sleep 0.5"] * 2)
 
     def test_build_failure_does_not_publish_a_helper_or_start_a_session(self):
         self.start_session()

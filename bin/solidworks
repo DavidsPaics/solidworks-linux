@@ -161,6 +161,9 @@ windows_args() {  # <deadline> [files...] sets args
 # Exit after handing off the files. Return only if we claimed the prefix for a fresh start.
 use_open_session() {
     local deadline=$((SECONDS + 180)) helper='' window status
+    # Other launchers may also be waiting for the previous session to close.
+    # Count that wait if one of them claims the prefix first.
+    swl_claim_prefix solidworks && return 0
     swl_log "SOLIDWORKS is already open or starting: using that session"
     # Share open-in-running's three minutes across startup, path conversion
     # and retries. Its own readiness loop cannot time out a blocked COM call.
@@ -201,7 +204,7 @@ use_open_session() {
 }
 
 if [[ $app == solidworks ]]; then
-    swl_claim_prefix solidworks || use_open_session "$@"
+    use_open_session "$@"
 else
     swl_claim_prefix "$app"
 fi
