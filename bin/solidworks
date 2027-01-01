@@ -100,7 +100,7 @@ if [[ -z "${WINEDEBUG:-}" ]]; then
 fi
 
 # Small Windows programs that the launcher needs, built on first use. Prints the path.
-build_helper() (  # <name of scripts/*.c> <linker flags...>
+build_helper() (  # <name of scripts/*.c> <deadline or 0> <linker flags...>
     local source="$SWL_REPO/scripts/$1.c"
     local helper="$SWL_DATA/tools/$1.exe" candidate
     if [[ ! -s "$helper" || "$source" -nt "$helper" ]]; then
@@ -108,49 +108,98 @@ build_helper() (  # <name of scripts/*.c> <linker flags...>
         mkdir -p -- "${helper%/*}" || return 1
         candidate=$(mktemp -- "$helper.XXXXXXXX") || return 1
         trap 'rm -f -- "$candidate"' EXIT
-        x86_64-w64-mingw32-gcc -O2 -municode -mconsole "$source" -o "$candidate" "${@:2}" || return 1
+        run_before "$2" x86_64-w64-mingw32-gcc -O2 -municode -mconsole "$source" -o "$candidate" "${@:3}" >&2 ||
+            return $?
         mv -fT -- "$candidate" "$helper" || return 1
     fi
     printf '%s\n' "$helper"
 )
 
-windows_args() {  # sets args
-    local a path converted
+# Only a second launch has a deadline.
+run_before() (  # <deadline in SECONDS, or 0> <command...>
+    local deadline=$1 remaining output
+    local -a options=()
+    shift
+    if (( deadline == 0 )); then exec "$@"; fi
+    # Stop the whole compiler job, but signal a Wine helper alone. A file
+    # handler it has started belongs to the user.
+    case "$1" in wine|winepath) options=(--foreground) ;; esac
+    # A child inheriting stdout would hold the command substitution's pipe
+    # open even after timeout has reaped the helper.
+    output=$(mktemp) || return 1
+    trap 'rm -f -- "$output"' EXIT
+    remaining=$((deadline - SECONDS))
+    (( remaining > 0 )) || return 124
+    timeout "${options[@]}" --kill-after=3 "$remaining" "$@" >"$output" || return $?
+    cat -- "$output"
+)
+
+session_timeout() {
+    local advice="Check for a dialog and see which files opened before trying again."
+    swl_notify "SOLIDWORKS is already open or starting" "$advice"
+    swl_die "timed out waiting for the existing SOLIDWORKS session. $advice"
+}
+
+windows_args() {  # <deadline> [files...] sets args
+    local deadline=$1 a path converted
+    shift
     args=()
     for a in "$@"; do
         if [[ "$a" == -* || ! -e "$a" ]]; then args+=("$a"); continue; fi
         path=$(readlink -f -- "$a") || swl_die "could not resolve file path: $a"
-        converted=$(winepath -w "$path") || swl_die "could not convert file path for Wine: $a"
+        converted=$(run_before "$deadline" winepath -w "$path") || {
+            case $? in 124|137) (( deadline == 0 )) || session_timeout ;; esac
+            swl_die "could not convert file path for Wine: $a"
+        }
         [[ -n "$converted" ]] || swl_die "could not convert file path for Wine: $a"
         args+=("$converted")
     done
 }
 
-# Open the files in the SOLIDWORKS that is open or starting. Returns 2 if it has ended meanwhile.
+# Exit after handing off the files. Return only if we claimed the prefix for a fresh start.
 use_open_session() {
-    local helper window status=0
+    local deadline=$((SECONDS + 180)) helper='' window status
     swl_log "SOLIDWORKS is already open or starting: using that session"
-    helper=$(build_helper open-in-running -lole32 -loleaut32 -luuid -lshell32 -luser32) ||
-        swl_die "SOLIDWORKS is already open (opening files there requires x86_64-w64-mingw32-gcc)"
-    # Start no Windows program before SOLIDWORKS itself: the launcher may have to restart Wine first.
-    until swl_solidworks_runs; do
-        swl_claimed solidworks || return 2
-        sleep 0.5
+    # Share open-in-running's three minutes across startup, path conversion
+    # and retries. Its own readiness loop cannot time out a blocked COM call.
+    while (( SECONDS < deadline )); do
+        if swl_solidworks_runs; then
+            if [[ -z "$helper" ]]; then
+                helper=$(build_helper open-in-running "$deadline" -lole32 -loleaut32 -luuid -lshell32 -luser32) || {
+                    case $? in 124|137) session_timeout ;; esac
+                    swl_die "could not build open-in-running.exe (requires x86_64-w64-mingw32-gcc)"
+                }
+                windows_args "$deadline" "$@"
+            fi
+            status=0
+            window=$(WINEDEBUG=-all run_before "$deadline" wine "$helper" "${args[@]}") || status=$?
+            case $status in
+                0)
+                    window=${window%$'\r'}
+                    if [[ -n "$window" ]]; then
+                        timeout -k 1 3 python3 "$SWL_REPO/scripts/activate-window.py" "$window" || true
+                    fi
+                    exit 0 ;;
+                2) ;; # No session in the Windows snapshot. No files have been sent yet.
+                3|124|137) session_timeout ;;
+                *) swl_notify "SOLIDWORKS is already open" "It does not respond."
+                   swl_die "SOLIDWORKS is already open, but does not respond" ;;
+            esac
+        elif swl_claimed solidworks; then
+            # Start no Windows program yet: the first launcher may have to restart Wine.
+            sleep 0.5
+            continue
+        fi
+        (( SECONDS < deadline )) || break
+        swl_claim_prefix solidworks --no-wait && return 0
+        # Linux may still see a process that Wine no longer lists.
+        sleep 1
     done
-    windows_args "$@"
-    window=$(WINEDEBUG=-all wine "$helper" "${args[@]}" | tr -d '\r') || status=$?
-    if (( status != 0 && status != 2 )); then
-        swl_notify "SOLIDWORKS is already open" "It does not respond."
-        swl_die "SOLIDWORKS is already open, but does not respond"
-    fi
-    (( status )) || python3 "$SWL_REPO/scripts/activate-window.py" "$window" || true
-    return $status
+    session_timeout
 }
 
 if [[ $app == solidworks ]]; then
-    until swl_claim_prefix solidworks; do
-        if use_open_session "$@"; then exit 0; fi
-    done
+    swl_claim_prefix solidworks || use_open_session "$@"
 else
     swl_claim_prefix "$app"
 fi
@@ -168,7 +217,7 @@ swl_sync_dpi
 swl_sync_theme
 swl_prepare_webview2_runtime
 
-windows_args "$@"
+windows_args 0 "$@"
 args=("C:\\${app_exe//\//\\}" "${args[@]}")
 
 swl_gst_registry
@@ -186,7 +235,7 @@ ln -sfnT -- "${log##*/}" "$SWL_LOGS/$app-latest.log" ||
     swl_warn "could not update $SWL_LOGS/$app-latest.log"
 swl_log "log: $log"
 if [[ $app == edrawings ]]; then
-    if helper=$(build_helper edrawings-startup -luser32 -lshell32 2>>"$log"); then
+    if helper=$(build_helper edrawings-startup 0 -luser32 -lshell32 2>>"$log"); then
         args=("$helper" "${args[@]}")
     else
         swl_warn "could not build the eDrawings startup repaint helper (requires x86_64-w64-mingw32-gcc)"
@@ -199,7 +248,7 @@ if [[ "$document_windows" == auto ]]; then
     [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:KDE:* ]] && document_windows=1 || document_windows=0
 fi
 if [[ $app != edrawings && "$document_windows" == 1 ]]; then
-    if helper=$(build_helper document-windows -luser32 -lgdi32 -lshell32 2>>"$log"); then
+    if helper=$(build_helper document-windows 0 -luser32 -lgdi32 -lshell32 2>>"$log"); then
         # It waits for the SOLIDWORKS window and ends with it.
         if [[ $app == solidworks ]]; then
             ( trap '' HUP; exec wine "$helper" >>"$log" 2>&1 </dev/null ) &

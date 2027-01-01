@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Logs: every launch of `bin/solidworks` writes its own `$SWL_DATA/logs/solidworks-<date>-<time>-<id>.log`
+Each new SOLIDWORKS session writes its own `$SWL_DATA/logs/solidworks-<date>-<time>-<id>.log`
 (`solidworks-latest.log` links to the newest). `SWL_DEBUG=1 bin/solidworks` adds `+seh,+loaddll`.
 `bin/solidworks --edrawings` writes its viewer logs separately (`edrawings-latest.log`).
 Build and setup logs are in the same folder. `$SWL_DATA` defaults to `~/.local/share/solidworks-linux`.
@@ -151,6 +151,13 @@ Framework 4.8 installer in the winetricks cache when that file and `7z` are avai
 If the licence text is blank when eDrawings first starts, use `bin/solidworks --edrawings` with a
 working WebView2 runtime. Its startup helper asks the embedded browser to repaint after it appears.
 The helper builds on first use with `x86_64-w64-mingw32-gcc`.
+
+## A second launch timed out
+
+Opening another file from the desktop uses the SOLIDWORKS session already running or starting.
+The launcher waits up to three minutes for that session to respond. A timeout leaves the session
+open. Look for a dialog waiting for input, then check which files opened before trying again.
+If SOLIDWORKS is still starting, check `$SWL_DATA/logs/solidworks-latest.log`.
 
 ## SOLIDWORKS closed, but its process is still running
 
