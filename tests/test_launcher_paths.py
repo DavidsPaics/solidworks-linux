@@ -569,6 +569,11 @@ case "$MODE" in
         (flock -w 3 "$WINEPREFIX/viewer" true || echo "viewer timed out" >> "$CALLS") &
         ;;
     stuck-helper) exec sleep 30 ;;
+    pending)
+        exec 8>"$WINEPREFIX/pending"
+        flock 8
+        echo "waiting" >> "$CALLS"
+        exec sleep 5 ;;
     failed) echo "helper error" >&2; exit 1 ;;
     busy) exit 3 ;;
 esac
@@ -621,6 +626,23 @@ printf '00AB1234\r\n'
     def test_session_closed_before_handoff_starts_once(self):
         self.start_session()
         self.assertEqual(self.launch("closed", self.part), [self.handoff, self.started])
+
+    def test_cancelling_the_launcher_stops_the_pending_request(self):
+        session = self.start_session()
+        with subprocess.Popen([self.launcher, self.part], env=self.env | {"MODE": "pending"},
+                              stderr=subprocess.DEVNULL) as launcher:
+            try:
+                deadline = time.monotonic() + 3
+                while "waiting" not in self.calls.read_text().splitlines():
+                    self.assertLess(time.monotonic(), deadline, "helper did not start")
+                    time.sleep(0.02)
+                launcher.terminate()  # Signal just the launcher, not the process group.
+                self.assertNotEqual(launcher.wait(timeout=3), 0)
+                with (self.prefix / "pending").open() as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertIsNone(session.poll())
+            finally:
+                launcher.kill()
 
     def test_failed_lock_on_retry_cannot_start_a_duplicate(self):
         session = self.start_session()
