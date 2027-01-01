@@ -200,7 +200,7 @@ swl_sync_theme
         start = launcher.index('document_windows="${SWL_DOCUMENT_WINDOWS:-auto}"')
         block = launcher[start:launcher.index("# In a detached process, so that it outlives", start)]
         # The platform can start SOLIDWORKS again, so there the helper runs as long as the browser is open: once here.
-        script = ('set -euo pipefail; app=$1; log=/dev/null; build_helper() { echo "$1.exe"; }\n'
+        script = ('set -euo pipefail; app=$1; log=/dev/null; build_helper() { helper="$1.exe"; }\n'
                   'n=0; swl_claimed() { ((n++ < 1)); }\n'
                   'wine() { echo "wine $*" >&3; }; swl_warn() { echo "$*" >&3; }; exec 3>&1\n'
                   + block.replace("exec wine", "wine") + "wait\n")
@@ -545,6 +545,7 @@ sleep() { echo "sleep $1" >> "$CALLS"; SECONDS=$((SECONDS + 60)); }
             "notify-send": "exit 0",
             "x86_64-w64-mingw32-gcc": r'''
 echo "build" >> "$CALLS"
+if [[ "$MODE" == pending-build ]]; then wait_for_cancel; fi
 if [[ "$MODE" == stuck-build ]]; then exec sleep 30; fi
 if [[ "$MODE" == failed-build ]]; then exit 2; fi
 while [[ $# -gt 0 && "$1" != -o ]]; do shift; done
@@ -552,6 +553,7 @@ echo "built" > "$2"
 ''',
             "winepath": r'''
 echo "$2" >> "$WINEPREFIX/paths"
+if [[ "$MODE" == pending-path ]]; then wait_for_cancel; fi
 if [[ "$MODE" == stuck-path ]]; then exec sleep 30; fi
 if [[ "$MODE" == failed-path ]]; then exit 2; fi
 printf "WIN:%s\n" "$2"
@@ -569,11 +571,7 @@ case "$MODE" in
         (flock -w 3 "$WINEPREFIX/viewer" true || echo "viewer timed out" >> "$CALLS") &
         ;;
     stuck-helper) exec sleep 30 ;;
-    pending)
-        exec 8>"$WINEPREFIX/pending"
-        flock 8
-        echo "waiting" >> "$CALLS"
-        exec sleep 5 ;;
+    pending-helper) wait_for_cancel ;;
     failed) echo "helper error" >&2; exit 1 ;;
     busy) exit 3 ;;
 esac
@@ -581,7 +579,14 @@ printf '00AB1234\r\n'
 ''',
         }.items():
             script = root / "fakebin" / name
-            script.write_text("#!/usr/bin/env bash\n" + body + "\n")
+            script.write_text(r'''#!/usr/bin/env bash
+wait_for_cancel() {
+    exec 8>"$WINEPREFIX/pending"
+    flock 8
+    echo "waiting" >> "$CALLS"
+    exec sleep 5
+}
+''' + body + "\n")
             script.chmod(0o755)
         self.env = os.environ | {"WINEPREFIX": str(self.prefix), "SWL_DATA": str(root / "data"),
                                  "SWL_LOGS": str(root / "logs"), "CALLS": str(self.calls), "DISPLAY": "",
@@ -627,22 +632,35 @@ printf '00AB1234\r\n'
         self.start_session()
         self.assertEqual(self.launch("closed", self.part), [self.handoff, self.started])
 
-    def test_cancelling_the_launcher_stops_the_pending_request(self):
-        session = self.start_session()
-        with subprocess.Popen([self.launcher, self.part], env=self.env | {"MODE": "pending"},
+    def cancel_during(self, mode):
+        self.calls.write_text("")
+        with subprocess.Popen([self.launcher, self.part], env=self.env | {"MODE": mode},
                               stderr=subprocess.DEVNULL) as launcher:
             try:
                 deadline = time.monotonic() + 3
                 while "waiting" not in self.calls.read_text().splitlines():
-                    self.assertLess(time.monotonic(), deadline, "helper did not start")
+                    self.assertLess(time.monotonic(), deadline, f"{mode} did not start")
                     time.sleep(0.02)
                 launcher.terminate()  # Signal just the launcher, not the process group.
-                self.assertNotEqual(launcher.wait(timeout=3), 0)
+                self.assertEqual(launcher.wait(timeout=3), 143)
                 with (self.prefix / "pending").open() as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                self.assertIsNone(session.poll())
             finally:
                 launcher.kill()
+
+    def test_cancelling_the_launcher_stops_the_pending_request(self):
+        session = self.start_session()
+        scratch = self.prefix / "scratch"
+        scratch.mkdir()
+        self.env["TMPDIR"] = str(scratch)
+        for mode in ("pending-path", "pending-helper", "pending-build"):
+            with self.subTest(mode=mode):
+                if mode == "pending-build":
+                    self.helper.unlink()
+                self.cancel_during(mode)
+                self.assertIsNone(session.poll())
+                self.assertEqual(list(scratch.iterdir()), [])
+        self.assertEqual(list(self.helper.parent.iterdir()), [])
 
     def test_failed_lock_on_retry_cannot_start_a_duplicate(self):
         session = self.start_session()

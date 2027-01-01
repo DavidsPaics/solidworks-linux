@@ -99,22 +99,25 @@ if [[ -z "${WINEDEBUG:-}" ]]; then
     else export WINEDEBUG="err+all,fixme-all,warn-all"; fi
 fi
 
-# Small Windows programs that the launcher needs, built on first use. Prints the path.
-build_helper() (  # <name of scripts/*.c> <deadline or 0> <linker flags...>
-    local source="$SWL_REPO/scripts/$1.c"
-    local helper="$SWL_DATA/tools/$1.exe" candidate
-    if [[ ! -s "$helper" || "$source" -nt "$helper" ]]; then
-        command -v x86_64-w64-mingw32-gcc >/dev/null || return 1
-        mkdir -p -- "${helper%/*}" || return 1
-        candidate=$(mktemp -- "$helper.XXXXXXXX") || return 1
-        trap 'rm -f -- "$candidate"' EXIT
-        run_before "$2" x86_64-w64-mingw32-gcc -O2 -municode -mconsole \
-            "$source" -o "$candidate" "${@:3}" || return $?
+# Build on first use. Set helper in the launcher so it can cancel a pending build.
+build_helper() {  # <name of scripts/*.c> <deadline or 0> <linker flags...>
+    local source="$SWL_REPO/scripts/$1.c" candidate status=0
+    helper="$SWL_DATA/tools/$1.exe"
+    [[ -s "$helper" && ! "$source" -nt "$helper" ]] && return 0
+    command -v x86_64-w64-mingw32-gcc >/dev/null || return 1
+    mkdir -p -- "${helper%/*}" || return 1
+    candidate=$(mktemp -- "$helper.XXXXXXXX") || return 1
+    trap 'rm -f -- "$candidate"' EXIT
+    run_before "$2" x86_64-w64-mingw32-gcc -O2 -municode -mconsole \
+        "$source" -o "$candidate" "${@:3}" || status=$?
+    if (( status == 0 )); then
         [[ -z "$command_output" ]] || printf '%s\n' "$command_output" >&2
-        mv -fT -- "$candidate" "$helper" || return 1
+        mv -fT -- "$candidate" "$helper" || status=1
     fi
-    printf '%s\n' "$helper"
-)
+    (( status == 0 )) || rm -f -- "$candidate"
+    trap - EXIT
+    return "$status"
+}
 
 # Only a second launch has a deadline.
 run_before() {  # <deadline in SECONDS, or 0> <command...> sets command_output
@@ -185,7 +188,7 @@ use_open_session() {
     while (( SECONDS < deadline )); do
         if swl_solidworks_runs; then
             if [[ -z "$helper" ]]; then
-                helper=$(build_helper open-in-running "$deadline" -lole32 -loleaut32 -luuid -lshell32 -luser32) || {
+                build_helper open-in-running "$deadline" -lole32 -loleaut32 -luuid -lshell32 -luser32 || {
                     case $? in 124|137) session_timeout ;; esac
                     swl_die "could not build open-in-running.exe (requires x86_64-w64-mingw32-gcc)"
                 }
@@ -255,7 +258,7 @@ ln -sfnT -- "${log##*/}" "$SWL_LOGS/$app-latest.log" ||
     swl_warn "could not update $SWL_LOGS/$app-latest.log"
 swl_log "log: $log"
 if [[ $app == edrawings ]]; then
-    if helper=$(build_helper edrawings-startup 0 -luser32 -lshell32 2>>"$log"); then
+    if build_helper edrawings-startup 0 -luser32 -lshell32 2>>"$log"; then
         args=("$helper" "${args[@]}")
     else
         swl_warn "could not build the eDrawings startup repaint helper (requires x86_64-w64-mingw32-gcc)"
@@ -268,7 +271,7 @@ if [[ "$document_windows" == auto ]]; then
     [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:KDE:* ]] && document_windows=1 || document_windows=0
 fi
 if [[ $app != edrawings && "$document_windows" == 1 ]]; then
-    if helper=$(build_helper document-windows 0 -luser32 -lgdi32 -lshell32 2>>"$log"); then
+    if build_helper document-windows 0 -luser32 -lgdi32 -lshell32 2>>"$log"; then
         # It waits for the SOLIDWORKS window and ends with it.
         if [[ $app == solidworks ]]; then
             ( trap '' HUP; exec wine "$helper" >>"$log" 2>&1 </dev/null ) &
