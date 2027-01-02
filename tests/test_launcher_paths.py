@@ -542,7 +542,7 @@ sleep() { echo "sleep $1" >> "$CALLS"; SECONDS=$((SECONDS + 60)); }
         (root / "scripts/activate-window.py").write_text(
             'import os, sys\nwith open(os.environ["CALLS"], "a") as f: print("focus", sys.argv[1], file=f)\n')
         for name, body in {
-            "notify-send": "exit 0",
+            "notify-send": 'printf "%s\\n" "$*" >> "$WINEPREFIX/notices"',
             "flock": f'''
 if [[ "$MODE" == pending-lock && "$1" == -w ]]; then
     mark_pending
@@ -578,6 +578,11 @@ case "$MODE" in
         ;;
     stuck-helper) exec sleep 30 ;;
     pending-helper) wait_for_cancel ;;
+    rejected)
+        printf 'could not open %s (error 2)\r\n' "$3" >&2
+        printf '00AB1234\r\n'
+        exit 4 ;;
+    rejected-no-window) exit 4 ;;
     failed) echo "helper error" >&2; exit 1 ;;
     busy) exit 3 ;;
 esac
@@ -625,6 +630,7 @@ wait_for_cancel() {
         self.start_session("sldworks.EXE")
         self.assertEqual(self.launch("open", self.part), [self.handoff, "focus 00AB1234"])
         self.assertEqual(self.launch("open"), [str(self.helper), "focus 00AB1234"])
+        self.assertFalse((self.prefix / "notices").exists())
 
     def test_similarly_named_program_does_not_count_as_solidworks(self):
         other = self.start_session("Copy of SLDWORKS.exe")
@@ -762,6 +768,25 @@ sleep() {
             with self.subTest(mode=mode):
                 self.assertEqual(self.launch(mode, self.part, error=error, diagnostic=diagnostic), [self.handoff])
                 self.assertIsNone(session.poll())
+
+    def test_rejected_file_reports_failure_and_still_activates_the_session(self):
+        session = self.start_session()
+        missing = r"C:\trūkst 部品.SLDASM"
+        drawing = self.part.with_suffix(".SLDDRW")
+        drawing.touch()
+        calls = self.launch("rejected", self.part, missing, drawing, error="could not open one or more files",
+                            diagnostic=f"could not open {missing} (error 2)")
+        self.assertEqual(calls, [f"{self.handoff} {missing} WIN:{drawing}", "focus 00AB1234"])
+        self.assertIsNone(session.poll())
+        notices = (self.prefix / "notices").read_text().splitlines()
+        self.assertEqual(len(notices), 1)
+        self.assertIn("retry only", notices[0])
+        self.assertNotIn(missing, notices[0])
+
+    def test_rejection_without_a_window_does_not_activate_a_converted_path(self):
+        self.start_session()
+        self.assertEqual(self.launch("rejected-no-window", self.part, error="could not open one or more files"),
+                         [self.handoff])
 
     def test_blocked_commands_time_out_without_ending_the_session(self):
         session = self.start_session()

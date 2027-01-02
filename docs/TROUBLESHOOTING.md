@@ -152,9 +152,13 @@ If the licence text is blank when eDrawings first starts, use `bin/solidworks --
 working WebView2 runtime. Its startup helper asks the embedded browser to repaint after it appears.
 The helper builds on first use with `x86_64-w64-mingw32-gcc`.
 
-## A second launch timed out
+## A second launch failed or timed out
 
 Opening another file from the desktop uses the SOLIDWORKS session already running or starting.
+If Wine rejects a file, the launcher still tries the remaining files and reports a failure.
+Check which files opened and retry only the missing ones. When run from a terminal, the launcher
+prints each rejected path and its Windows error code.
+
 The launcher waits up to three minutes for that session to respond. A timeout leaves the session
 open. Look for a dialog waiting for input, then check which files opened before trying again.
 If SOLIDWORKS is still starting, check `$SWL_DATA/logs/solidworks-latest.log`.
