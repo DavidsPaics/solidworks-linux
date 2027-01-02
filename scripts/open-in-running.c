@@ -4,7 +4,8 @@
  * SOLIDWORKS' own swShellFileLauncher.exe, which Windows uses for a double-click on a file, does the opening. It
  * silently drops the file while SOLIDWORKS is still starting, so wait until SOLIDWORKS says that it is ready.
  *
- * Prints the X11 window to bring to the front. Exit code: 0 done, 2 SOLIDWORKS has ended meanwhile, 3 it did not become ready in time. */
+ * Prints the X11 window to bring to the front. Exit codes: 0 done, 2 session ended before handoff,
+ * 3 session not ready in time, 4 one or more files rejected (do not retry the batch). */
 #define COBJMACROS
 #include <windows.h>
 #include <shellapi.h>
@@ -78,7 +79,7 @@ int wmain(int argc, WCHAR **argv)
     ULONGLONG end = GetTickCount64() + TIMEOUT_SECONDS * 1000;
     struct search search = { 0 };
     DWORD_PTR answer;
-    int i;
+    int i, status = 0;
 
     CoInitialize(NULL);
     for (;; Sleep(500))
@@ -96,10 +97,19 @@ int wmain(int argc, WCHAR **argv)
     for (i = 1; i < argc; i++)
     {
         INT_PTR result = (INT_PTR)ShellExecuteW(NULL, NULL, argv[i], NULL, NULL, SW_SHOWNORMAL);
-        if (result <= 32) fwprintf(stderr, L"could not open %ls (error %d)\n", argv[i], (int)result);
+        if (result <= 32)
+        {
+            /* stderr goes to the Linux launcher. The Windows code page can lose part of the path. */
+            static char path[3 * 32768]; /* at most three UTF-8 bytes per UTF-16 code unit */
+            if (WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, path, sizeof(path), NULL, NULL))
+                fprintf(stderr, "could not open %s (error %d)\n", path, (int)result);
+            else
+                fprintf(stderr, "could not open file %d (error %d)\n", i, (int)result);
+            status = 4;
+        }
     }
     /* a modal dialog has the focus instead of its disabled owner */
     if (!IsWindowEnabled(search.window)) search.window = GetLastActivePopup(search.window);
     printf("%p\n", GetPropW(search.window, L"__wine_x11_whole_window"));
-    return 0;
+    return status;
 }
