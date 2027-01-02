@@ -1,12 +1,13 @@
 """Exercise launcher argument conversion and DPI handling without SOLIDWORKS or Wine."""
 
+import fcntl
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 
@@ -194,59 +195,12 @@ swl_sync_theme
                 self.assertEqual(commands, [] if written is None else [
                     rf"reg add HKCU\Software\Wine\File Dialogs /v DarkMode /t REG_DWORD /d {written} /f"])
 
-    def test_second_start_uses_the_open_session(self):
-        # A stand-in for SOLIDWORKS runs in the prefix. The helper finds it (0), or it has just been closed (2).
-        for status in (0, 2):
-            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                tools, app = root / "data/tools", root / "prefix/drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS"
-                for directory in (root / "bin", root / "lib", root / "fakebin", tools, app):
-                    directory.mkdir(parents=True)
-                (app / "SLDWORKS.exe").touch()
-                shutil.copy2(REPO / "bin/solidworks", root / "bin/solidworks")
-                stubs = "".join(f"{name}() {{ :; }}\n" for name in (
-                    "swl_use_wine", "swl_check_screen_layout", "swl_sync_dpi", "swl_sync_theme", "swl_check_wine_build",
-                    "swl_prepare_webview2_runtime", "swl_gl_identity", "swl_gst_registry", "swl_realview",
-                    "swl_sw_settings", "swl_remove_old_icons", "swl_remove_old_image_copies",
-                    "swl_end_background_when_closed"))
-                (root / "lib/common.sh").write_text(f"source '{REPO}/lib/common.sh'\n{stubs}")
-                for name, body in {
-                    "winepath": 'printf "WIN:%s\\n" "$2"',
-                    "wine": 'printf "%s\\n" "$*" >> "$CALLS"\n'
-                            f'[[ "$1" != *open-in-running.exe ]] || {{ [[ {status} == 0 ]] || kill "$SESSION"; exit {status}; }}',
-                }.items():
-                    (root / "fakebin" / name).write_text("#!/usr/bin/env bash\n" + body + "\n")
-                    (root / "fakebin" / name).chmod(0o755)
-                helper = tools / "open-in-running.exe"
-                helper.write_text("built")
-                os.utime(helper, (time.time() + 60,) * 2)
-                part = root / "a part.SLDPRT"
-                part.touch()
-                env = os.environ | {"WINEPREFIX": str(root / "prefix"), "SWL_DATA": str(root / "data"),
-                                    "SWL_LOGS": str(root / "logs"), "CALLS": str(root / "calls"), "DISPLAY": "",
-                                    "PATH": f"{root}/fakebin:{os.environ['PATH']}"}
-                session = subprocess.Popen(["C:\\Program Files\\SLDWORKS.exe", "30"],
-                                           executable=shutil.which("sleep"), env=env)
-                reaper = threading.Thread(target=session.wait)
-                reaper.start()
-                try:
-                    result = subprocess.run([root / "bin/solidworks", part], env=env | {"SESSION": str(session.pid)},
-                                            capture_output=True, text=True, timeout=20)
-                finally:
-                    session.kill()
-                    reaper.join()
-                self.assertEqual(result.returncode, 0, result.stderr)
-                calls = (root / "calls").read_text().splitlines()
-                self.assertEqual(calls[0], f"{helper} WIN:{part}")
-                started = [f"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\SLDWORKS.exe WIN:{part}"]
-                self.assertEqual(calls[1:], started if status == 2 else [])
-
     def test_document_windows_are_on_for_plasma_and_can_be_chosen(self):
         launcher = (REPO / "bin/solidworks").read_text()
         start = launcher.index('document_windows="${SWL_DOCUMENT_WINDOWS:-auto}"')
         block = launcher[start:launcher.index("# In a detached process, so that it outlives", start)]
         # The platform can start SOLIDWORKS again, so there the helper runs as long as the browser is open: once here.
-        script = ('set -euo pipefail; app=$1; log=/dev/null; build_helper() { echo "$1.exe"; }\n'
+        script = ('set -euo pipefail; app=$1; log=/dev/null; build_helper() { helper="$1.exe"; }\n'
                   'n=0; swl_claimed() { ((n++ < 1)); }\n'
                   'wine() { echo "wine $*" >&3; }; swl_warn() { echo "$*" >&3; }; exec 3>&1\n'
                   + block.replace("exec wine", "wine") + "wait\n")
@@ -558,6 +512,267 @@ exec sleep 30
             self.assertEqual(layout.read_text(), "previous layout\n")
             self.assertFalse((prefix / "launched").exists())
 
+
+class SecondStartTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="user's files ")))
+        self.launcher = root / "bin/solidworks"
+        self.common = root / "lib/common.sh"
+        self.helper = root / "data/tools/open-in-running.exe"
+        self.calls = root / "calls"
+        self.part = root / "a part.SLDPRT"
+        self.prefix = root / "prefix"
+        app = self.prefix / "drive_c/Program Files/SOLIDWORKS Corp/SOLIDWORKS"
+        for directory in (root / "bin", root / "lib", root / "fakebin", root / "scripts", self.helper.parent, app):
+            directory.mkdir(parents=True)
+        (app / "SLDWORKS.exe").touch()
+        self.part.touch()
+        self.calls.touch()
+        self.helper.write_text("built")
+        shutil.copy2(REPO / "bin/solidworks", self.launcher)
+        stubs = "".join(f"{name}() {{ :; }}\n" for name in (
+            "swl_use_wine", "swl_check_screen_layout", "swl_sync_dpi", "swl_sync_theme", "swl_check_wine_build",
+            "swl_prepare_webview2_runtime", "swl_gl_identity", "swl_gst_registry", "swl_realview",
+            "swl_sw_settings", "swl_remove_old_icons", "swl_remove_old_image_copies", "swl_end_background_when_closed"))
+        # Keep the real process and prefix checks. Advance the clock by a minute per poll.
+        self.common.write_text(f"source {shlex.quote(str(REPO))}/lib/common.sh\n"
+                               f"SWL_REPO={shlex.quote(str(root))}\n{stubs}" + r'''
+sleep() { echo "sleep $1" >> "$CALLS"; SECONDS=$((SECONDS + 60)); }
+''')
+        (root / "scripts/activate-window.py").write_text(
+            'import os, sys\nwith open(os.environ["CALLS"], "a") as f: print("focus", sys.argv[1], file=f)\n')
+        for name, body in {
+            "notify-send": "exit 0",
+            "flock": f'''
+if [[ "$MODE" == pending-lock && "$1" == -w ]]; then
+    mark_pending
+fi
+exec {shlex.quote(shutil.which("flock"))} "$@"
+''',
+            "x86_64-w64-mingw32-gcc": r'''
+echo "build" >> "$CALLS"
+if [[ "$MODE" == pending-build ]]; then wait_for_cancel; fi
+if [[ "$MODE" == stuck-build ]]; then exec sleep 30; fi
+if [[ "$MODE" == failed-build ]]; then exit 2; fi
+while [[ $# -gt 0 && "$1" != -o ]]; do shift; done
+echo "built" > "$2"
+''',
+            "winepath": r'''
+echo "$2" >> "$WINEPREFIX/paths"
+if [[ "$MODE" == pending-path ]]; then wait_for_cancel; fi
+if [[ "$MODE" == stuck-path ]]; then exec sleep 30; fi
+if [[ "$MODE" == failed-path ]]; then exit 2; fi
+printf "WIN:%s\n" "$2"
+''',
+            "wine": r'''
+echo "$*" >> "$CALLS"
+[[ "$1" == *open-in-running.exe ]] || exit 0
+case "$MODE" in
+    closed) kill "$SESSION"; exit 2 ;;
+    lock-lost) rm "$WINEPREFIX/.swl-closing"; mkdir "$WINEPREFIX/.swl-closing"; exit 2 ;;
+    missing) exit 2 ;;
+    transient) grep -q '^sleep ' "$CALLS" || exit 2 ;;
+    viewer)
+        # A file handler inherits both streams until the test releases its lock.
+        (flock -w 3 "$WINEPREFIX/viewer" true || echo "viewer timed out" >> "$CALLS") &
+        ;;
+    stuck-helper) exec sleep 30 ;;
+    pending-helper) wait_for_cancel ;;
+    failed) echo "helper error" >&2; exit 1 ;;
+    busy) exit 3 ;;
+esac
+printf '00AB1234\r\n'
+''',
+        }.items():
+            script = root / "fakebin" / name
+            script.write_text(r'''#!/usr/bin/env bash
+mark_pending() {
+    exec 8>"$WINEPREFIX/pending"
+    flock 8
+    echo "waiting" >> "$CALLS"
+}
+wait_for_cancel() {
+    mark_pending
+    exec sleep 5
+}
+''' + body + "\n")
+            script.chmod(0o755)
+        self.env = os.environ | {"WINEPREFIX": str(self.prefix), "SWL_DATA": str(root / "data"),
+                                 "SWL_LOGS": str(root / "logs"), "CALLS": str(self.calls), "DISPLAY": "",
+                                 "PATH": f"{root}/fakebin:{os.environ['PATH']}"}
+        self.handoff = f"{self.helper} WIN:{self.part}"
+        self.started = f"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\SLDWORKS.exe WIN:{self.part}"
+
+    def start_session(self, name="SLDWORKS.exe"):
+        session = subprocess.Popen([f"C:\\Program Files\\{name}", "30"], executable=shutil.which("sleep"), env=self.env)
+        self.addCleanup(session.wait)
+        self.addCleanup(session.kill)
+        self.env["SESSION"] = str(session.pid)
+        return session
+
+    def launch(self, mode, *args, error=None, diagnostic=None):
+        self.calls.write_text("")
+        result = subprocess.run([self.launcher, *args], env=self.env | {"MODE": mode},
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 1 if error else 0, result.stderr)
+        if error:
+            self.assertIn(error, result.stderr)
+        if diagnostic:
+            self.assertIn(diagnostic, result.stderr)
+        return self.calls.read_text().splitlines()
+
+    def test_existing_session_opens_files_or_just_activates(self):
+        self.start_session("sldworks.EXE")
+        self.assertEqual(self.launch("open", self.part), [self.handoff, "focus 00AB1234"])
+        self.assertEqual(self.launch("open"), [str(self.helper), "focus 00AB1234"])
+
+    def test_similarly_named_program_does_not_count_as_solidworks(self):
+        other = self.start_session("Copy of SLDWORKS.exe")
+        self.assertEqual(self.launch("open", self.part), [self.started])
+        self.assertIsNone(other.poll())
+
+    def test_handoff_does_not_wait_for_a_child_that_inherits_output_streams(self):
+        self.start_session()
+        with (self.prefix / "viewer").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.launch("viewer", self.part), [self.handoff, "focus 00AB1234"])
+
+    def test_session_closed_before_handoff_starts_once(self):
+        self.start_session()
+        self.assertEqual(self.launch("closed", self.part), [self.handoff, self.started])
+
+    def cancel_during(self, mode):
+        self.calls.write_text("")
+        with subprocess.Popen([self.launcher, self.part], env=self.env | {"MODE": mode},
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as launcher:
+            try:
+                deadline = time.monotonic() + 3
+                while "waiting" not in self.calls.read_text().splitlines():
+                    self.assertLess(time.monotonic(), deadline, f"{mode} did not start")
+                    time.sleep(0.02)
+                launcher.terminate()  # Signal just the launcher, not the process group.
+                launcher.communicate(timeout=3)
+                self.assertEqual(launcher.returncode, 143)
+                with (self.prefix / "pending").open() as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                launcher.kill()
+
+    def test_cancelling_the_launcher_stops_the_pending_request(self):
+        session = self.start_session()
+        scratch = self.prefix / "scratch"
+        scratch.mkdir()
+        self.env["TMPDIR"] = str(scratch)
+        for mode in ("pending-path", "pending-helper", "pending-build"):
+            with self.subTest(mode=mode):
+                if mode == "pending-build":
+                    self.helper.unlink()
+                self.cancel_during(mode)
+                self.assertIsNone(session.poll())
+                self.assertEqual(list(scratch.iterdir()), [])
+        self.assertEqual(list(self.helper.parent.iterdir()), [])
+
+    def test_failed_lock_on_retry_cannot_start_a_duplicate(self):
+        session = self.start_session()
+        self.assertEqual(self.launch("lock-lost", self.part, error="could not lock"), [self.handoff])
+        self.assertIsNone(session.poll())
+
+    def test_start_requires_a_writable_claim(self):
+        (self.prefix / ".swl-in-use.solidworks").mkdir()
+        self.assertEqual(self.launch("open", self.part, error="could not record"), [])
+
+    def test_retry_after_a_missing_snapshot(self):
+        self.start_session()
+        assembly = self.part.with_name("ģeometrija (β) [2] #4.SLDASM")
+        assembly.touch()
+        request = f"{self.handoff} WIN:{assembly}"
+        self.assertEqual(self.launch("transient", self.part, assembly),
+                         [request, "sleep 1", request, "focus 00AB1234"])
+        self.assertEqual((self.prefix / "paths").read_text().splitlines(), [str(self.part), str(assembly)])
+
+    def test_persistent_mismatch_waits_between_attempts_and_stops(self):
+        session = self.start_session()
+        calls = self.launch("missing", self.part, error="timed out")
+        self.assertEqual(calls, [self.handoff, "sleep 1"] * 3)
+        self.assertIsNone(session.poll())
+
+    def claim_prefix(self):
+        # The test process holds the claim while no SLDWORKS.exe is visible.
+        start = Path("/proc/self/stat").read_text().rsplit(") ", 1)[1].split()[19]
+        (self.prefix / ".swl-in-use.solidworks").write_text(f"{os.getpid()} {start}\n")
+
+    def test_claimed_but_not_started_times_out_before_wine(self):
+        self.claim_prefix()
+        self.helper.unlink()
+        self.assertEqual(self.launch("open", self.part, error="timed out"), ["sleep 0.5"] * 3)
+        self.assertFalse((self.prefix / "paths").exists())
+
+    def test_cancelling_a_launcher_waiting_for_cleanup_releases_its_pipes(self):
+        # A leftover flock would keep the file manager's pipes open until cleanup finished.
+        with (self.prefix / ".swl-closing").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.cancel_during("pending-lock")
+        self.assertEqual(self.calls.read_text().splitlines(), ["waiting"])
+        self.assertFalse((self.prefix / ".swl-in-use.solidworks").exists())
+
+    def test_initial_lock_wait_counts_towards_the_deadline(self):
+        self.claim_prefix()
+        # A competing launcher wins the prefix just as cleanup finishes.
+        with self.common.open("a") as script:
+            script.write(r'''
+flock() {
+    if [[ $1 == -n ]]; then SECONDS=$((SECONDS + 60)); return 1; fi
+    command flock "$@"
+}
+''')
+        self.assertEqual(self.launch("open", self.part, error="timed out"), ["sleep 0.5"] * 2)
+
+    def test_build_failure_does_not_publish_a_helper_or_start_a_session(self):
+        self.start_session()
+        self.helper.unlink()
+        self.assertEqual(self.launch("failed-build", self.part, error="could not build"), ["build"])
+        self.assertEqual(list(self.helper.parent.iterdir()), [])
+        self.assertEqual(self.launch("open", self.part), ["build", self.handoff, "focus 00AB1234"])
+        self.assertEqual(self.launch("open", self.part), [self.handoff, "focus 00AB1234"])
+
+    def test_cleanup_cannot_extend_the_handoff_deadline(self):
+        self.claim_prefix()
+        # The first launcher exits and the watcher takes the cleanup lock on the first poll.
+        with self.common.open("a") as script:
+            script.write(r'''
+sleep() {
+    if [[ -e "$WINEPREFIX/.swl-in-use.solidworks" ]]; then
+        rm "$WINEPREFIX/.swl-in-use.solidworks"
+        exec 9>"$WINEPREFIX/.swl-closing"
+        flock -n 9
+    fi
+    SECONDS=$((SECONDS + 60))
+}
+''')
+        self.assertEqual(self.launch("open", self.part, error="timed out"), [])
+        self.assertFalse((self.prefix / ".swl-in-use.solidworks").exists())
+
+    def test_winepath_exit_two_is_not_a_closed_session(self):
+        self.start_session()
+        self.assertEqual(self.launch("failed-path", self.part, error="could not convert file path"), [])
+
+    def test_helper_errors_never_resubmit_files(self):
+        session = self.start_session()
+        for mode, error, diagnostic in (("busy", "timed out", None), ("failed", "does not respond", "helper error")):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.launch(mode, self.part, error=error, diagnostic=diagnostic), [self.handoff])
+                self.assertIsNone(session.poll())
+
+    def test_blocked_commands_time_out_without_ending_the_session(self):
+        session = self.start_session()
+        self.launcher.write_text(self.launcher.read_text().replace("SECONDS + 180", "SECONDS + 2"))
+        for mode, calls in (("stuck-path", []), ("stuck-helper", [self.handoff]), ("stuck-build", ["build"])):
+            with self.subTest(mode=mode):
+                if mode == "stuck-build":
+                    self.helper.unlink()
+                self.assertEqual(self.launch(mode, self.part, error="timed out"), calls)
+                self.assertIsNone(session.poll())
+        self.assertEqual(list(self.helper.parent.iterdir()), [])
 
 
 if __name__ == "__main__":

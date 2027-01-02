@@ -457,6 +457,26 @@ swl_prefix_program() {
 }
 swl_prefix_busy() { swl_prefix_program >/dev/null; }
 
+# File managers can signal just the launcher. Wait in the shell so the child
+# cannot hold pipes open or submit files after cancellation. The caller sets
+# local cancelled=0 and exits with that signal status after its own cleanup.
+swl_run_cancellable() {
+    local job status=0
+    trap 'cancelled=143' TERM
+    trap 'cancelled=129' HUP
+    trap 'cancelled=130' INT
+    "$@" &
+    job=$!
+    if (( ! cancelled )); then wait "$job" || status=$?; fi
+    if (( cancelled )); then
+        kill "$job" 2>/dev/null || true
+        wait "$job" || true
+        status=$cancelled
+    fi
+    trap - TERM HUP INT
+    return "$status"
+}
+
 # Wine ends by itself when the last program closes, but SOLIDWORKS leaves two behind that never do: the
 # service for Flow Simulation's remote solver and the Edge updater. The 3DEXPERIENCE Launcher and the
 # server for PDM vaults (EdmServerV6) don't end either. They kept Wine, the licence service
@@ -467,17 +487,26 @@ swl_prefix_busy() { swl_prefix_program >/dev/null; }
 # this waits until a cleanup in progress is done, and then records this process. `exec` keeps the
 # process ID and start time, so the launcher's claim holds until SOLIDWORKS itself has ended.
 # There can be only one SOLIDWORKS: the claim for it fails while another one is open or starting.
-swl_claim_prefix() {  # <solidworks|edrawings|3dexperience|update|drawcompare>
-    local lock stat status=0
-    [[ -d "$WINEPREFIX" ]] || return 0
+swl_claim_prefix() {  # <solidworks|edrawings|3dexperience|update|drawcompare> [--no-wait]
+    local lock stat status=0 exclusive=0 cancelled=0
+    # Never authorize a second SOLIDWORKS on the strength of a failed lock.
+    # Setup commands can run before the prefix exists.
+    [[ "$1" == solidworks || -d "$WINEPREFIX" ]] || return 0
+    case "$1" in solidworks|drawcompare) exclusive=1 ;; esac
     exec {lock}>"$WINEPREFIX/.swl-closing" || {
-        [[ "$1" != drawcompare ]] || swl_die "could not lock $WINEPREFIX"
+        (( ! exclusive )) || swl_die "could not lock $WINEPREFIX"
         return 0
     }
     if ! flock -n "$lock"; then
+        # A second launcher already has a deadline and will retry on its own.
+        if [[ "${2:-}" == --no-wait ]]; then
+            exec {lock}>&-
+            return 1
+        fi
         swl_log "waiting for the previous session to finish closing"
-        flock -w 60 "$lock" || {
-            [[ "$1" != drawcompare ]] || swl_die "the previous session is still closing"
+        swl_run_cancellable flock -w 60 "$lock" || {
+            (( ! cancelled )) || exit "$cancelled"
+            (( ! exclusive )) || swl_die "the previous session is still closing"
             swl_warn "the previous session is still closing"
         }
     fi
@@ -493,12 +522,19 @@ swl_claim_prefix() {  # <solidworks|edrawings|3dexperience|update|drawcompare>
         read -r stat < "/proc/$$/stat"
         stat=${stat##*) }
         set -- "$1" $stat
-        printf '%s %s\n' "$$" "${21}" > "$WINEPREFIX/.swl-in-use.$1"
+        printf '%s %s\n' "$$" "${21}" > "$WINEPREFIX/.swl-in-use.$1" ||
+            swl_die "could not record the $1 session in $WINEPREFIX"
     fi
     exec {lock}>&-   # Wine's programs must not inherit the lock
     return $status
 }
-swl_solidworks_runs() { [[ "$(swl_prefix_processes)" =~ \ [Ss][Ll][Dd][Ww][Oo][Rr][Kk][Ss]\.[Ee][Xx][Ee]($|$'\n') ]]; }
+# Match the whole executable name, just like the Windows process snapshot in
+# open-in-running.c. "Copy of SLDWORKS.exe" is a different program.
+swl_solidworks_runs() {
+    local processes
+    processes=$(swl_prefix_processes)
+    [[ ${processes,,} =~ (^|$'\n')[0-9]+\ sldworks\.exe($|$'\n') ]]
+}
 
 # Is the process with this claim still running? Starts no process, so it can be polled.
 swl_claimed() {  # <solidworks|edrawings|3dexperience|update|drawcompare>
